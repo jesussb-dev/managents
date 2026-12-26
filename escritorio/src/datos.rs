@@ -367,6 +367,14 @@ pub struct DelMes {
     pub coste: f64,
 }
 
+/// Los avisos de escritorio, que pone ManAgents.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct Avisos {
+    pub activos: bool,
+    /// Sin `notify-send` en el equipo no hay avisos.
+    pub disponible: bool,
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct Cuotas {
     pub herramientas: Vec<CuotaDe>,

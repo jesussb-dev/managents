@@ -157,6 +157,10 @@ class Arranque(unittest.TestCase):
         self.assertFalse(vistas["configuracion"].boveda.exists())
         vistas["panel"].parar_servicios.assert_called_once_with()
 
+    def test_no_pone_avisos_en_el_escritorio(self):
+        vistas, _, _ = self.arrancar()
+        vistas["panel"].empezar_a_avisar.assert_not_called()
+
 
 class Senales(unittest.TestCase):
     def test_un_kill_o_cerrar_la_terminal_tambien_borran_la_carpeta(self):

@@ -2242,6 +2242,45 @@ elegirIdioma.addEventListener('change', async () => {
   }
 });
 
+// ---------- Avisos de escritorio ----------
+
+const botonAvisos = document.getElementById('avisos');
+let losAvisos = null; // { activos, disponible }; los pone ManAgents en el escritorio, no la página
+
+function pintarAvisos(datos) {
+  losAvisos = datos;
+  const puestos = datos.disponible && datos.activos;
+  botonAvisos.hidden = false;
+  botonAvisos.setAttribute('aria-pressed', String(puestos));
+  botonAvisos.title = !datos.disponible ? t('No hay avisos de escritorio: falta «notify-send» (paquete libnotify)')
+    : puestos ? t('Avisos de escritorio encendidos: pulsa para apagarlos') : t('Avisos de escritorio apagados: pulsa para encenderlos');
+  document.getElementById('avisos-tachado').style.display = puestos ? 'none' : '';
+}
+
+botonAvisos.addEventListener('click', async () => {
+  if (!losAvisos.disponible) return avisar(t('No hay avisos de escritorio: falta «notify-send» (paquete libnotify)'), true);
+  try {
+    pintarAvisos(await api('/api/avisos', { activos: !losAvisos.activos }));
+    avisar(losAvisos.activos ? t('Avisos de escritorio encendidos.') : t('Avisos de escritorio apagados.'));
+  } catch (error) {
+    fallo(error);
+  }
+});
+
+// De la sesión que se tiene delante no se avisa: se dice cuál es al cambiar y, mientras siga ahí, cada pocos
+// segundos, porque ManAgents olvida lo que dijo una ventana que ya no está.
+const VENTANA = `web-${Math.random().toString(36).slice(2)}`;
+const REPETIR_MIRADA = 5000;
+let mirada = null;
+let dichaEn = 0;
+function decirQueSeMira() {
+  const ahora = document.hasFocus() && !document.hidden ? modoSesion.viendo() : null;
+  if (ahora === mirada && (ahora === null || performance.now() - dichaEn < REPETIR_MIRADA)) return;
+  mirada = ahora;
+  dichaEn = performance.now();
+  api('/api/mirando', { quien: VENTANA, terminal: ahora }).catch(() => {}); // si no llega, como mucho sobra un aviso
+}
+
 // ---------- Arranque ----------
 
 estado.llave = leerLlave();
@@ -2284,6 +2323,9 @@ else {
     if (modoRecordado === 'sesion' && modoSesion.abiertas().length && cabina.isConnected) cambiarModo('sesion');
   }, () => {});
 
+  api('/api/avisos').then(pintarAvisos).catch(() => {});
+  setInterval(decirQueSeMira, 1000);
+  for (const suceso of ['focus', 'blur']) window.addEventListener(suceso, decirQueSeMira);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && estado.modo === 'cabina') cargar().catch(fallo);
   });

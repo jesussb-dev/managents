@@ -6,7 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use adw::prelude::*;
 use gtk::gdk::ModifierType;
@@ -34,6 +34,7 @@ use crate::sesiones::{Centro, Contenido};
 use crate::terminal::{Cola, Despues, Envio, Terminal};
 use crate::{alta, baja, identidad, notas, reglas, vivo};
 
+mod avisos;
 mod marcha;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -121,6 +122,8 @@ pub enum Accion {
     /// Una dirección, en el navegador.
     AbrirEnlace(String),
     Idioma(String),
+    /// Encender o apagar los avisos de escritorio.
+    Avisos,
     /// Encender o apagar la escena 3D, y recordarlo.
     Escena(bool),
     /// Este equipo no da OpenGL: se sigue sin escena.
@@ -210,6 +213,10 @@ struct Panel {
     vista: RefCell<Vista>,
     /// Lo de la última vez, hasta que llega la primera foto; y lo que se guarda para la siguiente.
     al_empezar: RefCell<Option<Recuerdo>>,
+    /// Cómo están los avisos de escritorio, si ManAgents los sabe poner.
+    los_avisos: Cell<Option<datos::Avisos>>,
+    /// La sesión que se le ha dicho a ManAgents que se tiene delante, y cuándo.
+    mirada: RefCell<(Option<String>, Option<Instant>)>,
     recuerdo: RefCell<Recuerdo>,
     en_foto: Cell<bool>,
     /// Por qué no se habla con ManAgents, si no se habla.
@@ -594,6 +601,8 @@ pub fn montar(ventana: &adw::ApplicationWindow, cliente: Arc<Cliente>, opciones:
         sesiones: RefCell::default(),
         vista: RefCell::new(Vista::Nada),
         al_empezar: RefCell::new(Some(recuerdo.clone())),
+        los_avisos: Cell::new(None),
+        mirada: RefCell::default(),
         recuerdo: RefCell::new(recuerdo.clone()),
         en_foto: Cell::new(false),
         cortado: RefCell::default(),
@@ -616,6 +625,7 @@ pub fn montar(ventana: &adw::ApplicationWindow, cliente: Arc<Cliente>, opciones:
     panel.atender_a_la_cara();
     panel.atender_al_teclado();
     panel.atender_a_si_se_ve();
+    panel.decir_que_se_mira();
     if recuerdo.ancha {
         panel.ensanchar(true);
     }
@@ -828,6 +838,10 @@ impl Panel {
                     self.costes.replace(costes);
                 }
                 self.clone().cargar_cuota().await;
+                // Uno de antes de que hubiera avisos no los conoce: sin botón.
+                if let Ok(avisos) = pedir(&self.cliente, "/api/avisos".into()).await {
+                    self.poner_avisos(avisos);
+                }
                 match elegido {
                     Some(elegido) if falta => self.hacer(Accion::VerProyecto(elegido)),
                     None if falta => {
@@ -854,7 +868,9 @@ impl Panel {
     fn hacer(self: &Rc<Self>, accion: Accion) {
         match accion {
             Accion::VerProyecto(nombre) => self.ver(Vista::Proyecto(nombre)),
-            Accion::VerTerminal(id) => self.ver(Vista::Terminal(id)),
+            Accion::VerTerminal(id) if self.esta_abierta(&id) => self.ver(Vista::Terminal(id)),
+            // Desde un aviso de escritorio de antes de cerrarla.
+            Accion::VerTerminal(_) => self.avisar(&t("Esa sesión ya está cerrada.")),
             Accion::Nueva => self.abrir_nueva(json!({})),
             Accion::Continuar => self.abrir_nueva(json!({ "continuar": true })),
             Accion::Reanudar(id) => self.abrir("/api/sesion", json!({ "reanudar": id })),
@@ -939,6 +955,7 @@ impl Panel {
             Accion::InformesGuardados => self.ver_informes_guardados(),
             Accion::AbrirEnlace(enlace) => self.abrir_enlace(&enlace),
             Accion::Idioma(codigo) => self.cambiar_de_idioma(codigo),
+            Accion::Avisos => self.cambiar_avisos(),
             Accion::Escena(puesta) => self.poner_escena(puesta),
             Accion::SinGrafica => self.volver_a_montar(false),
         }

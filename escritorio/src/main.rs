@@ -20,11 +20,56 @@ fn falta_quien_componga(entorno: impl Fn(&str) -> Option<String>) -> bool {
     !en_gnome && !["GTK_IM_MODULE", "XMODIFIERS", "QT_IM_MODULE", "QT_IM_MODULES"].into_iter().any(puesto)
 }
 
+/// Lo que hay que enseñar al abrirse: es lo que pide ManAgents al pulsar uno de sus avisos de escritorio.
+#[derive(Debug, PartialEq)]
+enum Adonde {
+    Terminal(String),
+    Proyecto(String),
+}
+
+impl Adonde {
+    fn de(argumento: &str) -> Option<Adonde> {
+        let terminal = argumento.strip_prefix("--ver-terminal=").map(|id| Adonde::Terminal(id.into()));
+        terminal.or_else(|| argumento.strip_prefix("--ver-proyecto=").map(|nombre| Adonde::Proyecto(nombre.into())))
+    }
+
+    /// La que ya está abierta se pone delante y va ahí. Falso si no hay ninguna.
+    fn pedirselo(&self, aplicacion: &adw::Application) -> bool {
+        if let Err(error) = aplicacion.register(gio::Cancellable::NONE) {
+            eprintln!("managents-escritorio: {error}");
+        }
+        if !aplicacion.is_remote() {
+            return false;
+        }
+        let (orden, cual) = match self {
+            Adonde::Terminal(id) => ("ver-terminal", id),
+            Adonde::Proyecto(nombre) => ("ver-proyecto", nombre),
+        };
+        aplicacion.activate();
+        aplicacion.activate_action(orden, Some(&cual.to_variant()));
+        if let Some(bus) = aplicacion.dbus_connection() {
+            let _ = bus.flush_sync(gio::Cancellable::NONE); // que salgan antes de acabar
+        }
+        true
+    }
+
+    /// Sin ninguna abierta, la que se abre empieza ahí: como si se hubiera cerrado viéndolo.
+    fn recordar(self, recuerdo: &mut Recuerdo) {
+        match self {
+            Adonde::Terminal(id) => (recuerdo.en_sesion, recuerdo.terminal) = (true, Some(id)),
+            Adonde::Proyecto(nombre) => (recuerdo.en_sesion, recuerdo.proyecto) = (false, Some(nombre)),
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let argumentos: Vec<String> = std::env::args().skip(1).collect();
+    let adonde = argumentos.iter().find_map(|a| Adonde::de(a));
     let (demo, sin_escena) = (argumentos.iter().any(|a| a == "--demo"), argumentos.iter().any(|a| a == "--sin-escena"));
-    if let Some(otro) = argumentos.iter().find(|a| !["--demo", "--sin-escena"].contains(&a.as_str())) {
-        eprintln!("managents-escritorio: {otro}\nmanagents-escritorio [--demo] [--sin-escena]");
+    if let Some(otro) = argumentos.iter().find(|a| !["--demo", "--sin-escena"].contains(&a.as_str()) && Adonde::de(a).is_none()) {
+        eprintln!(
+            "managents-escritorio: {otro}\nmanagents-escritorio [--demo] [--sin-escena] [--ver-terminal=ID | --ver-proyecto=NOMBRE]"
+        );
         return ExitCode::from(2);
     }
     // La que apagó la persona sigue apagada; con `--sin-escena`, solo esta vez.
@@ -41,6 +86,15 @@ fn main() -> ExitCode {
     cargar_letra();
     let nombre = if demo { format!("{NOMBRE}.Demo") } else { NOMBRE.into() };
     let aplicacion = adw::Application::builder().application_id(nombre).build();
+    if let Some(adonde) = adonde {
+        if adonde.pedirselo(&aplicacion) {
+            return ExitCode::SUCCESS;
+        }
+        let fichero = recuerdo::fichero(demo);
+        let mut recuerdo = Recuerdo::leer(&fichero);
+        adonde.recordar(&mut recuerdo);
+        recuerdo.guardar(&fichero);
+    }
     aplicacion.connect_activate(move |aplicacion| {
         if let Some(ventana) = aplicacion.active_window() {
             return ventana.present();
@@ -164,6 +218,7 @@ fn poner_ordenes(ventana: &adw::ApplicationWindow, acciones: &Acciones) {
         ("borrar-proyecto", Accion::BorrarProyecto),
         ("reglas", Accion::Reglas),
         ("informes-guardados", Accion::InformesGuardados),
+        ("avisos", Accion::Avisos),
         ("salir", Accion::Salir),
     ];
     for (nombre, accion) in sin_texto {
@@ -176,7 +231,19 @@ fn poner_ordenes(ventana: &adw::ApplicationWindow, acciones: &Acciones) {
 
 #[cfg(test)]
 mod pruebas {
-    use super::falta_quien_componga;
+    use super::{falta_quien_componga, Adonde, Recuerdo};
+
+    #[test]
+    fn un_aviso_dice_adonde_y_la_que_se_abre_empieza_ahi() {
+        assert_eq!(Adonde::de("--ver-terminal=-a=b"), Some(Adonde::Terminal("-a=b".into())));
+        assert_eq!(Adonde::de("--ver-proyecto=Mi proyecto"), Some(Adonde::Proyecto("Mi proyecto".into())));
+        assert_eq!(Adonde::de("--ver-otra=x"), None);
+        let mut recuerdo = Recuerdo { ancha: true, proyecto: Some("Faro".into()), ..Default::default() };
+        Adonde::Terminal("t1".into()).recordar(&mut recuerdo);
+        assert_eq!((recuerdo.en_sesion, recuerdo.terminal.as_deref(), recuerdo.ancha), (true, Some("t1"), true));
+        Adonde::Proyecto("Nube".into()).recordar(&mut recuerdo);
+        assert_eq!((recuerdo.en_sesion, recuerdo.proyecto.as_deref()), (false, Some("Nube")));
+    }
 
     #[test]
     fn las_tildes_las_compone_gtk_solo_si_no_hay_metodo_de_entrada() {

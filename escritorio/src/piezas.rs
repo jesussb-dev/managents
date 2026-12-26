@@ -643,6 +643,8 @@ pub mod trazos {
     pub const ESTRECHAR: &[&str] = &["M20 10h-6V4", "M14 10l6-6", "M4 14h6v6", "M10 14l-6 6"];
     pub const BUSCAR: &[&str] = &["M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14z", "M20 20l-4-4"];
     pub const ACTUALIZAR: &[&str] = &["M20 11a8 8 0 0 0-14.900-3", "M4 5v4h4", "M4 13a8 8 0 0 0 14.900 3", "M20 19v-4h-4"];
+    pub const CAMPANA: &[&str] = &["M6 10a6 6 0 0 1 12 0v4l2 3.500H4L6 14z", "M10 21h4"];
+    pub const SIN_CAMPANA: &[&str] = &["M6 10a6 6 0 0 1 12 0v4l2 3.500H4L6 14z", "M10 21h4", "M4 4l16 16"];
     pub const APAGAR: &[&str] = &["M12 4v8", "M7.500 7a7 7 0 1 0 9 0"];
     pub const PLANETA: &[&str] =
         &["M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10z", "M7.300 13.700C3.900 15.900 2 18 2.600 18.900c.9 1.300 5.900-.8 11.100-4.300s8.600-7.400 7.700-8.700c-.6-.9-3.300-.2-6.700 1.500"];

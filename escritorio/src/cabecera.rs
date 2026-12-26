@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use gtk::glib;
 use gtk::prelude::*;
 
-use crate::datos::{Cuota, CuotaDe, Proyecto, Terminal, Uso, Ventana};
+use crate::datos::{Avisos, Cuota, CuotaDe, Proyecto, Terminal, Uso, Ventana};
 use crate::escena::color_de_proyecto;
 use crate::idioma::{en_dolares, en_miles, t, t_con};
 use crate::piezas::{
@@ -30,6 +30,8 @@ pub struct Cabecera {
     /// Sacan las columnas cuando la ventana es estrecha y están plegadas.
     pub sacar_proyecto: gtk::Button,
     pub sacar_notas: gtk::Button,
+    /// Los avisos de escritorio: se ve cuando ManAgents dice cómo están.
+    pub avisos: gtk::Button,
     /// Solo se ve si ManAgents lo arrancó la aplicación: cerrar la ventana lo deja en marcha.
     pub salir: gtk::Button,
     pub buscador: gtk::SearchEntry,
@@ -164,6 +166,9 @@ impl Cabecera {
         let suyas = acciones.clone();
         let actualizar =
             boton_de_icono(trazos::ACTUALIZAR, 17, &t("Actualizar"), &["redondo"], move || suyas(Accion::Actualizar));
+        let suyas = acciones.clone();
+        let avisos = boton_de_icono(trazos::CAMPANA, 17, &t("Avisos de escritorio"), &["redondo"], move || suyas(Accion::Avisos));
+        avisos.set_visible(false);
         let sacar_proyecto = boton_de_icono(trazos::MENU, 17, &t("Proyecto"), &["redondo"], || {});
         let sacar_notas = boton_de_icono(trazos::DOCUMENTO, 17, &t("Notas del proyecto"), &["redondo"], || {});
         let suyas = acciones.clone();
@@ -184,6 +189,7 @@ impl Cabecera {
                 acceso.upcast_ref(),
                 buscador.upcast_ref(),
                 idioma.upcast_ref(),
+                avisos.upcast_ref(),
                 actualizar.upcast_ref(),
                 sacar_notas.upcast_ref(),
                 salir.upcast_ref(),
@@ -207,6 +213,7 @@ impl Cabecera {
             acceso,
             sacar_proyecto,
             sacar_notas,
+            avisos,
             salir,
             buscador,
             nombre,
@@ -215,6 +222,21 @@ impl Cabecera {
             cuota_con_nombre: gtk::Box::builder().visible(false).build(),
             acciones: acciones.clone(),
         }
+    }
+
+    pub fn pintar_avisos(&self, avisos: Avisos) {
+        let puestos = avisos.disponible && avisos.activos;
+        let rotulo = match (avisos.disponible, avisos.activos) {
+            (false, _) => t("No hay avisos de escritorio: falta «notify-send» (paquete libnotify)"),
+            (_, true) => t("Avisos de escritorio encendidos: pulsa para apagarlos"),
+            (_, false) => t("Avisos de escritorio apagados: pulsa para encenderlos"),
+        };
+        let dentro = icono(if puestos { trazos::CAMPANA } else { trazos::SIN_CAMPANA }, 17);
+        dentro.set_halign(gtk::Align::Center);
+        self.avisos.set_child(Some(&dentro));
+        self.avisos.set_tooltip_text(Some(&rotulo));
+        self.avisos.update_property(&[gtk::accessible::Property::Label(&rotulo)]);
+        self.avisos.set_visible(true);
     }
 
     fn hacer(&self, accion: Accion) -> impl Fn() + 'static {
@@ -444,6 +466,7 @@ mod pruebas {
         let sesion: Terminal = serde_json::from_str(sesion).unwrap();
         cabecera.pintar_sesiones([&sesion].into_iter(), "a", "Faro", None);
         cabecera.salir.set_visible(true);
+        cabecera.pintar_avisos(Avisos { activos: true, disponible: true });
         let con_cuota = r#"{"nombre": "claude-code", "uso_5h": null, "cuota": {
             "cinco_horas": {"porcentaje": 100, "reinicia": 0}, "semanal": {"porcentaje": 100, "reinicia": 0}}}"#;
         let con_uso = r#"{"nombre": "opencode", "cuota": null,

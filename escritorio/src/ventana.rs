@@ -546,13 +546,17 @@ pub fn montar(ventana: &adw::ApplicationWindow, cliente: Arc<Cliente>, opciones:
             corte.add_setter(&cabecera.de_la_cuota, "visible", Some(&false.to_value()));
             corte.add_setter(&cabecera.buscador, "max-width-chars", Some(&3.to_value()));
         }
+        if hasta_donde <= 750.0 {
+            corte.add_setter(&cabecera.de_los_avisos, "visible", Some(&false.to_value()));
+        }
         a_medida.add_breakpoint(corte);
     };
     estrecha(1430.0, &[]);
     estrecha(1310.0, &[&con_notas]);
     estrecha(1240.0, &[&con_notas]);
-    estrecha(980.0, &[&con_notas, &con_lado]);
+    estrecha(1010.0, &[&con_notas, &con_lado]);
     estrecha(900.0, &[&con_notas, &con_lado, &con_identidad]);
+    estrecha(750.0, &[&con_notas, &con_lado, &con_identidad]);
     let ancha = adw::BreakpointCondition::new_length(adw::BreakpointConditionLengthType::MinWidth, 1536.0, adw::LengthUnit::Px);
     let ancha = adw::Breakpoint::new(ancha);
     ancha.add_setter(&copia, "visible", Some(&true.to_value()));

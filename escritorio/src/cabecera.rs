@@ -31,7 +31,9 @@ pub struct Cabecera {
     pub sacar_proyecto: gtk::Button,
     pub sacar_notas: gtk::Button,
     /// Los avisos de escritorio: se ve cuando ManAgents dice cómo están.
-    pub avisos: gtk::Button,
+    avisos: gtk::Button,
+    /// Donde va su botón: lo que se quita con la ventana más estrecha.
+    pub de_los_avisos: gtk::Box,
     /// Solo se ve si ManAgents lo arrancó la aplicación: cerrar la ventana lo deja en marcha.
     pub salir: gtk::Button,
     pub buscador: gtk::SearchEntry,
@@ -169,6 +171,7 @@ impl Cabecera {
         let suyas = acciones.clone();
         let avisos = boton_de_icono(trazos::CAMPANA, 17, &t("Avisos de escritorio"), &["redondo"], move || suyas(Accion::Avisos));
         avisos.set_visible(false);
+        let de_los_avisos = fila(0, &[avisos.upcast_ref()]);
         let sacar_proyecto = boton_de_icono(trazos::MENU, 17, &t("Proyecto"), &["redondo"], || {});
         let sacar_notas = boton_de_icono(trazos::DOCUMENTO, 17, &t("Notas del proyecto"), &["redondo"], || {});
         let suyas = acciones.clone();
@@ -189,7 +192,7 @@ impl Cabecera {
                 acceso.upcast_ref(),
                 buscador.upcast_ref(),
                 idioma.upcast_ref(),
-                avisos.upcast_ref(),
+                de_los_avisos.upcast_ref(),
                 actualizar.upcast_ref(),
                 sacar_notas.upcast_ref(),
                 salir.upcast_ref(),
@@ -214,6 +217,7 @@ impl Cabecera {
             sacar_proyecto,
             sacar_notas,
             avisos,
+            de_los_avisos,
             salir,
             buscador,
             nombre,
@@ -474,7 +478,7 @@ mod pruebas {
         for de in [con_cuota, con_uso] {
             cabecera.pintar_cuota(Some(&serde_json::from_str(de).unwrap()));
             let cortes =
-                [(1536, true, true, true), (1431, false, true, true), (1241, false, false, true), (981, false, false, false)];
+                [(1536, true, true, true), (1431, false, true, true), (1241, false, false, true), (1011, false, false, false)];
             for (corte, de_quien, entera, con_nombre) in cortes {
                 cabecera.cuota_con_nombre.set_visible(de_quien);
                 cabecera.cuota_entera.set_visible(entera);
@@ -483,6 +487,15 @@ mod pruebas {
                 let pide = cabecera.nodo.measure(gtk::Orientation::Horizontal, -1).0;
                 assert!(pide + HUECO <= corte, "a {corte} px pide {pide} y no deja {HUECO}: {de}");
             }
+            // Plegado todo, están los botones que sacan las columnas y no la cuota; en el último corte, tampoco los avisos.
+            cabecera.sacar_proyecto.set_visible(true);
+            cabecera.sacar_notas.set_visible(true);
+            cabecera.de_la_cuota.set_visible(false);
+            let pide = cabecera.nodo.measure(gtk::Orientation::Horizontal, -1).0;
+            assert!(pide + HUECO <= 751, "a 751 px pide {pide} y no deja {HUECO}");
+            cabecera.sacar_proyecto.set_visible(false);
+            cabecera.sacar_notas.set_visible(false);
+            cabecera.de_la_cuota.set_visible(true);
         }
     }
 

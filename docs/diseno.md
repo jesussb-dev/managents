@@ -373,9 +373,11 @@ Para dejar trabajando a los agentes y las sesiones sin volver a mirar cada rato.
 
 - **No se avisa** de la sesión que se tiene delante con la ventana activa, ni del agente que para la persona. Cada ventana
   dice qué sesión mira (`POST /api/mirando`) al cambiar, cada 5 s y al cerrarse; si muere sin decirlo, se olvida a los 15 s.
-- **Uno por sesión o agente**: el siguiente sustituye al anterior.
-- **Qué dice**: el proyecto y el título de la tarea o de la sesión, nunca lo que se ha escrito dentro. Un aviso puede
-  verse con la pantalla compartida.
+- **Uno por sesión o agente**: antes de poner el siguiente se quita el anterior. No se sustituye con `--replace-id`: si
+  Plasma ya lo había retirado de la pantalla, cambia el del historial y el nuevo no se ve.
+- **Qué dice**: qué ha pasado y en qué proyecto, el título de la tarea o de la sesión, y un detalle: cuánto ha trabajado y
+  cuántos archivos ha cambiado, o qué clase de permiso pide. Nunca lo que se ha escrito dentro, ni la orden ni la pregunta:
+  un aviso puede verse con la pantalla compartida. Si dos herramientas piden permiso a la vez, no dice cuál.
 - **Se ponen con `notify-send`** (libnotify). Si falta, la campana lo dice y lo demás funciona igual; uno anterior a la 0.8
   avisa sin botón. Cada aviso es un proceso que espera a que se pulse.
 - **«Abrir»** ejecuta `managents-escritorio --ver-terminal=…` o `--ver-proyecto=…`, con el testigo de activación que da el

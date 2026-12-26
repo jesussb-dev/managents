@@ -22,9 +22,11 @@ SUCESOS = {
     "PostToolUse": "despues",
     "PostToolUseFailure": "fallo",
     "Stop": "fin",
+    "PermissionRequest": "permiso",
     "Notification": "espera",
 }
-# Los avisos de Claude Code que dicen que espera a la persona. Llegan si no contesta en unos 6 segundos.
+# Los avisos de Claude Code que dicen que espera a la persona. Llegan si no contesta en unos 6 segundos. No dicen
+# para qué herramienta: eso lo trae `PermissionRequest`, que salta al instante.
 ESPERAS = {"permission_prompt", "elicitation_dialog", "elicitation_url_dialog"}
 ORDEN_MAXIMA = 80  # caracteres del nombre de una orden con «/»
 RUTAS_MAXIMAS = 40  # ficheros que se apuntan de una orden de terminal
@@ -103,6 +105,10 @@ def apunte(aviso, ahora, existe=os.path.exists):
         palabras = texto[1:].split() if isinstance(texto, str) and texto.startswith("/") else []
         if palabras and not texto[1:2].isspace():
             linea["orden"] = palabras[0][:ORDEN_MAXIMA]
+    elif suceso == "permiso":
+        linea["h"] = aviso.get("tool_name")  # solo cuál es: ni la orden ni la pregunta
+    elif suceso == "espera" and aviso["notification_type"] != "permission_prompt":
+        linea["h"] = "Elicitation"  # un servidor MCP que pide un dato
     elif suceso in ("antes", "despues", "fallo"):
         entrada = aviso.get("tool_input")
         entrada = entrada if isinstance(entrada, dict) else {}

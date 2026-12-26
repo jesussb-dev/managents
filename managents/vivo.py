@@ -60,6 +60,7 @@ def ajustes(avisos, python=sys.executable, gancho=GANCHO, linea=None, cuota=None
             "PreToolUse": por_herramienta,
             "PostToolUse": por_herramienta,
             "PostToolUseFailure": por_herramienta,
+            "PermissionRequest": siempre,
             "Stop": siempre,
             "Notification": [{"matcher": "|".join(sorted(ESPERAS)), "hooks": siempre[0]["hooks"]}],
         }
@@ -174,6 +175,7 @@ class Seguimiento:
         self._al_empezar = None
         self._desde = None  # cuándo hizo algo la persona por última vez en este turno
         self._esperando = False  # a que la persona conteste
+        self._pedidas = set()  # herramientas que han pedido permiso y no se sabe si ya lo tienen
         self._sucesos = []
 
     @property
@@ -184,19 +186,32 @@ class Seguimiento:
         return self.contexto - self._al_empezar
 
     def sucesos(self):
-        """Lo ocurrido desde la última vez que se preguntó: `espera` (a la persona) o `turno` (uno largo ha acabado)."""
+        """Lo ocurrido desde la última vez que se preguntó, cada cosa con su `que`:
+        - `espera`, a la persona; `para` es la herramienta que pide permiso o pregunta, o None si no es seguro cuál;
+        - `turno`, uno largo ha acabado; `segundos` y `archivos` cambiados, desde lo último que hizo la persona.
+        """
         ocurrido, self._sucesos = self._sucesos, []
         return ocurrido
 
-    def _cronometrar(self, suceso, momento):
+    def _cronometrar(self, suceso, momento, herramienta=None):
+        if suceso in ("despues", "fallo"):
+            self._pedidas.discard(herramienta)
+        elif suceso in ("peticion", "inicio", "fin"):
+            self._pedidas.clear()
         if suceso == "espera":
             self._esperando = True
-            self._sucesos.append("espera")
+            # Con dos pedidas a la vez no se sabe cuál está en la pantalla: mejor no decirlo que decir la otra.
+            (para,) = self._pedidas if len(self._pedidas) == 1 else (None,)
+            self._pedidas.clear()
+            self._sucesos.append({"que": "espera", "para": herramienta or para})
+        elif suceso == "permiso":
+            self._pedidas.add(herramienta)
         elif suceso == "peticion" or (self._esperando and suceso in ("antes", "despues", "fallo")):
             self._desde, self._esperando = momento, False
         elif suceso in ("inicio", "fin"):
             if suceso == "fin" and self._desde is not None and momento - self._desde > TURNO_LARGO:
-                self._sucesos.append("turno")
+                cambiados = sum(1 for archivo in self._archivos.values() if archivo["contado"] >= self._desde)
+                self._sucesos.append({"que": "turno", "segundos": momento - self._desde, "archivos": cambiados})
             self._desde, self._esperando = None, False
 
     def apuntar(self, apunte):
@@ -204,7 +219,7 @@ class Seguimiento:
         momento = apunte.get("t") if isinstance(apunte.get("t"), (int, float)) else 0
         if sesiones.es_id(apunte.get("sesion")) or sesiones.es_id_de_opencode(apunte.get("sesion")):
             self.sesion = apunte["sesion"]
-        self._cronometrar(suceso, momento)
+        self._cronometrar(suceso, momento, apunte.get("h") if isinstance(apunte.get("h"), str) else None)
         if suceso == "inicio":
             if apunte.get("origen") == "clear":  # conversación nueva: aún no ha tocado nada
                 self._archivos.clear()

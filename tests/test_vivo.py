@@ -54,7 +54,7 @@ class Ajustes(unittest.TestCase):
         ajustes = vivo.ajustes(Path("/cache/vivo/a b.jsonl"), python="/usr/bin/python3")
         self.assertEqual(
             set(ajustes["hooks"]),
-            {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "Notification"},
+            {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "Stop", "Notification"},
         )
         for grupos in ajustes["hooks"].values():
             (grupo,) = grupos
@@ -69,7 +69,8 @@ class Ajustes(unittest.TestCase):
         ajustes = vivo.ajustes(Path("/x.jsonl"))
         for suceso in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
             self.assertEqual(ajustes["hooks"][suceso][0]["matcher"], "Read|Edit|Write|NotebookEdit|Skill|Bash|AskUserQuestion|ExitPlanMode")
-        for suceso in ("SessionStart", "UserPromptSubmit", "Stop"):
+        # Un permiso lo puede pedir cualquier herramienta, también las de un servidor MCP.
+        for suceso in ("SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop"):
             self.assertNotIn("matcher", ajustes["hooks"][suceso][0])
 
     def test_de_los_avisos_de_claude_code_solo_los_que_el_gancho_apunta(self):
@@ -587,6 +588,13 @@ class SinTranscripcion(unittest.TestCase):
         self.assertIsNone(publicados[-1]["skills"])  # no es «ninguna»: esa herramienta no las cuenta
 
 
+ESPERA = {"s": "espera", "t": 107}
+
+
+def permiso(herramienta):
+    return {"s": "permiso", "t": 101, "h": herramienta}
+
+
 class LoOcurrido(unittest.TestCase):
     """De lo que apunta el gancho, lo que merece un aviso de escritorio."""
 
@@ -598,11 +606,38 @@ class LoOcurrido(unittest.TestCase):
         self.assertEqual(seguimiento.sucesos(), [])  # cada uno se dice una sola vez
         return sucesos
 
-    def test_esperar_una_respuesta(self):
-        self.assertEqual(self.ocurrido({"s": "peticion", "t": 100}, {"s": "espera", "t": 110}), ["espera"])
+    def que(self, *apuntes):
+        return [suceso["que"] for suceso in self.ocurrido(*apuntes)]
+
+    def para(self, *apuntes):
+        return [suceso["para"] for suceso in self.ocurrido({"s": "peticion", "t": 100}, *apuntes)]
+
+    def test_esperar_una_respuesta_dice_para_que_herramienta(self):
+        self.assertEqual(self.para(permiso("Bash"), ESPERA), ["Bash"])
+        self.assertEqual(self.para({**ESPERA, "h": "Elicitation"}), ["Elicitation"])
+
+    def test_una_que_ya_tuvo_su_permiso_no_se_confunde_con_la_siguiente(self):
+        hecha = {**antes("Bash", None, "b", 102), "s": "despues"}
+        self.assertEqual(self.para(permiso("Bash"), hecha, permiso("Edit"), ESPERA), ["Edit"])
+        self.assertEqual(self.para(permiso("WebFetch"), ESPERA, permiso("Bash"), ESPERA), ["WebFetch", "Bash"])
+        self.assertEqual(self.para(permiso("Bash"), {"s": "peticion", "t": 103}, permiso("Edit"), ESPERA), ["Edit"])
+
+    def test_si_no_es_seguro_cual_espera_no_se_dice(self):
+        self.assertEqual(self.para(ESPERA), [None])  # una sesión abierta antes de actualizar
+        self.assertEqual(self.para(permiso("Bash"), permiso("Edit"), ESPERA), [None])
+
+    def test_un_turno_dice_cuanto_y_los_archivos_que_ha_cambiado(self):
+        def editar(ruta, id, momento):
+            return antes("Edit", ruta, id, momento), despues("Edit", ruta, id, momento)
+
+        leer = antes("Read", "/c", "3", 130), despues("Read", "/c", "3", 130)
+        primero = {"s": "peticion", "t": 100}, *editar("/a", "1", 110), *editar("/a", "2", 120), *editar("/b", "4", 125), *leer
+        self.assertEqual(self.ocurrido(*primero, {"s": "fin", "t": 170}), [{"que": "turno", "segundos": 70, "archivos": 2}])
+        otro = {"s": "fin", "t": 140}, {"s": "peticion", "t": 200}, *editar("/b", "5", 210), {"s": "fin", "t": 300}
+        self.assertEqual(self.ocurrido(*primero, *otro), [{"que": "turno", "segundos": 100, "archivos": 1}])
 
     def test_un_turno_de_mas_de_un_minuto(self):
-        self.assertEqual(self.ocurrido({"s": "peticion", "t": 100}, {"s": "fin", "t": 161}), ["turno"])
+        self.assertEqual(self.que({"s": "peticion", "t": 100}, {"s": "fin", "t": 161}), ["turno"])
 
     def test_uno_de_un_minuto_justo_no(self):
         self.assertEqual(self.ocurrido({"s": "peticion", "t": 100}, {"s": "fin", "t": 160}), [])
@@ -610,11 +645,11 @@ class LoOcurrido(unittest.TestCase):
     def test_el_minuto_cuenta_desde_que_la_persona_contesta(self):
         pregunta = [{"s": "peticion", "t": 100}, antes("AskUserQuestion", None, "p", 101), {"s": "espera", "t": 107}]
         contesta = {**antes("AskUserQuestion", None, "p", 900), "s": "despues"}
-        self.assertEqual(self.ocurrido(*pregunta, contesta, {"s": "fin", "t": 905}), ["espera"])
-        self.assertEqual(self.ocurrido(*pregunta, contesta, {"s": "fin", "t": 961}), ["espera", "turno"])
+        self.assertEqual(self.que(*pregunta, contesta, {"s": "fin", "t": 905}), ["espera"])
+        self.assertEqual(self.que(*pregunta, contesta, {"s": "fin", "t": 961}), ["espera", "turno"])
 
     def test_lo_que_pasa_sin_haber_esperado_no_reinicia_el_minuto(self):
-        self.assertEqual(self.ocurrido({"s": "peticion", "t": 100}, antes("Read", "/a", "1", 155), {"s": "fin", "t": 161}), ["turno"])
+        self.assertEqual(self.que({"s": "peticion", "t": 100}, antes("Read", "/a", "1", 155), {"s": "fin", "t": 161}), ["turno"])
 
     def test_un_fin_sin_peticion_no_se_sabe_cuanto_duro(self):
         self.assertEqual(self.ocurrido({"s": "fin", "t": 5000}), [])
@@ -656,7 +691,7 @@ class ElVigia(unittest.TestCase):
         self.avisar({"s": "peticion", "t": 1}, {"s": "espera", "t": 7})
         self.vigia.paso()
         self.vigia.paso()
-        self.assertEqual(avisados, [("T1", "espera")])
+        self.assertEqual(avisados, [("T1", {"que": "espera", "para": None})])
 
     def test_que_no_se_pueda_avisar_no_estorba_a_lo_que_se_ve(self):
         def roto(*que):

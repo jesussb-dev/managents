@@ -44,7 +44,12 @@ class Apunte(unittest.TestCase):
         for tipo in ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog"):
             with self.subTest(tipo=tipo):
                 linea = gancho.apunte(aviso("Notification", notification_type=tipo, message="un secreto"), 7)
-                self.assertEqual(linea, {"s": "espera", "t": 7, "sesion": SESION})
+                de_un_servidor = {} if tipo == "permission_prompt" else {"h": "Elicitation"}
+                self.assertEqual(linea, {"s": "espera", "t": 7, "sesion": SESION, **de_un_servidor})
+
+    def test_de_un_permiso_se_apunta_para_que_herramienta_y_no_que_iba_a_hacer(self):
+        linea = gancho.apunte(aviso("PermissionRequest", tool_name="Bash", tool_input={"command": "curl un-secreto"}), 7)
+        self.assertEqual(linea, {"s": "permiso", "t": 7, "sesion": SESION, "h": "Bash"})
 
     def test_los_demas_avisos_de_claude_code_no_se_apuntan(self):
         for tipo in ("idle_prompt", "auth_success", None):  # `idle_prompt` llega tras cada turno: ya se sabe por su fin

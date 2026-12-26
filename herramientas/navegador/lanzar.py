@@ -7,6 +7,7 @@ Uso: lanzar.py real|falso PUERTO CARPETA   (ver LEEME.md)
 """
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -69,6 +70,36 @@ if modo == "real" and os.environ.get("APUNTAR_TERMINAL"):  # «Adjuntar» y Kons
         configuracion, claude=claude, lanzar=apuntar, detectadas=detectadas
     )
 
+
+
+def con_cambios(repo, worktree):
+    """Un repo con la rama que dejó el agente de mentira, con un fichero de cada clase. Devuelve su commit base."""
+    repo.mkdir(parents=True)  # si ya existe, falla: no se escribe en el repo de nadie
+
+    def git(*orden, donde=repo, hora="08:00"):
+        fecha = f"2026-12-21T{hora}:00Z"
+        quien = {f"GIT_{de}_{que}": valor for de in ("AUTHOR", "COMMITTER") for que, valor in (("NAME", "Demo"), ("EMAIL", "demo@example.com"), ("DATE", fecha))}
+        return subprocess.run(["git", "-C", str(donde), *orden], check=True, capture_output=True, text=True, env={**os.environ, **quien}).stdout.strip()
+
+    cola = "def poner(cola, cosa):\n    cola.append(cosa)\n\n\ndef sacar(cola):\n    return cola.pop()\n"
+    (repo / "cola.py").write_text(cola, encoding="utf-8")
+    (repo / "notas viejas.md").write_text("".join(f"- Nota {n}\n" for n in range(1, 21)), encoding="utf-8")
+    (repo / "icono.png").write_bytes(b"\x89PNG\0uno")
+    git("init", "-q", "-b", "main")
+    git("add", ".")
+    git("commit", "-q", "-m", "Base")
+    git("worktree", "add", "-q", "-b", f"worktree-{worktree.name}", str(worktree))
+    (worktree / "cola.py").write_text(cola.replace("return cola.pop()", 'if not cola:\n        return None\n    return cola.pop(0)  # <b>el primero</b>'), encoding="utf-8")
+    (worktree / "prueba_canción.py").write_text("import unittest\n" + "# una línea muy larga " * 30 + "\n", encoding="utf-8")
+    (worktree / "icono.png").write_bytes(b"\x89PNG\0dos")
+    (worktree / "largo.txt").write_text("".join(f"línea {n}\n" for n in range(2500)), encoding="utf-8")
+    git("mv", "notas viejas.md", "notas.md", donde=worktree)
+    git("add", ".", donde=worktree)
+    git("commit", "-q", "-m", "La cola saca el primero", donde=worktree, hora="09:02")
+    (worktree / "suelto.txt").write_text("sin commit\n", encoding="utf-8")
+    return git("rev-parse", "main")
+
+
 if modo == "falso":
     registros = sesiones.carpeta_de_sesiones(PROYECTO, configuracion.sesiones)
     registros.mkdir(parents=True, exist_ok=True)
@@ -116,6 +147,10 @@ if modo == "falso":
             {"type": "cost-state", "totalCostUSD": 0.4, "totalDuration": 240000},
             {"type": "system", "subtype": "turn_duration", "timestamp": "2026-12-21T09:03:30.000Z"},
         ]
+        if os.environ.get("CON_CAMBIOS"):  # y su rama, de verdad (cambios-agente.mjs)
+            entradas.insert(0, {"type": "worktree-state", "worktreeSession": {
+                "originalHeadCommit": con_cambios(PROYECTO, worktree), "worktreeBranch": f"worktree-{worktree.name}",
+                "worktreePath": str(worktree), "originalBranch": "main"}})
         (carpeta / f"{DEL_AGENTE}.jsonl").write_text("".join(json.dumps(e, ensure_ascii=False) + "\n" for e in entradas), encoding="utf-8")
         from datetime import datetime
 
@@ -138,6 +173,6 @@ if modo == "falso":
     )
 
 # Los guiones pulsan por el texto en español, sea cual sea el idioma del sistema.
-idioma.elegir(configuracion.datos, "es")
+idioma.elegir(configuracion.datos, os.environ.get("IDIOMA", "es"))
 # Con su propio fichero de encuentro: la aplicación de escritorio de la persona no tiene que dar con este ManAgents.
 servidor.main(["--no-abrir", "--puerto", puerto, "--encuentro", str(raiz / "encuentro.json")])

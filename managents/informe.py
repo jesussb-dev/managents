@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from managents import boveda, guardian, servicios
+from managents import boveda, cambios, guardian, servicios
 from managents.idioma import IDIOMAS, actual, marca, t
 
 CARPETA = "Informes"  # dentro de la carpeta del proyecto en la bóveda
@@ -94,12 +94,15 @@ class Rama:
     nombre: str | None
     existe: bool = False
     commits: list = field(default_factory=list)  # (hash completo, asunto), del más reciente al más antiguo
-    ficheros: list = field(default_factory=list)  # (añadidas, quitadas, ruta); «-» en los binarios
+    ficheros: list = field(default_factory=list)  # (añadidas, quitadas, ruta, ruta de antes); `cambios.leer_cuentas`
     sin_commit: list | None = None  # líneas de `git status --porcelain`; None si ya no está el worktree
     remotas: list = field(default_factory=list)
     posteriores: int = 0  # commits de la rama hechos después de su sesión: no son suyos y no se cuentan
     fallo: str | None = None
     firmas: list | None = None  # (hash completo, línea) de los commits que firmó; None si no se pudieron leer sus mensajes
+    # Los dos commits que se comparan, enteros; None si no se pudo.
+    base: str | None = None
+    punta: str | None = None
 
 
 @dataclass
@@ -386,15 +389,17 @@ def de_git(repo, base, rama, worktree=None, hasta=None, ejecutar=servicios.ejecu
                     # Aparte del registro: si los mensajes no caben en lo que se lee, la lista de commits sigue entera.
                     mensajes = git("log", "-z", "--format=%H%n%B", f"{base}..{punta}")
                     hechos.firmas = _firmas(mensajes.salida, hechos.commits) if mensajes.codigo == 0 else None
-                cambios = git("diff", "--numstat", base, punta)
-                for linea in cambios.salida.splitlines() if cambios.codigo == 0 else []:
-                    partes = linea.split("\t", 2)
-                    if len(partes) == 3:
-                        hechos.ficheros.append(tuple(partes))
-                if registro.codigo != 0 or cambios.codigo != 0:
+                cuentas = git(*cambios.CUENTAS, base, punta)
+                entera = git("rev-parse", "--verify", "--quiet", f"{base}^{{commit}}")
+                if cuentas.codigo == 0:
+                    hechos.ficheros = cambios.leer_cuentas(cuentas.salida)
+                if registro.codigo == 0 and cuentas.codigo == 0 and entera.codigo == 0:
+                    hechos.base = entera.salida.strip()
+                    hechos.punta = hechos.commits[0][0] if hechos.commits else hechos.base
+                if registro.codigo != 0 or cuentas.codigo != 0:
                     hechos.fallo = t(
                         "git no pudo comparar la rama con su base {base}: {motivo}",
-                        base=base[:8], motivo=servicios.motivo(registro if registro.codigo else cambios))
+                        base=base[:8], motivo=servicios.motivo(registro if registro.codigo else cuentas))
             else:
                 hechos.fallo = t("No se sabe de qué commit salió la rama: no se pueden contar sus commits.")
         if worktree and Path(worktree).is_dir():
@@ -807,12 +812,12 @@ def _de_la_rama(datos):
         lineas += [f"  - {_codigo(hash_[:8])} {_una_linea(asunto, 200)}" for hash_, asunto in rama.commits]
         if rama.posteriores:
             lineas.append(t("  - Hay {posteriores} más, de después de su sesión: no son suyos y no se cuentan.", posteriores=rama.posteriores))
-        sumas = [(a, q) for a, q, _ in rama.ficheros if a.isdigit() and q.isdigit()]
+        sumas = [(a, q) for a, q, *_ in rama.ficheros if a.isdigit() and q.isdigit()]
         total = f" (+{sum(int(a) for a, _ in sumas)} −{sum(int(q) for _, q in sumas)})" if sumas else ""
         lineas.append(t("- **Ficheros cambiados en la rama:** {ficheros}{sumas}", ficheros=len(rama.ficheros), sumas=total) + (":" if rama.ficheros else "."))
         lineas += [
-            f"  - {_codigo(ruta)} " + (t("(binario)") if not (a.isdigit() and q.isdigit()) else f"(+{a} −{q})")
-            for a, q, ruta in rama.ficheros
+            f"  - {_codigo(cambios.nombre(ruta, antes))} " + (t("(binario)") if not (a.isdigit() and q.isdigit()) else f"(+{a} −{q})")
+            for a, q, ruta, antes in rama.ficheros
         ]
     if rama.sin_commit is None:
         lineas.append(t("- **Sin commit:** su worktree ya no está, así que no se puede mirar."))
@@ -932,6 +937,10 @@ def componer(datos):
         "fin": (datos.transcripcion.fin if datos.transcripcion else None) or "",
         "generado": datos.generado,
         "idioma": actual(),
+        # Con esto se ven sus cambios aunque la rama se borre (`Panel.cambios`).
+        "rama": datos.rama.nombre or "",
+        "base": datos.rama.base or "",
+        "punta": datos.rama.punta or "",
     }
     lineas = ["---", *(f"{clave}: {' '.join(str(valor).split())}" for clave, valor in cabecera.items()), "---", ""]
     lineas += [
@@ -1017,6 +1026,17 @@ def _con_cabecera(texto, **mas):
     cabecera.update(mas)
     lineas = ["---", *(f"{clave}: {' '.join(str(valor).split())}" for clave, valor in cabecera.items()), "---", ""]
     return "\n".join(lineas) + "\n" + cuerpo
+
+
+def con_su_rama(texto, rama):
+    """Un informe de antes de que se apuntaran sus dos commits, con ellos en la cabecera; el resto no cambia."""
+    return _con_cabecera(texto, rama=rama.nombre or "", base=rama.base, punta=rama.punta)
+
+
+def commits_de(cabecera):
+    """(base, punta) de la cabecera de un informe, o None si no los lleva."""
+    dos = (cabecera.get("base") or "", cabecera.get("punta") or "")
+    return dos if all(_COMMIT.fullmatch(commit) for commit in dos) else None
 
 
 def _valla(texto):

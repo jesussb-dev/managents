@@ -26,6 +26,9 @@ node $H/cabecera.mjs $T 2           # reparto de la cabecera de 1920 a 360 px, c
 AGENTE_DE_MENTIRA=1 RUTA_DEL_PROYECTO=$T/repo python3 $H/lanzar.py falso 8791 $T/datos-falso > $T/managents-falso.log 2>&1 &
 CARPETA_DE_SESIONES=$(echo $T/repo | sed 's/[^A-Za-z0-9]/-/g') node $H/falso-5-conservar.mjs $T
                                     # borrador, «Conservar», «Informes guardados» y su registro, borrar una conversación y el agente
+# Los cambios de la rama de un agente (otro ManAgents: `$T/repo` no puede existir, lo crea él con su rama)
+AGENTE_DE_MENTIRA=1 CON_CAMBIOS=1 RUTA_DEL_PROYECTO=$T/repo python3 $H/lanzar.py falso 8791 $T/datos-falso > $T/managents-falso.log 2>&1 &
+node $H/cambios-agente.mjs $T       # del informe a los cambios, un fichero de cada clase, la rama que avanza, anchos, conservar y borrar la rama
 node $H/detectar.mjs $T sin-opencode # «Abrir con» según lo detectado; sin-modelo y con-modelo, con un OpenCode
                                      # desechable en el PATH (ver «Variables de lanzar.py», abajo)
 
@@ -68,6 +71,7 @@ el `model` de su configuración: para una instalación desechable, su `bin` en `
 carpeta); `OPENCODE=<ejecutable>` (y `OPENCODE_MODELO=proveedor/modelo`) lo fija en la configuración y
 `OPENCODE_DATOS=<carpeta>` dice de qué base (`opencode.db`) salen sus sesiones (**sin él se lee la del
 usuario**, `~/.local/share/opencode`, en solo lectura);
+`IDIOMA=en` lo arranca en inglés (los guiones pulsan por el texto en español);
 `RUTA_DEL_PROYECTO=<carpeta>` pone la ficha desechable sobre otra carpeta (para que
 un agente que edita no toque este repo); `SESIONES_REALES=1` lee el contexto de `~/.claude/projects` y
 `BOVEDA_REAL=1` usa `~/Boveda` (solo lectura) para que el `claude` real no pregunte por confiar en una carpeta

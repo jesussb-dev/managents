@@ -6,6 +6,7 @@
 
 import { h, svg, icono, enLinea, markdown, elementosDeLista, separarTitulo, entradasDeRegistro } from './md.js';
 import { IDIOMA, IDIOMAS, REGION, CAMPOS_DE_BITACORA, ENCARGOS, t, enTrozos, plural, cifra as conMiles, enMiles, enDolares, aLaHora } from './idioma.js';
+import { pintarCambios, resumenDeCambios } from './cambios.js';
 import { crearEscena, colorDeProyecto } from './escena.js';
 import { crearModoSesion } from './sesion.js';
 import { tamanoDelHueco } from './terminal.js';
@@ -87,7 +88,7 @@ const textoRegistro = h('pre', {
   clase: 'h-[min(36rem,68vh)] overflow-auto px-5 py-4 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-tinta-2',
   tabindex: '0',
 });
-// Para ir de un informe guardado a su registro y volver a la lista, sin cerrar la ventana.
+// Para ir de un informe a los cambios de su rama, a su registro y a los demás, sin cerrar la ventana.
 const navRegistro = h('div', { clase: 'flex flex-wrap items-center gap-2 border-b border-niebla/15 px-5 py-2', hidden: true });
 // El informe de un agente es Markdown: se pinta en su lugar, en la misma ventana.
 const cuerpoInforme = h('div', { clase: 'h-[min(36rem,68vh)] overflow-auto px-5 py-4', tabindex: '0', hidden: true });
@@ -847,15 +848,18 @@ async function accionar(servicio, accion) {
 }
 
 // El registro de un servicio o de una sesión en segundo plano, en la misma ventana.
-function abrirRegistro({ titulo, pie, url, informe = false, agente = false, nav = null }) {
-  estado.registro = { url, informe, agente, pie };
+function abrirRegistro({ titulo, pie, url, informe = false, agente = false, cambios = false, nav = null }) {
+  // De los cambios se recuerda lo abierto y lo ya leído, que entre los mismos commits no cambia.
+  estado.registro = { url, informe, agente, pie, cambios: cambios && { abiertos: null, leidos: new Map() } };
+  const desdeNav = navRegistro.contains(document.activeElement);
   tituloRegistro.textContent = titulo;
   pieRegistro.textContent = pie;
   navRegistro.replaceChildren(...(nav || []));
   navRegistro.hidden = !nav;
+  if (desdeNav) navRegistro.querySelector('[aria-pressed="true"]')?.focus();
   textoRegistro.textContent = t('Leyendo…');
   delete textoRegistro.dataset.texto;
-  textoRegistro.hidden = informe || agente; // en texto plano, solo el de un servicio
+  textoRegistro.hidden = informe || agente || cambios; // en texto plano, solo el de un servicio
   cuerpoInforme.hidden = !textoRegistro.hidden;
   cuerpoInforme.replaceChildren(h('p', { clase: 'text-sm text-tinta-3' }, t('Leyendo…')));
   delete cuerpoInforme.dataset.texto;
@@ -880,6 +884,39 @@ function ponerInforme(datos) {
   cuerpoInforme.dataset.texto = datos.informe;
   cuerpoInforme.replaceChildren(vestirInforme(markdown(datos.informe, { sinTitulo: true })));
   cuerpoInforme.scrollTop = arriba;
+}
+
+// Los cambios de su rama. Solo se repintan si avanza o cambia lo que se dice de ella, con las líneas de lo abierto ya
+// leídas: lo abierto sigue abierto y lo que se está leyendo no se mueve.
+async function ponerCambios(datos) {
+  const registro = estado.registro;
+  const { url, cambios } = registro;
+  const texto = JSON.stringify(datos);
+  if (cuerpoInforme.dataset.texto === texto) return;
+  cambios.abiertos ??= new Set(datos.ficheros.slice(0, 1).map(({ ruta }) => ruta));
+  const leer = (ruta) => {
+    const clave = JSON.stringify([datos.base, datos.punta, ruta]);
+    if (!cambios.leidos.has(clave)) {
+      cambios.leidos.set(clave, api(`${url}&${new URLSearchParams({ ruta, base: datos.base, punta: datos.punta })}`)
+        .then((leido) => { cambios.leidos.set(clave, leido); return leido; })
+        .catch((error) => { cambios.leidos.delete(clave); throw error; }));
+    }
+    return cambios.leidos.get(clave);
+  };
+  await Promise.allSettled(datos.ficheros.filter(({ ruta }) => cambios.abiertos.has(ruta)).map(({ ruta }) => leer(ruta)));
+  if (estado.registro !== registro) return;
+  pieRegistro.textContent = resumenDeCambios(datos);
+  const foco = cuerpoInforme.contains(document.activeElement) && document.activeElement.dataset.foco;
+  // Lo que se ve arriba del todo, y a qué altura: ahí tiene que seguir.
+  const alto = (nodo) => nodo.getBoundingClientRect();
+  const visto = cuerpoInforme.scrollTop > 0 && [...cuerpoInforme.querySelectorAll('.cambio')].find((fila) => alto(fila).bottom > alto(cuerpoInforme).top);
+  const [ruta, altura] = visto ? [visto.dataset.ruta, alto(visto).top] : [];
+  cuerpoInforme.dataset.texto = texto;
+  cuerpoInforme.replaceChildren(...pintarCambios(datos, { leer, abiertos: cambios.abiertos }));
+  if (foco) cuerpoInforme.querySelector(`[data-foco="${foco}"]`)?.focus({ preventScroll: true });
+  const ahora = visto && [...cuerpoInforme.querySelectorAll('.cambio')].find((fila) => fila.dataset.ruta === ruta);
+  cuerpoInforme.scrollTop = 0;
+  if (ahora) cuerpoInforme.scrollTop = alto(ahora).top - altura;
 }
 
 // Lo medido son elementos «**Rótulo:** valor»: el rótulo va en su columna, y lo anidado, bajo el valor.
@@ -923,6 +960,10 @@ async function leerRegistro(primera = false) {
   if (!estado.registro || estado.registro.url !== url) return;
   if (estado.registro.informe) {
     ponerInforme(datos);
+    return;
+  }
+  if (estado.registro.cambios) {
+    await ponerCambios(datos);
     return;
   }
   const vacio = !datos.registro.trim();
@@ -1045,13 +1086,37 @@ function pedirBorrarAgente(agente) {
 
 const PIE_DE_INFORME = t('Lo escribe ManAgents con la sesión, git y la bóveda; las afirmaciones del agente llevan la marca de su prueba.');
 
-function abrirInforme(titulo, url, nav = null) {
-  abrirRegistro({ titulo: t('Informe · {titulo}', { titulo }), pie: PIE_DE_INFORME, url, informe: true, nav });
+// `url`, la de su informe; `guardado`, si es uno de los conservados: entonces se vuelve a la lista y tiene su registro.
+function abrirInforme(titulo, url, guardado = null) {
+  abrirRegistro({
+    titulo: t('Informe · {titulo}', { titulo }), pie: PIE_DE_INFORME, url, informe: true, nav: navDeInforme(titulo, url, 'informe', guardado),
+  });
+}
+
+function abrirCambios(titulo, url, guardado = null) {
+  abrirRegistro({
+    titulo: t('Cambios · {titulo}', { titulo }), pie: '', url: url.replace('/api/informe?', '/api/cambios?'), cambios: true,
+    nav: navDeInforme(titulo, url, 'cambios', guardado),
+  });
+}
+
+function navDeInforme(titulo, url, vista, guardado) {
+  const una = (cual, trazos, texto, accion) => {
+    const boton = botonDeNav(`nav-${cual}`, trazos, texto, accion);
+    boton.setAttribute('aria-pressed', String(cual === vista));
+    return boton;
+  };
+  return [
+    ...(guardado ? [botonDeNav('nav-guardados', ATRAS, t('Informes guardados'), abrirInformesGuardados)] : []),
+    una('informe', HECHO, t('Informe'), () => abrirInforme(titulo, url, guardado)),
+    una('cambios', RAMA, t('Cambios'), () => abrirCambios(titulo, url, guardado)),
+    ...(guardado?.registro ? [una('registro', DOCUMENTO, t('Registro'), () => verRegistroGuardado(guardado, url))] : []),
+  ];
 }
 
 // ---------- Informes guardados: los que se conservaron en `Informes/` del proyecto ----------
 
-const botonDeNav = (foco, trazos, texto, accion) => h('button', { clase: `${BOTON}`, type: 'button', 'data-foco': foco, on: { click: accion } }, icono(trazos, 13), texto);
+const botonDeNav = (foco, trazos, texto, accion) => h('button', { clase: `${BOTON} aria-pressed:border-oro aria-pressed:text-oro`, type: 'button', 'data-foco': foco, on: { click: accion } }, icono(trazos, 13), texto);
 
 function abrirInformesGuardados() {
   const d = estado.detalle;
@@ -1086,24 +1151,18 @@ function filaDeGuardado(guardado) {
         guardado.registro && h('span', { clase: 'inline-flex items-center gap-1' }, icono(DOCUMENTO, 12), t('con registro')))));
 }
 
-function verGuardado(guardado, registro = false) {
+function verGuardado(guardado) {
   const url = `/api/informe?nombre=${encodeURIComponent(estado.elegido)}&fichero=${encodeURIComponent(guardado.fichero)}`;
-  const nav = [botonDeNav('nav-guardados', ATRAS, t('Informes guardados'), abrirInformesGuardados)];
-  if (guardado.registro) {
-    nav.push(registro
-      ? botonDeNav('nav-informe', HECHO, t('Ver el informe'), () => verGuardado(guardado))
-      : botonDeNav('nav-registro', DOCUMENTO, t('Registro'), () => verGuardado(guardado, true)));
-  }
-  if (!registro) {
-    abrirInforme(guardado.tarea, url, nav);
-    return;
-  }
+  abrirInforme(guardado.tarea, url, guardado);
+}
+
+function verRegistroGuardado(guardado, url) {
   abrirRegistro({
     titulo: t('Registro · {tarea}', { tarea: guardado.tarea }),
     pie: t('Lo que se le encargó, lo que fue diciendo y las herramientas que usó, tal como estaba al conservarlo.'),
     url: `${url}&registro=1`,
     agente: true,
-    nav,
+    nav: navDeInforme(guardado.tarea, url, 'registro', guardado),
   });
 }
 

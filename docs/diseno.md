@@ -59,6 +59,7 @@ Principios:
 | `managents/avisos.py` | Avisos de escritorio y vigilancia de los agentes que nadie mira |
 | `managents/servicios.py` | docker compose y unidades de systemd de usuario |
 | `managents/agentes.py`, `informe.py` | Agente autónomo de Claude Code e informe de cualquier agente |
+| `managents/cambios.py` | Las líneas que cambió un agente en su rama, leídas de git |
 | `managents/guardian.py`, `reglas.py` | Hacen cumplir las reglas de las skills ([diseño](diseno-reglas.md)) |
 | `managents/libro.py`, `cuota.py`, `linea_de_estado.py` | Libro de coste y cuota restante |
 | `managents/herramientas/` | La interfaz común de las herramientas y lo propio de cada una |
@@ -271,6 +272,24 @@ trabajo de los subagentes.
 Una sesión parada por el tope puede haber terminado antes su turno. El panel lo comprueba en la
 transcripción para distinguir «Ha terminado» de «Parado sin acabar».
 
+### Los cambios de su rama
+
+En la ventana del informe, «Cambios» enseña los ficheros que cambió el agente y, al abrir cada uno, sus líneas. Es solo
+para leer: ni comenta, ni mezcla, ni sube nada. De momento, en la web ([aplicación](../escritorio/PARIDAD.md)).
+
+- **Qué se compara.** El commit del que salió la rama con el último del agente, los mismos que mide el informe. Los
+  commits posteriores a su sesión y los ficheros que dejó sin commit se cuentan, pero no se enseñan.
+- **Quién lo interpreta.** El servidor (`managents/cambios.py`), para que la web y la aplicación enseñen lo mismo. Las
+  líneas se piden fichero a fichero: uno enorme no deja fuera a los demás. De cada uno salen 2000 líneas como mucho.
+- **Sin sorpresas de git.** Las opciones de cada orden mandan sobre la configuración de la persona y del repo: no se
+  ejecutan ni `diff.external` ni `textconv`.
+- **Lo invisible se ve.** Los caracteres de control y los que cambian el orden de lectura salen con su código, porque
+  con ellos un cambio puede parecer otro.
+
+El informe lleva en su cabecera los dos commits (`base` y `punta`), no el diff: la bóveda no copia el repo. Por eso los
+cambios de un informe conservado se ven aunque se borre la rama, mientras git tenga esos commits. Uno conservado antes de
+la versión que los apunta solo los enseña si su agente sigue en la lista.
+
 ### Conservar y borrar
 
 Al terminar el agente, su informe queda como borrador en los datos de ManAgents. **«Conservar»** lo lleva
@@ -449,6 +468,7 @@ Todas las rutas de `/api/` exigen la llave. Las de la terminal están en el docu
 | `GET /api/agentes?nombre=`, `GET /api/agente?nombre=&id=` | Agentes de un proyecto; registro de uno |
 | `POST /api/agente` | `lanzar`, `parar`, `adjuntar`, `conservar` o `borrar` |
 | `GET /api/informe?nombre=&id=` (o `&fichero=`) | Informe de un agente, o uno guardado |
+| `GET /api/cambios?nombre=&id=` (o `&fichero=`) | Ficheros que cambió un agente en su rama; con `&ruta=&base=&punta=`, las líneas de uno |
 | `GET /api/textos` | El catálogo del idioma de ahora, para la aplicación de escritorio |
 | `GET /api/cuota`, `GET /api/coste` | Cuota restante; coste por proyecto |
 | `POST /api/idioma` | Cambiar el idioma y recordarlo |

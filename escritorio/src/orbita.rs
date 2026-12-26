@@ -1,7 +1,8 @@
 //! La órbita en vivo de una sesión: el planeta con el aro de su contexto, una luna por archivo y un rombo por skill. La
 //! dibuja GTK, sin sombreadores propios: son cuatro formas en un hueco pequeño.
 //!
-//! Medidas, sitios, ritmos y cámara son los de `managents/web/escena.js` · «Órbita en vivo». Todo va en radios del planeta.
+//! Medidas, sitios, ritmos y cámara son los de `managents/web/escena.js` · «Órbita en vivo», salvo que aquí, al mirarla desde
+//! arriba, se aleja para que quepa. Todo va en radios del planeta.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -38,6 +39,9 @@ const UMBRAL: f32 = 0.75;
 /// Las dos órbitas van ladeadas diez grados, y la de las skills, algo más de cara: son las normales de sus planos.
 const PLANO_DE_LUNAS: [f32; 3] = [-0.1519, 0.9884, 0.0];
 const PLANO_DE_SKILLS: [f32; 3] = [-0.1432, 0.9852, 0.0945];
+/// Lo ladeada que va la de las skills, en radianes, y lo que se le deja alrededor: el rombo mayor y un poco más.
+const LADEO: f32 = 0.1723;
+const MARGEN: f32 = 0.22;
 
 /// En qué parte de su órbita va: los archivos editados, delante; los leídos, detrás.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -271,7 +275,12 @@ impl Estado {
     fn camara(&self, ancho: f32, alto: f32) -> Camara {
         let tangente = (CAMPO.to_radians() / 2.0).tan();
         let foco = alto / 2.0 / tangente;
-        let distancia = (MEDIO_ALTO / tangente).max(MEDIO_ANCHO / (tangente * ancho / alto));
+        // Cuanto más desde arriba se mira, más altas se ven las órbitas: se aleja lo justo para que quepa la de fuera, por
+        // abajo (lo de delante) y por arriba (lo de detrás), con el ladeo en su peor lado para que girar no la acerque.
+        let (s, c) = (self.mirada.elevacion + LADEO).min(TAU / 4.0).sin_cos();
+        let (de_alto, de_fondo) = (R_SKILLS * s + MARGEN, R_SKILLS * c);
+        let entera = ((de_alto - SUBIDA) / tangente + de_fondo).max((de_alto + SUBIDA) / tangente - de_fondo);
+        let distancia = (MEDIO_ALTO / tangente).max(MEDIO_ANCHO / (tangente * ancho / alto)).max(entera);
         // Por la perspectiva, las órbitas caen algo más por delante que por detrás: la vista sube un poco.
         let centro = (ancho / 2.0, alto / 2.0 + (SUBIDA * foco / distancia).round());
         Camara::alrededor(self.mirada.azimut, self.mirada.elevacion, distancia * self.mirada.entrada, foco, centro)
@@ -373,6 +382,16 @@ fn rotular(
 /// saltaría de uno a otro.
 fn a_pixel(n: f32) -> f32 {
     ((n * 100.0).round() / 100.0).round()
+}
+
+/// La letra de la cifra y la de su pie. Crecen con el hueco, pero sin pasar del planeta, que desde arriba se ve menor.
+fn letra_de_dentro(ancho: f32, unidad: f32) -> (f32, f32) {
+    let tope = |parte: f32| (unidad * parte * 2.0).round() / 2.0; // de medio en medio píxel: cada tamaño se guarda
+    (((ancho * 0.042).clamp(15.0, 22.0) * 1.08).min(tope(0.71)), letra_de_rotulo(ancho).min(tope(0.47)))
+}
+
+fn letra_de_rotulo(ancho: f32) -> f32 {
+    (ancho * 0.032).clamp(12.0, 14.0) * 1.08
 }
 
 /// Lo que no hace falta rehacer en cada cuadro.
@@ -573,15 +592,15 @@ fn pintar_letras(
         foto.append_layout(letra, &con_alfa(&color(tono), alfa));
         foto.restore();
     };
-    let del_rotulo = (ancho * 0.032).clamp(12.0, 14.0) * 1.08;
+    let (de_la_cifra, de_su_pie) = letra_de_dentro(ancho, unidad);
+    let del_rotulo = letra_de_rotulo(ancho);
     let pesada = estado.contexto.is_some_and(|n| n >= estado.aviso);
     let dentro = estado.contexto.map_or("—".into(), en_miles_con_decimal);
     let que = if estado.contexto.is_some() { t("contexto") } else { t("sin turnos") };
     let del_pie = if pesada { "#ffe1d6" } else { "#d9fff8" };
-    for (texto, tamano, gorda, tono, dy) in [
-        (dentro, (ancho * 0.042).clamp(15.0, 22.0) * 1.08, true, "#ffffff", -8.0 / 33.0),
-        (que, del_rotulo, false, del_pie, 9.0 / 33.0),
-    ] {
+    for (texto, tamano, gorda, tono, dy) in
+        [(dentro, de_la_cifra, true, "#ffffff", -8.0 / 33.0), (que, de_su_pie, false, del_pie, 9.0 / 33.0)]
+    {
         let suya = guardado.letra(este, &texto, tamano, gorda);
         let (w, h) = suya.pixel_size();
         poner(&suya, cx - w as f32 / 2.0, cy + dy * unidad - h as f32 / 2.0, tono, 1.0);
@@ -645,6 +664,7 @@ impl Orbita {
             pintar(&suyo.borrow(), &mut guardado.borrow_mut(), este, foto, ancho.max(1.0), alto.max(1.0))
         });
         nodo.set_hexpand(true);
+        nodo.set_overflow(gtk::Overflow::Hidden); // GTK no recorta por su cuenta
         nodo.set_can_target(true);
         nodo.set_cursor_from_name(Some("grab"));
         nodo.set_accessible_role(gtk::AccessibleRole::Img);
@@ -807,6 +827,49 @@ mod pruebas {
         assert!(!a.detras && a.y > alto - cy && b.detras && b.y < alto - cy, "{a:?} {b:?}");
         assert!((4.2..5.0).contains(&a.radio) && (3.4..3.9).contains(&b.radio), "{a:?} {b:?}");
         assert!((estado.lleno - 0.375).abs() < 1e-3); // medio umbral
+    }
+
+    #[test]
+    fn las_orbitas_caben_en_el_hueco_se_mire_desde_donde_se_mire() {
+        let mut estado = de_frente(&vivo(1, &[], &[]));
+        for (ancho, alto) in [HUECO, (320.0, 232.0), (510.0, 232.0), (900.0, 232.0)] {
+            // La elevación, con lo que se asoma hacia el puntero.
+            for (elevacion, azimut) in
+                (12..=140).step_by(4).flat_map(|e| (0..63).map(move |a| (e as f32 / 100.0, a as f32 / 10.0)))
+            {
+                (estado.mirada.elevacion, estado.mirada.azimut) = (elevacion, azimut);
+                let camara = estado.camara(ancho, alto);
+                for (normal, radio) in [(PLANO_DE_LUNAS, R_LUNAS), (PLANO_DE_SKILLS, R_SKILLS)] {
+                    for grados in 0..360 {
+                        // Con sitio para el rombo mayor.
+                        let (x, y, escala) = camara.a_pantalla(en_el_plano(normal, radio, (grados as f32).to_radians()));
+                        let suyo = 0.18 * escala;
+                        assert!(
+                            x >= suyo && x <= ancho - suyo && y >= suyo && y <= alto - suyo,
+                            "{ancho}×{alto}, elevación {elevacion}, azimut {azimut}, a {grados}°: {x},{y}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn la_cifra_y_su_pie_no_se_pisan_aunque_el_planeta_encoja() {
+        let mut estado = de_frente(&vivo(98_000, &[], &[]));
+        for ancho in [320.0, 360.0, 510.0, 900.0] {
+            for elevacion in [0.16, ELEVACION, 0.95, 1.35] {
+                estado.mirada.elevacion = elevacion;
+                let unidad = estado.camara(ancho, 232.0).a_pantalla([0.0; 3]).2;
+                let (cifra, pie) = letra_de_dentro(ancho, unidad);
+                // Una mayúscula mide unos siete décimos de su letra; entre los dos centros hay 17/33 de radio.
+                assert!((cifra + pie) / 2.0 * 0.72 < 17.0 / 33.0 * unidad, "{ancho}, {elevacion}: {cifra} y {pie} en {unidad}");
+                if elevacion == ELEVACION {
+                    let suyas = ((ancho * 0.042).clamp(15.0, 22.0) * 1.08, letra_de_rotulo(ancho));
+                    assert_eq!((cifra, pie), suyas, "{ancho}: de frente no cambia");
+                }
+            }
+        }
     }
 
     #[test]

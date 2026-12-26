@@ -81,6 +81,7 @@ Cambia a propósito:
 - Bajo los paneles no se pintan estrellas: GTK no desenfoca lo que hay detrás.
 - La escena se apaga con un botón, no con la dirección. Si se arrancó apagada, vuelve la próxima vez que se abre.
 - El planeta de la órbita en vivo no lleva los velos tenues que giran en la web.
+- Al mirar desde arriba la órbita en vivo, la cámara se aleja para que quepa entera; en la web se queda a la misma distancia.
 - Si llega una skill con los seis rombos puestos, ocupa el sitio del que se va; en la web cae encima de otro.
 - Con la ventana estrecha y una sesión abierta, la cuota se queda en sus porcentajes; las horas, al apuntarla. En la web pasa a otra línea.
 - En una pantalla densa el tope de resolución es el mismo que en la web, vez y media, pero al volver a la cabina prueba a subir.

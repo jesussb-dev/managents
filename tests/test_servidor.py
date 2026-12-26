@@ -1563,7 +1563,7 @@ class AvisosDeEscritorio(ConServidor):
         """La sesión abierta pide permiso: lo apunta su gancho y el vigía lo ve."""
         (apuntes,) = (self.configuracion.cache / "vivo").glob("*.jsonl")
         with open(apuntes, "a", encoding="utf-8") as fichero:
-            fichero.write(json.dumps({"s": "espera", "t": 1}) + "\n")
+            fichero.write(json.dumps({"s": "permiso", "t": 1, "h": "Bash"}) + "\n" + json.dumps({"s": "espera", "t": 7}) + "\n")
         self.panel.vigia.paso()
 
     def test_una_sesion_que_espera_avisa_con_su_proyecto_y_su_titulo(self):
@@ -1573,20 +1573,20 @@ class AvisosDeEscritorio(ConServidor):
         while not self.puestos and time.monotonic() < fin:
             time.sleep(0.02)  # el hilo del vigía pudo leerlo antes que este paso
         ((clave, proyecto, texto, destino),) = self.puestos
-        self.assertEqual((clave, proyecto, destino), (f"terminal:{terminal}", "Demo", ("terminal", terminal)))
-        self.assertIn("Espera tu respuesta: «Demo · 2026-11-12", texto)
+        self.assertEqual((clave, proyecto, destino), (f"terminal:{terminal}", "Demo · Claude pide permiso", ("terminal", terminal)))
+        self.assertRegex(texto, r"^«Demo · 2026-11-12.*»\nQuiere ejecutar una orden de terminal\. ")
 
     def test_la_que_se_esta_mirando_no_avisa(self):
         terminal = self.abierta()
         self.assertEqual(self.pedir("POST", "/api/mirando", {"quien": "web-1", "terminal": terminal}), (200, {"hecho": True}))
-        self.panel._avisar_de_sesion(terminal, "espera")
+        self.panel._avisar_de_sesion(terminal, {"que": "espera", "para": None})
         self.assertEqual(self.puestos, [])
         self.pedir("POST", "/api/mirando", {"quien": "web-1", "terminal": None})
-        self.panel._avisar_de_sesion(terminal, "espera")
+        self.panel._avisar_de_sesion(terminal, {"que": "espera", "para": None})
         self.assertEqual(len(self.puestos), 1)
 
     def test_una_terminal_que_ya_no_esta_no_avisa(self):
-        self.panel._avisar_de_sesion("no-existe", "turno")
+        self.panel._avisar_de_sesion("no-existe", {"que": "espera", "para": None})
         self.assertEqual(self.puestos, [])
 
     def test_mirando_exige_decir_quien_y_que(self):
@@ -1831,14 +1831,17 @@ class Agentes(ConServidor):
 
     def test_se_avisa_del_lanzado_que_acaba_y_no_del_que_para_la_persona(self):
         escritorio = mock.Mock(disponible=True)
-        self.panel.avisos = avisos.Avisos(self.configuracion.datos, escritorio, hilo=False)
+        self.panel.avisos = avisos.Avisos(self.configuracion.datos, escritorio, hoy=lambda: 1794520737 + 7 * 60, hilo=False)
         self.lanzar()
         self.panel.vigia_de_agentes.paso()
         escritorio.mostrar.assert_not_called()
         self.hay(self.sesion(state="done"))
         self.panel.vigia_de_agentes.paso()
         escritorio.mostrar.assert_called_once_with(
-            f"agente:{self.CORTO}", "Demo", "El agente ha terminado: «Tercera, para el agente»", ("proyecto", "Demo")
+            f"agente:{self.CORTO}",
+            "Demo · Agente terminado",
+            "«Tercera, para el agente»\nHa tardado 7 min. Su informe está listo para revisar.",
+            ("proyecto", "Demo"),
         )
         escritorio.reset_mock()
         self.hay(self.sesion())

@@ -156,7 +156,8 @@ lo que escribe la persona; de una orden con `/` solo queda el nombre, y de una d
 ficheros que nombra y existen, y las carpetas por las que pasa. Los avisos se borran al cerrar la terminal.
 
 Uno de ellos, `Notification`, dice que la sesión espera a la persona, y con él se pone un
-[aviso de escritorio](diseno.md#avisos-de-escritorio). Solo se apunta que espera, no qué pregunta.
+[aviso de escritorio](diseno.md#avisos-de-escritorio). No trae para qué: eso sale de `PermissionRequest`, del que solo se
+apunta el nombre de la herramienta.
 
 ### El seguimiento
 

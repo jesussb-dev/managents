@@ -3,8 +3,8 @@
 Los manda ManAgents y no la ventana: así llegan con la ventana oculta o cerrada, y también a quien usa
 la web. Tres piezas:
 - `Escritorio`, que los pone con `notify-send` y, al pulsarlos, abre la aplicación donde toca;
-- `Avisos`, que decide si se avisa (interruptor, qué sesión se está mirando) y qué se dice. Solo sale el
-  proyecto y el título de la tarea o de la sesión, nunca lo que se ha escrito dentro;
+- `Avisos`, que decide si se avisa (interruptor, qué sesión se está mirando) y qué se dice: qué ha pasado, el
+  proyecto, el título de la tarea o de la sesión y qué toca hacer. Nunca lo que se ha escrito dentro;
 - `VigiaDeAgentes`, que pregunta por los agentes sin acabar aunque nadie mire su proyecto.
 """
 
@@ -12,12 +12,14 @@ import html
 import os
 import queue
 import shutil
+import signal
 import subprocess
 import threading
 import time
 import traceback
 from pathlib import Path
 
+from managents import informe
 from managents.idioma import marca, t
 
 APLICACION = "managents-escritorio"
@@ -28,28 +30,46 @@ CADA_AGENTES_QUIETOS = 30  # si todos esperan una respuesta
 LARGO_DEL_TITULO = 100
 ARGUMENTOS_DE_ANTES = 2  # con este código acaba una aplicación que no conoce un argumento
 
-DE_SESION = {
-    "espera": marca("Espera tu respuesta: «{titulo}»"),
-    "turno": marca("Ha terminado su turno: «{titulo}»"),
+QUIEN = {"opencode": "OpenCode"}  # quién trabaja en la sesión; si no está aquí, Claude
+# Por qué espera una sesión, según la herramienta que lo pide: (qué pasa, el detalle).
+PIDE_PERMISO = marca("{quien} pide permiso")
+PREGUNTA = marca("{quien} te pregunta algo")
+CAMBIAR = (PIDE_PERMISO, marca("Quiere cambiar un archivo. Está parado hasta que contestes."))
+INTERNET = (PIDE_PERMISO, marca("Quiere consultar internet. Está parado hasta que contestes."))
+PARADO = marca("Está parado hasta que contestes.")
+ESPERA = {
+    None: (marca("{quien} espera tu respuesta"), PARADO),
+    "AskUserQuestion": (PREGUNTA, marca("Está parado hasta que elijas una opción.")),
+    "Elicitation": (PREGUNTA, PARADO),
+    "ExitPlanMode": (marca("{quien} tiene un plan listo"), marca("Está parado hasta que lo apruebes o lo cambies.")),
+    "Bash": (PIDE_PERMISO, marca("Quiere ejecutar una orden de terminal. Está parado hasta que contestes.")),
+    "Edit": CAMBIAR,
+    "Write": CAMBIAR,
+    "NotebookEdit": CAMBIAR,
+    "Read": (PIDE_PERMISO, marca("Quiere leer un archivo. Está parado hasta que contestes.")),
+    "WebFetch": INTERNET,
+    "WebSearch": INTERNET,
 }
+ESPERA_DE_OTRA = (PIDE_PERMISO, PARADO)
+# De un agente: (qué pasa, el detalle si se sabe cuánto lleva, y si no).
 DE_AGENTE = {
-    "terminado": marca("El agente ha terminado: «{titulo}»"),
-    "esperando": marca("El agente espera una respuesta: «{titulo}»"),
-    "parado": marca("El agente se ha parado sin acabar: «{titulo}»"),
+    "terminado": (
+        marca("Agente terminado"),
+        marca("Ha tardado {tiempo}. Su informe está listo para revisar."),
+        marca("Su informe está listo para revisar."),
+    ),
+    "esperando": (marca("Un agente espera tu respuesta"), PARADO, PARADO),
+    "parado": (
+        marca("Agente parado sin acabar"),
+        marca("Llevaba {tiempo}. Abre su registro para ver por qué."),
+        marca("Abre su registro para ver por qué."),
+    ),
 }
 
 
 def aplicacion_instalada():
     """La orden de la aplicación de escritorio, o None. `instalar.sh` la deja en `~/.local/bin`."""
     return shutil.which(APLICACION) or shutil.which(APLICACION, path=Path.home() / ".local" / "bin")
-
-
-class _Puesto:
-    """Un aviso que está en la pantalla: su `notify-send` sigue vivo hasta que se pulsa o se cierra."""
-
-    def __init__(self, proceso, numero=None):
-        self.proceso = proceso
-        self.numero = numero
 
 
 class Escritorio:
@@ -59,7 +79,7 @@ class Escritorio:
         self.programa = programa
         self._aplicacion = aplicacion
         self._sabe = None  # las opciones de este `notify-send`: su `--help`
-        self._puestos = {}  # clave → _Puesto
+        self._puestos = {}  # clave → su `notify-send`, que sigue vivo hasta que el aviso se pulsa o se cierra
         self._cerrojo = threading.Lock()
 
     @classmethod
@@ -80,26 +100,34 @@ class Escritorio:
         return self._sabe
 
     def mostrar(self, clave, titulo, texto, destino):
-        """Pone un aviso en el sitio del anterior de esa `clave`. `destino`: («terminal», id) o («proyecto», nombre)."""
+        """Quita el anterior de esa `clave` y pone este. `destino`: («terminal», id) o («proyecto», nombre).
+
+        No lo sustituye con `--replace-id`: si Plasma ya lo había retirado de la pantalla, cambiaría el del historial
+        sin volver a enseñarlo.
+        """
         if not self.disponible:
             return
-        con_numero = "--replace-id" in self._ayuda()
-        aplicacion = self._aplicacion() if con_numero and "--action" in self._ayuda() else None
+        aplicacion = self._aplicacion() if "--action" in self._ayuda() else None
         orden = [self.programa, "--app-name=ManAgents", f"--icon={ICONO}", f"--hint=string:desktop-entry:{ICONO}"]
         with self._cerrojo:
             anterior = self._puestos.pop(clave, None)
-        if anterior and anterior.numero:
-            anterior.proceso.terminate()  # se va sin cerrar su aviso: lo sustituye el nuevo
+        if anterior:
+            self._quitar(anterior)
+            try:
+                anterior.wait(1)
+            except subprocess.TimeoutExpired:
+                pass  # uno que no se deja no quita el nuevo
+        con_numero = "--print-id" in self._ayuda()
         if con_numero:
             orden.append("--print-id")
-            if anterior and anterior.numero:
-                orden.append(f"--replace-id={anterior.numero}")
         leer = escribir = None
         if aplicacion:
             orden += [f"--action=default={t('Abrir')}", f"--action=abrir={t('Abrir')}"]
             if "--activation-token-fd" in self._ayuda():
                 leer, escribir = os.pipe()
                 orden.append(f"--activation-token-fd={escribir}")
+        elif "--wait" in self._ayuda():
+            orden.append("--wait")  # sin botón también tiene que seguir vivo, para poder quitarlo
         try:
             proceso = subprocess.Popen(
                 # Solo el texto admite marcas; lo de después de «--» no se toma por una opción.
@@ -114,24 +142,29 @@ class Escritorio:
         finally:
             if escribir is not None:
                 os.close(escribir)
-        numero = proceso.stdout.readline().strip() if con_numero else ""
-        puesto = _Puesto(proceso, numero if numero.isdecimal() else None)
-        with self._cerrojo:
-            self._puestos[clave] = puesto
-        threading.Thread(target=self._esperar, args=(clave, puesto, aplicacion, leer, destino), name="aviso", daemon=True).start()
+        if con_numero:
+            proceso.stdout.readline()  # su número: ya está puesto
+        if aplicacion or "--wait" in self._ayuda():  # uno viejo avisa y acaba: no hay nada que quitar después
+            with self._cerrojo:
+                self._puestos[clave] = proceso
+        threading.Thread(target=self._esperar, args=(clave, proceso, aplicacion, leer, destino), name="aviso", daemon=True).start()
 
-    def _esperar(self, clave, puesto, aplicacion, leer, destino):
-        """Hilo de cada aviso: hasta que se pulsa, se cierra o lo sustituye otro."""
-        with puesto.proceso.stdout as salida:
+    @staticmethod
+    def _quitar(proceso):
+        if proceso.poll() is None:
+            proceso.send_signal(signal.SIGINT)  # con ella, `notify-send` cierra su aviso
+
+    def _esperar(self, clave, proceso, aplicacion, leer, destino):
+        """Hilo de cada aviso: hasta que se pulsa, se cierra o lo quita el siguiente."""
+        with proceso.stdout as salida:
             pulsado = salida.read().strip()
-        puesto.proceso.wait()
+        proceso.wait()
         ficha = ""
         if leer is not None:
             with os.fdopen(leer, encoding="utf-8", errors="replace") as tubo:
                 ficha = tubo.read().strip()
         with self._cerrojo:
-            # Uno cerrado sin pulsar puede seguir en el historial del escritorio: su número aún sirve para sustituirlo.
-            if pulsado and self._puestos.get(clave) is puesto:
+            if self._puestos.get(clave) is proceso:
                 del self._puestos[clave]
         if pulsado and aplicacion:
             self._abrir(aplicacion, destino, ficha)
@@ -156,18 +189,18 @@ class Escritorio:
         """Quita los que quedan: sin ManAgents, su botón no haría nada."""
         with self._cerrojo:
             puestos, self._puestos = list(self._puestos.values()), {}
-        for puesto in puestos:
-            if puesto.proceso.poll() is None:
-                puesto.proceso.send_signal(2)  # con SIGINT, `notify-send` cierra su aviso
+        for proceso in puestos:
+            self._quitar(proceso)
 
 
 class Avisos:
     """Cuándo se avisa y qué se dice. Sin `escritorio` (las pruebas, la demostración) no avisa nunca."""
 
-    def __init__(self, datos, escritorio=None, reloj=time.monotonic, hilo=True):
+    def __init__(self, datos, escritorio=None, reloj=time.monotonic, hoy=time.time, hilo=True):
         self._fichero = Path(datos) / "avisos"
         self._escritorio = escritorio
         self._reloj = reloj
+        self._hoy = hoy
         self._miradas = {}  # ventana → (terminal que tiene delante, hasta cuándo vale)
         self._cerrojo = threading.Lock()
         # Poner uno puede tardar, y quien avisa es el vigía de las sesiones: se manda desde otro hilo, en orden.
@@ -209,18 +242,41 @@ class Avisos:
 
     def de_sesion(self, terminal, suceso):
         """`terminal`, como la describe `Terminales`; `suceso`, de `Seguimiento.sucesos`."""
-        if not self._se_mira(terminal["id"]):
-            self._avisar("terminal", terminal["id"], terminal["proyecto"], DE_SESION.get(suceso), terminal["titulo"], terminal["id"])
+        if self._se_mira(terminal["id"]):
+            return
+        if suceso["que"] == "espera":
+            que, detalle = ESPERA.get(suceso["para"], ESPERA_DE_OTRA)
+            detalle = t(detalle)
+        else:
+            que, tiempo, archivos = marca("{quien} ha terminado"), informe._lapso(suceso["segundos"]), suceso["archivos"]
+            if not archivos:
+                detalle = t("Ha trabajado {tiempo}. Te toca seguir.", tiempo=tiempo)
+            elif archivos == 1:
+                detalle = t("Ha trabajado {tiempo} y ha cambiado un archivo. Te toca seguir.", tiempo=tiempo)
+            else:
+                detalle = t("Ha trabajado {tiempo} y ha cambiado {n} archivos. Te toca seguir.", tiempo=tiempo, n=archivos)
+        que = t(que, quien=QUIEN.get(terminal.get("herramienta"), "Claude"))
+        self._avisar("terminal", terminal["id"], terminal["proyecto"], que, terminal["titulo"], detalle, terminal["id"])
 
     def de_agente(self, proyecto, agente):
-        self._avisar("agente", agente["id"], proyecto, DE_AGENTE.get(agente["estado"]), agente["tarea"], proyecto)
+        if agente["estado"] not in DE_AGENTE:
+            return
+        que, con_tiempo, sin_tiempo = DE_AGENTE[agente["estado"]]
+        lleva = self._lleva(agente)
+        detalle = t(con_tiempo, tiempo=informe._lapso(lleva)) if lleva is not None else t(sin_tiempo)
+        self._avisar("agente", agente["id"], proyecto, t(que), agente["tarea"], detalle, proyecto)
 
-    def _avisar(self, de, id, proyecto, texto, titulo, adonde):
-        if texto is None or not self.disponible or not self.activos:
+    def _lleva(self, agente):
+        """Segundos desde que se lanzó; None si no se sabe cuándo, o si acabó antes de que lo parase el tope."""
+        desde = None if agente.get("sesion_parada") else informe.segundos_de(agente.get("desde"))
+        return None if desde is None else self._hoy() - desde
+
+    def _avisar(self, de, id, proyecto, que, titulo, detalle, adonde):
+        if not self.disponible or not self.activos:
             return
         titulo = titulo if len(titulo) <= LARGO_DEL_TITULO else titulo[: LARGO_DEL_TITULO - 1].rstrip() + "…"
         destino = ("terminal" if de == "terminal" else "proyecto", adonde)
-        aviso = (f"{de}:{id}", proyecto, t(texto, titulo=titulo), destino)
+        aviso = (f"{de}:{id}", f"{proyecto} · {que}", t("«{titulo}»", titulo=titulo) + f"\n{detalle}", destino)
         if self._cola:
             self._cola.put(aviso)
         else:

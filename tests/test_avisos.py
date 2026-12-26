@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from managents import avisos
+from managents import avisos, informe
 
 # Hace de `notify-send`: apunta sus argumentos, da un número y, si se le pide, «pulsa» el botón.
 # Con bash y no con sh: el de Ubuntu (dash) no sabe escribir en un descriptor de dos cifras, y el del testigo puede serlo.
@@ -21,7 +21,7 @@ for uno in "$@"; do
 done > "{raiz}/$$.nuevo"
 mv "{raiz}/$$.nuevo" "{raiz}/$(date +%s%N).pedido"
 echo 41
-trap 'exit 0' INT TERM
+trap 'echo $$ >> "{raiz}/quitados"; exit 0' INT
 n=0
 while [ $n -lt 200 ]; do
   if [ -f "{raiz}/pulsa" ]; then
@@ -33,7 +33,7 @@ while [ $n -lt 200 ]; do
   sleep 0.05; n=$((n + 1))
 done
 """
-AYUDA = "--print-id --replace-id=ID --action=[NAME=]Text... --activation-token-fd=FD"
+AYUDA = "--print-id --wait --replace-id=ID --action=[NAME=]Text... --activation-token-fd=FD"
 APLICACION = """#!/bin/sh
 printf '%s|%s\\n' "$*" "$XDG_ACTIVATION_TOKEN" >> "{raiz}/abierta"
 {acaba}
@@ -81,19 +81,34 @@ class ElEscritorio(unittest.TestCase):
         self.assertIn("--app-name=ManAgents", pedido)
         self.assertIn("--action=default=Abrir", pedido)  # pulsar en el propio aviso
         self.assertIn("--action=abrir=Abrir", pedido)
-        self.assertFalse([uno for uno in pedido if uno.startswith("--replace-id")])
 
     def test_lo_que_parece_marcado_o_una_opcion_se_lee_tal_cual(self):
         self.escritorio.mostrar("a", "-u", "Quitar <b> & «--x»", ("proyecto", "P"))
         (pedido,) = self.pedidos()
         self.assertEqual(pedido[-3:], ["--", "-u", "Quitar &lt;b&gt; &amp; «--x»"])
 
-    def test_el_siguiente_de_lo_mismo_sustituye_al_anterior_y_el_de_otro_no(self):
-        for clave in ("a", "b", "a"):
-            self.escritorio.mostrar(clave, "P", "x", ("proyecto", "P"))
-        sustituyen = [[uno for uno in pedido if uno.startswith("--replace-id")] for pedido in self.pedidos()]
-        self.assertEqual(sustituyen, [[], [], ["--replace-id=41"]])
-        self.assertEqual(len(self.escritorio._puestos), 2)
+    def test_el_siguiente_de_lo_mismo_quita_al_anterior_y_el_de_otro_no(self):
+        self.escritorio.mostrar("a", "P", "uno", ("proyecto", "P"))
+        self.escritorio.mostrar("b", "P", "otro", ("proyecto", "P"))
+        uno, otro = self.escritorio._puestos["a"], self.escritorio._puestos["b"]
+        self.assertIsNone(uno.poll())
+        self.escritorio.mostrar("a", "P", "dos", ("proyecto", "P"))
+        # Cerrado con SIGINT, que es como `notify-send` quita su aviso; con otra señal se quedaría puesto.
+        self.assertEqual((uno.poll(), (self.raiz / "quitados").read_text().split()), (0, [str(uno.pid)]))
+        self.assertIsNone(otro.poll())
+        self.assertEqual(len(self.pedidos()), 3)
+        # Sustituyéndolo, Plasma no enseña el nuevo si el anterior ya se había retirado de la pantalla.
+        self.assertFalse([uno for pedido in self.pedidos() for uno in pedido if uno.startswith("--replace-id")])
+
+    def test_uno_que_no_se_deja_quitar_no_impide_el_siguiente(self):
+        self.poner("notify-send", NOTIFY.replace("trap 'echo $$ >> \"{raiz}/quitados\"; exit 0' INT", "trap '' INT"))
+        self.escritorio.mostrar("a", "P", "uno", ("proyecto", "P"))
+        terco = self.escritorio._puestos["a"]
+        self.addCleanup(terco.kill)
+        self.escritorio.mostrar("a", "P", "dos", ("proyecto", "P"))
+        self.assertIsNone(terco.poll())
+        self.assertEqual(len(self.pedidos()), 2)
+        self.escritorio._puestos["a"].kill()
 
     def test_pulsarlo_abre_la_aplicacion_ahi_y_la_trae_delante(self):
         self.escritorio.mostrar("a", "P", "x", ("terminal", "-T1"))
@@ -114,8 +129,9 @@ class ElEscritorio(unittest.TestCase):
         (pedido,) = self.pedidos()
         self.assertFalse([uno for uno in pedido if uno.startswith("--action")])
         self.assertEqual(pedido[-2:], ["P", "x"])
+        self.assertIn("--wait", pedido)  # sigue vivo, para que el siguiente lo pueda quitar
 
-    def test_un_notify_send_viejo_avisa_sin_boton_ni_sustituir(self):
+    def test_un_notify_send_viejo_avisa_sin_boton_y_no_estorba(self):
         (self.raiz / "ayuda").write_text("--app-name=APP_NAME --icon=ICON")
         self.escritorio.mostrar("a", "P", "x", ("proyecto", "P"))
         self.escritorio.mostrar("a", "P", "y", ("proyecto", "P"))
@@ -139,12 +155,14 @@ class ElEscritorio(unittest.TestCase):
     def test_al_parar_no_queda_ninguno_esperando(self):
         self.escritorio.mostrar("a", "P", "x", ("proyecto", "P"))
         (puesto,) = self.escritorio._puestos.values()
-        self.assertIsNone(puesto.proceso.poll())
+        self.assertIsNone(puesto.poll())
         self.escritorio.parar()
-        self.assertIsNotNone(puesto.proceso.wait(5))
+        self.assertIsNotNone(puesto.wait(5))
 
 
 TERMINAL = {"id": "T1", "proyecto": "Puerto", "titulo": "Leer el viento", "viva": True}
+ESPERA = {"que": "espera", "para": "Bash"}
+LANZADO = "2026-12-26T20:00:00.000Z"
 
 
 class CuandoSeAvisa(unittest.TestCase):
@@ -158,61 +176,102 @@ class CuandoSeAvisa(unittest.TestCase):
 
     def unos(self):
         # `hilo=False`: se manda en el sitio, sin cola.
-        return avisos.Avisos(self.datos, self.escritorio, reloj=lambda: self.ahora, hilo=False)
+        return avisos.Avisos(self.datos, self.escritorio, reloj=lambda: self.ahora, hoy=lambda: informe.segundos_de(LANZADO) + 720, hilo=False)
 
     def dichos(self):
         return [llamada.args for llamada in self.escritorio.mostrar.call_args_list]
 
-    def test_una_sesion_que_espera_y_un_turno_largo(self):
-        self.avisos.de_sesion(TERMINAL, "espera")
-        self.avisos.de_sesion(TERMINAL, "turno")
-        self.assertEqual(
-            self.dichos(),
-            [
-                ("terminal:T1", "Puerto", "Espera tu respuesta: «Leer el viento»", ("terminal", "T1")),
-                ("terminal:T1", "Puerto", "Ha terminado su turno: «Leer el viento»", ("terminal", "T1")),
-            ],
-        )
+    def dice(self, suceso, **terminal):
+        self.escritorio.mostrar.reset_mock()
+        self.avisos.de_sesion({**TERMINAL, **terminal}, suceso)
+        ((clave, titulo, texto, destino),) = self.dichos()
+        self.assertEqual((clave, destino), ("terminal:T1", ("terminal", "T1")))
+        return titulo, texto
+
+    def test_una_sesion_que_espera_dice_para_que(self):
+        parado = "Está parado hasta que contestes."
+        for para, que, detalle in (
+            ("Bash", "Claude pide permiso", f"Quiere ejecutar una orden de terminal. {parado}"),
+            ("Write", "Claude pide permiso", f"Quiere cambiar un archivo. {parado}"),
+            ("WebFetch", "Claude pide permiso", f"Quiere consultar internet. {parado}"),
+            ("mcp__algo__borrar", "Claude pide permiso", parado),
+            ("AskUserQuestion", "Claude te pregunta algo", "Está parado hasta que elijas una opción."),
+            ("Elicitation", "Claude te pregunta algo", parado),
+            ("ExitPlanMode", "Claude tiene un plan listo", "Está parado hasta que lo apruebes o lo cambies."),
+            (None, "Claude espera tu respuesta", parado),
+        ):
+            with self.subTest(para=para):
+                self.assertEqual(self.dice({"que": "espera", "para": para}), (f"Puerto · {que}", f"«Leer el viento»\n{detalle}"))
+
+    def test_un_turno_largo_dice_cuanto_ha_trabajado_y_cuanto_ha_cambiado(self):
+        for segundos, archivos, detalle in (
+            (185, 4, "Ha trabajado 3 min y ha cambiado 4 archivos. Te toca seguir."),
+            (61, 1, "Ha trabajado 1 min y ha cambiado un archivo. Te toca seguir."),
+            (3900, 0, "Ha trabajado 1 h 05 min. Te toca seguir."),
+        ):
+            with self.subTest(segundos=segundos):
+                self.assertEqual(
+                    self.dice({"que": "turno", "segundos": segundos, "archivos": archivos}),
+                    ("Puerto · Claude ha terminado", f"«Leer el viento»\n{detalle}"),
+                )
+
+    def test_en_una_sesion_de_opencode_no_se_habla_de_claude(self):
+        turno = {"que": "turno", "segundos": 90, "archivos": 0}
+        self.assertEqual(self.dice(turno, herramienta="opencode")[0], "Puerto · OpenCode ha terminado")
+        self.assertEqual(self.dice(turno, herramienta="claude-code")[0], "Puerto · Claude ha terminado")
 
     def test_un_agente_que_termina_espera_o_se_para(self):
-        for estado in ("terminado", "esperando", "parado", "desconocido"):
-            self.avisos.de_agente("Puerto", {"id": "a1", "tarea": "Validar", "estado": estado})
-        self.assertEqual(
-            self.dichos(),
-            [
-                ("agente:a1", "Puerto", "El agente ha terminado: «Validar»", ("proyecto", "Puerto")),
-                ("agente:a1", "Puerto", "El agente espera una respuesta: «Validar»", ("proyecto", "Puerto")),
-                ("agente:a1", "Puerto", "El agente se ha parado sin acabar: «Validar»", ("proyecto", "Puerto")),
-            ],
-        )
+        for estado, que, detalle in (
+            ("terminado", "Agente terminado", "Ha tardado 12 min. Su informe está listo para revisar."),
+            ("esperando", "Un agente espera tu respuesta", "Está parado hasta que contestes."),
+            ("parado", "Agente parado sin acabar", "Llevaba 12 min. Abre su registro para ver por qué."),
+        ):
+            with self.subTest(estado=estado):
+                self.escritorio.mostrar.reset_mock()
+                self.avisos.de_agente("Puerto", {"id": "a1", "tarea": "Validar", "estado": estado, "desde": LANZADO})
+                self.assertEqual(
+                    self.dichos(), [("agente:a1", f"Puerto · {que}", f"«Validar»\n{detalle}", ("proyecto", "Puerto"))]
+                )
+
+    def test_de_un_agente_en_un_estado_que_no_interesa_no_se_avisa(self):
+        self.avisos.de_agente("Puerto", {"id": "a1", "tarea": "Validar", "estado": "desconocido", "desde": LANZADO})
+        self.assertEqual(self.dichos(), [])
+
+    def test_si_no_se_sabe_cuanto_ha_tardado_un_agente_no_se_dice(self):
+        # Al que paró el tope después de acabar le contaría también lo que estuvo sin hacer nada.
+        for mas in ({"desde": ""}, {}, {"desde": LANZADO, "sesion_parada": True}):
+            with self.subTest(mas):
+                self.escritorio.mostrar.reset_mock()
+                self.avisos.de_agente("Puerto", {"id": "a1", "tarea": "Validar", "estado": "terminado", **mas})
+                self.assertEqual(self.dichos()[0][2], "«Validar»\nSu informe está listo para revisar.")
 
     def test_no_se_avisa_de_la_sesion_que_se_esta_mirando_y_de_otra_si(self):
         self.avisos.mirar("web", "T1")
-        self.avisos.de_sesion(TERMINAL, "espera")
+        self.avisos.de_sesion(TERMINAL, ESPERA)
         self.assertEqual(self.dichos(), [])
-        self.avisos.de_sesion({**TERMINAL, "id": "T2"}, "espera")
+        self.avisos.de_sesion({**TERMINAL, "id": "T2"}, ESPERA)
         self.assertEqual(len(self.dichos()), 1)
 
     def test_dejar_de_mirar_en_una_ventana_no_cuenta_por_la_otra(self):
         self.avisos.mirar("web", "T1")
         self.avisos.mirar("aplicacion", "T1")
         self.avisos.mirar("web", None)
-        self.avisos.de_sesion(TERMINAL, "espera")
+        self.avisos.de_sesion(TERMINAL, ESPERA)
         self.assertEqual(self.dichos(), [])
         self.avisos.mirar("aplicacion", None)
-        self.avisos.de_sesion(TERMINAL, "espera")
+        self.avisos.de_sesion(TERMINAL, ESPERA)
         self.assertEqual(len(self.dichos()), 1)
 
     def test_una_ventana_que_murio_mirando_deja_de_contar(self):
         self.avisos.mirar("aplicacion", "T1")
         self.ahora += avisos.MIRADA + 1
-        self.avisos.de_sesion(TERMINAL, "espera")
+        self.avisos.de_sesion(TERMINAL, ESPERA)
         self.assertEqual(len(self.dichos()), 1)
 
     def test_apagarlos_se_recuerda(self):
         self.assertEqual(self.avisos.estado(), {"activos": True, "disponible": True})
         self.avisos.poner(False)
-        self.avisos.de_sesion(TERMINAL, "espera")
+        self.avisos.de_sesion(TERMINAL, ESPERA)
         self.assertEqual(self.dichos(), [])
         self.assertEqual(self.unos().estado(), {"activos": False, "disponible": True})
         self.avisos.poner(True)
@@ -221,12 +280,12 @@ class CuandoSeAvisa(unittest.TestCase):
     def test_sin_escritorio_no_hay_avisos_ni_fallos(self):
         sin = avisos.Avisos(self.datos, None)
         self.assertEqual(sin.estado(), {"activos": True, "disponible": False})
-        sin.de_sesion(TERMINAL, "espera")
+        sin.de_sesion(TERMINAL, ESPERA)
         sin.parar()
 
     def test_un_titulo_enorme_se_recorta(self):
-        self.avisos.de_sesion({**TERMINAL, "titulo": "a" * 500}, "espera")
-        self.assertLess(len(self.dichos()[0][2]), 150)
+        self.avisos.de_sesion({**TERMINAL, "titulo": "a" * 500}, ESPERA)
+        self.assertLess(len(self.dichos()[0][2].splitlines()[0]), 110)
 
     def test_con_hilo_salen_en_orden_y_un_fallo_no_para_a_los_siguientes(self):
         vistos = []
@@ -240,7 +299,7 @@ class CuandoSeAvisa(unittest.TestCase):
         con = avisos.Avisos(self.datos, self.escritorio)
         with mock.patch("traceback.print_exc"):
             for n in range(5):
-                con.de_sesion({**TERMINAL, "id": f"T{n}"}, "espera")
+                con.de_sesion({**TERMINAL, "id": f"T{n}"}, ESPERA)
             hasta(lambda: len(vistos) == 5)
         self.assertEqual(vistos, [f"terminal:T{n}" for n in range(5)])
 

@@ -93,7 +93,8 @@ pub fn seguir(
                             let Ok(linea) = linea else { break };
                             // Una línea cortada a medias acaba aquí: el flujo ya no sigue y llegará otra foto.
                             let Ok(suceso) = serde_json::from_str(&linea) else { break };
-                            if suceso != Suceso::Otro && !avisar(Aviso::Suceso(suceso)) {
+                            // El latido también: con las terminales calladas es lo único que dice si la ventana sigue.
+                            if !avisar(Aviso::Suceso(suceso)) {
                                 return;
                             }
                         }
@@ -114,6 +115,8 @@ pub fn seguir(
 
 #[cfg(test)]
 mod pruebas {
+    use std::io::{Read, Write};
+
     use super::*;
 
     #[test]
@@ -126,5 +129,36 @@ mod pruebas {
         assert_eq!(leer(r#"{"t": "fin", "id": "x", "codigo": -9}"#), Suceso::Fin { id: "x".into(), codigo: Some(-9) });
         assert_eq!(leer(r#"{"t": "al_dia"}"#), Suceso::AlDia);
         assert_eq!(leer(r#"{"t": "de_otra_version", "id": 3}"#), Suceso::Otro);
+    }
+
+    #[test]
+    fn el_hilo_acaba_aunque_solo_lleguen_latidos_cuando_ya_no_hay_ventana() {
+        let oyente = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let cliente = Arc::new(Cliente::nuevo(oyente.local_addr().unwrap().port(), "x"));
+        std::thread::spawn(move || {
+            let (mut enchufe, _) = oyente.accept().unwrap();
+            let _ = enchufe.read(&mut [0; 1024]);
+            let _ = enchufe.write_all(b"HTTP/1.0 200 OK\r\n\r\n{\"t\": \"al_dia\"}\n");
+            while enchufe.write_all(b"{\"t\": \"latido\"}\n").is_ok() {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        // El hilo es el dueño de `enviar`: el canal se cierra cuando acaba.
+        let (enviar, recibir) = std::sync::mpsc::channel();
+        seguir(
+            cliente,
+            &REINTENTOS,
+            |_| false,
+            move |aviso| {
+                let sigue = matches!(aviso, Aviso::Conectado | Aviso::Suceso(Suceso::AlDia));
+                enviar.send(aviso).unwrap();
+                sigue
+            },
+        );
+        let espera = Duration::from_secs(5);
+        assert_eq!(recibir.recv_timeout(espera), Ok(Aviso::Conectado));
+        assert_eq!(recibir.recv_timeout(espera), Ok(Aviso::Suceso(Suceso::AlDia)));
+        assert_eq!(recibir.recv_timeout(espera), Ok(Aviso::Suceso(Suceso::Otro)));
+        assert_eq!(recibir.recv_timeout(espera), Err(std::sync::mpsc::RecvTimeoutError::Disconnected));
     }
 }

@@ -405,7 +405,8 @@ fn partida(
 }
 
 thread_local! {
-    /// El panel de la ventana, que se va con ella. Al cambiar de idioma lo sustituye otro.
+    /// El panel de la ventana. Hay que soltarlo antes de que acabe el proceso: con los datos del hilo a medio borrar, GTK aún
+    /// avisa a los widgets y el programa aborta. Al cambiar de idioma lo sustituye otro.
     static PANEL: RefCell<Option<Rc<Panel>>> = const { RefCell::new(None) };
 }
 
@@ -621,8 +622,9 @@ pub fn montar(ventana: &adw::ApplicationWindow, cliente: Arc<Cliente>, opciones:
     panel.escuchar();
     panel.escuchar_lo_perdido(sin_llegar);
     glib::spawn_future_local(panel.empezar());
-    if primero {
-        ventana.connect_destroy(|_| drop(PANEL.take()));
+    // Al cerrarse la aplicación, y no al destruirse la ventana: el panel la sujeta, así que eso no llega mientras él viva.
+    if let Some(aplicacion) = ventana.application().filter(|_| primero) {
+        aplicacion.connect_shutdown(|_| drop(PANEL.take()));
     }
     acciones
 }

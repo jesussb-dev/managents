@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Instala la descarga en una cuenta vacía, la abre desde su entrada del menú y comprueba que da con ManAgents y pone la
-# ventana entera. Necesita una pantalla (`xvfb-run -a dbus-run-session -- …`) y lo que pone el sistema: GTK y compañía.
+# ventana entera, y que al salir acaba sin fallar. Necesita una pantalla (`xvfb-run -a dbus-run-session -- …`) y lo que pone
+# el sistema: GTK y compañía.
 #   comprobar_paquete.sh managents-escritorio-….tar.gz
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -26,17 +27,38 @@ bash "$cuenta/paquete/instalar.sh"
 ln -s "$repo/bin/managents" "$HOME/.local/bin/managents"
 desktop-file-validate "$HOME/.local/share/applications/$nombre.desktop"
 
+# Entre la entrada del menú y el programa, un paso que apunta cómo acaba: al lanzarlo desde el menú nadie espera por él, y lo
+# que escribe puede ir al diario del sistema.
+programa=$HOME/.local/bin/managents-escritorio
+mv "$programa" "$programa-instalado"
+printf '#!/bin/sh\n"%s" "$@" > "%s" 2>&1\necho $? > "%s"\n' "$programa-instalado" "$cuenta/registro" "$cuenta/acabo" > "$programa"
+chmod +x "$programa"
+
 # Con el PATH de un escritorio, que no trae ~/.local/bin.
-PATH=/usr/local/bin:/usr/bin:/bin gio launch "$HOME/.local/share/applications/$nombre.desktop" > "$cuenta/registro" 2>&1 &
+PATH=/usr/local/bin:/usr/bin:/bin gio launch "$HOME/.local/share/applications/$nombre.desktop" &
 for _ in $(seq 60); do
   # Las órdenes se ponen con la ventana ya montada.
   if gdbus call --session --dest "$nombre" --object-path "$objeto" --method org.gtk.Actions.List 2> /dev/null |
     grep -q nueva-sesion && [ -s "$panel" ]; then
-    echo "Instalada, abierta desde el menú y conectada."
-    exit 0
+    abierta=si
+    break
   fi
   sleep 0.5
 done
-echo "No se ha llegado a abrir:" >&2
+fallo="No se ha llegado a abrir:"
+if [ -n "${abierta:-}" ]; then
+  gdbus call --session --dest "$nombre" --object-path "$objeto" --method org.gtk.Actions.Activate salir '[]' '{}' > /dev/null
+  for _ in $(seq 20); do
+    [ -s "$cuenta/acabo" ] && break
+    sleep 0.5
+  done
+  acabo=$(cat "$cuenta/acabo" 2> /dev/null || echo "sigue abierta")
+  if [ "$acabo" = 0 ]; then
+    echo "Instalada, abierta desde el menú, conectada y cerrada."
+    exit 0
+  fi
+  fallo="No se ha cerrado bien ($acabo):"
+fi
+echo "$fallo" >&2
 cat "$cuenta/registro" "$HOME/.cache/managents/escritorio.log" >&2 || true
 exit 1

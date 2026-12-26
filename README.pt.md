@@ -36,6 +36,31 @@ retomá-la envia todos de novo. O ManAgents propõe sessões curtas que não com
 O estado de cada projeto fica no **cofre** (*vault*), uma pasta de notas em Markdown que você pode abrir e
 editar com o Obsidian. As notas são suas e podem ser lidas sem o ManAgents.
 
+## Como foi feito
+
+O ManAgents começou como uma ferramenta pessoal para gastar menos tokens, e eu o programei usando o Claude Code
+como ferramenta. Desse objetivo vieram as notas no Obsidian e o diário: cada sessão registra o que fez e a seguinte
+começa dali. Usado no próprio desenvolvimento, esse sistema me permitiu fazer o projeto com uma assinatura de 20
+euros e poucas complicações.
+
+A ideia da tela era que cada agente fosse um planeta e poder acompanhar tudo de um só lugar. A partir daí fui
+adicionando funções aos poucos, verificando os resultados e cuidando da qualidade: hoje as mudanças entram na
+`main` por PR e com os testes aprovados.
+
+As decisões que mais o marcaram:
+
+- **Notas em Markdown, não um banco de dados.** As ferramentas de agentes já usam Markdown para suas instruções, então
+  o agente lê o estado do projeto sem intermediários, e eu o abro e edito com o Obsidian. Em troca, não há consultas
+  nem validação como em um banco de dados.
+- **Cada projeto com o que é seu.** No cofre, cada um tem sua ficha, suas tarefas, seu mapa e seu diário, e suas regras
+  são ativadas separadamente. Assim o agente trabalha de forma diferente conforme o projeto, e cada sessão o refina.
+- **O que se aprende fica, e o que dá para verificar é exigido.** Ao encerrar, `/bitacora` propõe guardar em uma skill
+  como o agente deve usar uma ferramenta ou fazer algo. Se eu aceito e um programa pode verificar, ela também adiciona
+  uma regra, aplicada por *hooks* determinísticos: não depende de o agente se lembrar.
+  [O que cobrem e o que não cobrem](#regras-que-são-cumpridas).
+- **Um aplicativo nativo em Rust, além da web.** Eu queria tê-lo sempre aberto ao lado do OpenCode e de modelos locais,
+  que precisam da memória do computador. Com GTK, não é preciso manter um navegador aberto.
+
 ## O que ele faz
 
 - **Projetos e tarefas.** Mostra a ficha, as tarefas e o diário de cada projeto, e por onde continuar. As

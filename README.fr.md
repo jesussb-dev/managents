@@ -36,6 +36,31 @@ contexte, et la reprendre les renvoie tous. ManAgents propose des sessions court
 L'état de chaque projet est conservé dans le **coffre** (*vault*), un dossier de notes Markdown que vous
 pouvez ouvrir et modifier avec Obsidian. Les notes sont à vous et se lisent sans ManAgents.
 
+## Comment il a été fait
+
+ManAgents a commencé comme un outil personnel pour dépenser moins de tokens, et je l'ai programmé en utilisant
+Claude Code comme outil. C'est de cet objectif que viennent les notes dans Obsidian et le journal : chaque session
+note ce qu'elle a fait et la suivante repart de là. Appliqué à son propre développement, ce système m'a permis de
+réaliser le projet avec un abonnement de 20 euros et peu de complications.
+
+L'idée de l'écran était que chaque agent soit une planète et de pouvoir tout suivre depuis un seul endroit. À
+partir de là, j'ai ajouté des fonctions peu à peu, en vérifiant les résultats et en veillant à la qualité :
+aujourd'hui, les changements arrivent dans `main` par une PR, avec les tests au vert.
+
+Les décisions qui l'ont le plus marqué :
+
+- **Des notes Markdown, pas une base de données.** Les outils d'agents utilisent déjà Markdown pour leurs
+  instructions : l'agent lit donc l'état du projet sans intermédiaire, et moi, je l'ouvre et le modifie avec Obsidian.
+  En contrepartie, il n'y a ni requêtes ni validation comme dans une base de données.
+- **À chaque projet ses notes et ses règles.** Dans le coffre, chacun a sa fiche, ses tâches, sa carte et son journal,
+  et ses règles s'activent séparément. L'agent travaille ainsi différemment selon le projet, et chaque session l'affine.
+- **Ce qui est appris reste, et ce qui est vérifiable est imposé.** À la fermeture, `/bitacora` propose d'enregistrer
+  dans une skill comment l'agent doit utiliser un outil ou faire quelque chose. Si j'accepte et qu'un programme peut le
+  vérifier, elle ajoute aussi une règle, appliquée par des *hooks* déterministes : cela ne dépend pas de la mémoire de
+  l'agent. [Ce qu'ils couvrent et ce qu'ils ne couvrent pas](#règles-appliquées).
+- **Une application native en Rust, en plus du web.** Je voulais l'avoir toujours ouverte à côté d'OpenCode et de
+  modèles locaux, qui ont besoin de la mémoire de l'ordinateur. Avec GTK, pas besoin de garder un navigateur ouvert.
+
 ## Ce qu'il fait
 
 - **Projets et tâches.** Affiche la fiche, les tâches et le journal de chaque projet, et où reprendre. Les

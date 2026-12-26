@@ -239,6 +239,27 @@ Et l'agent travaille avec votre utilisateur : les moyens connus de désactiver l
 tous les moyens possibles. Ce qui ne doit jamais échouer, exigez-le aussi sur le serveur, avec la CI et la
 protection de branche.
 
+## Face à d'autres outils
+
+Pour mener beaucoup d'agents à la fois, il existe des outils plus complets, comme
+[Orca](https://github.com/stablyai/orca), [Paradev](https://github.com/ParadevAI/Paradev) ou
+[Emdash](https://github.com/generalaction/emdash) : ils montrent les changements de chaque agent, ouvrent la PR sans
+quitter l'application et travaillent aussi sur des machines distantes. Si c'est ce que vous cherchez, ils vous
+conviendront mieux.
+
+ManAgents se concentre sur autre chose :
+
+- **Commencer avec peu de contexte.** Chaque session démarre avec un résumé du projet et se ferme en notant où reprendre.
+- **Vérifier ce que dit l'agent.** Le rapport confronte ses affirmations aux commandes qu'il a exécutées et à git.
+- **Imposer ce qui est vérifiable.** Chaque règle a un cas qui doit être détecté et un autre qui ne doit pas l'être, et
+  s'active projet par projet.
+
+Prévu pour les prochaines versions : des notifications de bureau quand un agent termine ou a besoin d'une décision, les
+changements de sa branche à côté du rapport et l'ouverture de la PR depuis l'application. Aujourd'hui, cette branche se
+relit en dehors de ManAgents.
+
+*Comparé en décembre 2026 avec ce que disent leurs README et leur documentation, sans les essayer.*
+
 ## Compatibilité
 
 ### Outils d'agents

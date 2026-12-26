@@ -340,6 +340,44 @@ pub struct Informe {
     pub guardado: Option<String>,
 }
 
+/// Lo que cambió un agente en su rama. Sin `base` ni `punta` no se puede comparar, y `aviso` dice por qué.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Cambios {
+    pub rama: Option<String>,
+    pub base: Option<String>,
+    pub punta: Option<String>,
+    pub commits: u64,
+    pub posteriores: u64,
+    pub sin_commit: Option<u64>,
+    pub ficheros: Vec<Cambiado>,
+    pub aviso: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Cambiado {
+    pub ruta: String,
+    /// Como se enseña: con la ruta de antes, si cambió, y lo invisible a la vista.
+    pub nombre: String,
+    /// Líneas añadidas y quitadas; de un binario no hay.
+    pub mas: Option<u64>,
+    pub menos: Option<u64>,
+}
+
+/// Las líneas de uno de esos ficheros.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Diferencias {
+    pub trozos: Vec<Trozo>,
+    pub notas: Vec<String>,
+    pub recortado: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Trozo {
+    pub cabecera: String,
+    /// Su tipo (`+`, `-`, un espacio o `\`), su número antes, su número ahora y el texto.
+    pub lineas: Vec<(char, Option<u32>, Option<u32>, String)>,
+}
+
 /// De lo que contesta el servidor solo importa que ha ido bien.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Cambio {}
@@ -546,5 +584,19 @@ mod pruebas {
         assert_eq!(con(&detalle, Some("codex")).as_deref(), Some("opencode"));
         detalle.tiene_ficha = false;
         assert_eq!(con(&detalle, None), None);
+    }
+    #[test]
+    fn los_cambios_de_una_rama_llegan_con_binarios_y_sin_poder_comparar() {
+        let cambios: Cambios = serde_json::from_value(serde_json::json!({
+            "rama": "worktree-auto-x", "base": "a1", "punta": "b2", "commits": 1, "posteriores": 0, "sin_commit": null, "aviso": null,
+            "ficheros": [{"ruta": "a.png", "nombre": "b.png → a.png", "antes": "b.png", "mas": null, "menos": null}],
+        }))
+        .unwrap();
+        assert_eq!((cambios.sin_commit, cambios.ficheros[0].mas), (None, None));
+        let suyas: Diferencias = serde_json::from_value(serde_json::json!({
+            "trozos": [{"cabecera": "", "lineas": [["-", 1, null, "la"], ["\\", null, null, "Sin salto"]]}], "notas": ["Fichero nuevo."], "recortado": false,
+        }))
+        .unwrap();
+        assert_eq!(suyas.trozos[0].lineas, [('-', Some(1), None, "la".into()), ('\\', None, None, "Sin salto".into())]);
     }
 }

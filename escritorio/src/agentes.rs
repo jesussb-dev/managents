@@ -15,6 +15,7 @@ use crate::piezas::{
     bajado, boton, boton_con, boton_de_icono, columna, dar_el_teclado, etiqueta, fila, icono, luz, muelle, parrafo, trazos,
     vaciar, Renglones, CORAL, ORO, VERDE, VIOLETA,
 };
+use crate::registro::De;
 use crate::tiempo::cuando;
 use crate::ventana::{Accion, Acciones};
 
@@ -213,13 +214,13 @@ fn botones(agente: &Agente, ocupado: bool, acciones: &Acciones) -> gtk::Grid {
     if agente.adjuntable {
         puestos.push(mandar(trazos::TERMINAL, t("Adjuntar"), "adjuntar"));
     }
-    let leer = |informe| Accion::LeerAgente { id: id.clone(), informe };
-    puestos.push(uno(trazos::DOCUMENTO, t("Registro"), "registro", leer(false)).upcast());
+    let leer = |que| Accion::LeerAgente { id: id.clone(), que };
+    puestos.push(uno(trazos::DOCUMENTO, t("Registro"), "registro", leer(De::Agente)).upcast());
     if agente.vivo {
         puestos.push(mandar(trazos::PARAR, t("Parar"), "parar"));
     }
     if agente.auto {
-        let informe = uno(trazos::HECHO, t("Informe"), "informe", leer(true));
+        let informe = uno(trazos::HECHO, t("Informe"), "informe", leer(De::Informe));
         informe.set_tooltip_text(Some(&t(
             "Lo que mide ManAgents de su trabajo y lo que afirma el agente, con la marca de su prueba",
         )));

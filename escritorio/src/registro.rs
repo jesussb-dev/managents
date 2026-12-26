@@ -9,6 +9,7 @@ use adw::prelude::*;
 use gtk::{gdk, glib};
 
 use crate::agentes::aspecto;
+use crate::cambios::{resumen, DeRama};
 use crate::datos::{self, Guardado};
 use crate::dialogo::Dialogo;
 use crate::http::{con_consulta, Cliente, Fallo};
@@ -26,6 +27,27 @@ pub enum De {
     Servicio,
     Agente,
     Informe,
+    Cambios,
+}
+
+/// De qué agente es un informe: se dice con su id o, si está guardado, con su fichero.
+#[derive(Debug, Clone)]
+pub struct DeQuien {
+    proyecto: String,
+    tarea: String,
+    cual: (&'static str, String),
+    /// Si se abrió desde la lista de guardados, para volver a ella y a su registro.
+    guardado: Option<Guardado>,
+}
+
+impl DeQuien {
+    pub fn agente(proyecto: &str, tarea: &str, id: &str) -> DeQuien {
+        DeQuien { proyecto: proyecto.into(), tarea: tarea.into(), cual: ("id", id.into()), guardado: None }
+    }
+
+    pub fn fichero(proyecto: &str, tarea: &str, fichero: &str) -> DeQuien {
+        DeQuien { proyecto: proyecto.into(), tarea: tarea.into(), cual: ("fichero", fichero.into()), guardado: None }
+    }
 }
 
 /// Qué se lee: de dónde sale y cómo se presenta.
@@ -60,15 +82,23 @@ impl Lectura {
         }
     }
 
-    /// `cual`: el agente (`id`) o el informe guardado (`fichero`).
-    pub fn informe(proyecto: &str, tarea: &str, cual: (&str, &str)) -> Lectura {
+    fn cambios(quien: &DeQuien) -> Lectura {
+        Lectura {
+            de: De::Cambios,
+            titulo: t_con("Cambios · {titulo}", &[("titulo", &o_en_segundo_plano(&quien.tarea))]),
+            pie: String::new(),
+            ruta: con_consulta("/api/cambios", &[("nombre", &quien.proyecto), (quien.cual.0, &quien.cual.1)]),
+        }
+    }
+
+    fn informe(quien: &DeQuien) -> Lectura {
         Lectura {
             de: De::Informe,
-            titulo: t_con("Informe · {titulo}", &[("titulo", &o_en_segundo_plano(tarea))]),
+            titulo: t_con("Informe · {titulo}", &[("titulo", &o_en_segundo_plano(&quien.tarea))]),
             pie: t(
                 "Lo escribe ManAgents con la sesión, git y la bóveda; las afirmaciones del agente llevan la marca de su prueba.",
             ),
-            ruta: con_consulta("/api/informe", &[("nombre", proyecto), cual]),
+            ruta: con_consulta("/api/informe", &[("nombre", &quien.proyecto), (quien.cual.0, &quien.cual.1)]),
         }
     }
 
@@ -99,6 +129,8 @@ pub struct Registro {
     /// Lo último que se ha puesto; `None` mientras no llega nada.
     puesto: RefCell<Option<String>>,
     apuntes: RefCell<Vec<Apunte>>,
+    /// Los cambios que se están leyendo.
+    rama: RefCell<Option<Rc<DeRama>>>,
     /// Se está leyendo el final: lo que llegue nuevo se sigue.
     al_final: Cell<bool>,
     guardados: RefCell<(String, Vec<Guardado>)>,
@@ -121,6 +153,7 @@ impl Registro {
             lectura: RefCell::default(),
             puesto: RefCell::default(),
             apuntes: RefCell::default(),
+            rama: RefCell::default(),
             al_final: Cell::new(false),
             guardados: RefCell::default(),
         });
@@ -139,7 +172,13 @@ impl Registro {
         });
         // Dentro no hay nada que coja el teclado: las teclas de moverse valen desde cualquier botón.
         let (teclas, desplaza) = (gtk::EventControllerKey::new(), hecho.dialogo.desplaza.downgrade());
-        teclas.connect_key_pressed(move |_, tecla, _, _| {
+        let suyo = Rc::downgrade(&hecho);
+        teclas.connect_key_pressed(move |_, tecla, _, con| {
+            if con.contains(gdk::ModifierType::CONTROL_MASK) && matches!(tecla, gdk::Key::c | gdk::Key::C) {
+                let rama = suyo.upgrade().and_then(|suyo| suyo.rama.borrow().clone());
+                let copiado = rama.is_some_and(|rama| rama.copiar());
+                return if copiado { glib::Propagation::Stop } else { glib::Propagation::Proceed };
+            }
             let (Some(cuanto), Some(desplaza)) = (cuanto_mueve(tecla), desplaza.upgrade()) else {
                 return glib::Propagation::Proceed;
             };
@@ -173,7 +212,7 @@ impl Registro {
         self.apuntes.borrow_mut().clear();
     }
 
-    /// Los botones de arriba, para ir de un informe a su registro y a los demás.
+    /// Los botones de arriba, para ir de un informe a los cambios de su rama, a su registro y a los demás.
     fn poner_nav(&self, nav: &[gtk::Button]) {
         self.soltar_el_teclado(&self.dialogo.nav);
         vaciar(&self.dialogo.nav);
@@ -193,7 +232,8 @@ impl Registro {
         self.dialogo.cuerpo.append(&parrafo(&t("Leyendo…"), &["menor"]));
         self.puesto.replace(None);
         // De un registro interesa el final; un informe se lee desde el principio.
-        self.al_final.set(lectura.de != De::Informe);
+        self.al_final.set(matches!(lectura.de, De::Servicio | De::Agente));
+        self.rama.replace((lectura.de == De::Cambios).then(|| DeRama::nueva(self.cliente.clone(), &lectura.ruta)));
         self.dialogo.desplaza.vadjustment().set_value(0.0);
         self.lectura.replace(Some(lectura));
         let suyo = self.clone();
@@ -203,6 +243,9 @@ impl Registro {
     /// Pide otra vez lo que se está leyendo y pone lo que haya cambiado.
     pub async fn releer(self: Rc<Self>) {
         let Some(Lectura { de, pie, ruta, .. }) = self.lectura.borrow().clone() else { return };
+        if de == De::Cambios {
+            return self.releer_cambios(&ruta).await;
+        }
         let leido = if de == De::Informe {
             pedir::<datos::Informe>(&self.cliente, ruta.clone()).await.map(|informe| {
                 let donde = donde_esta(&informe);
@@ -222,6 +265,29 @@ impl Registro {
                     self.poner(de, &texto);
                     self.puesto.replace(Some(texto));
                 }
+            }
+        }
+    }
+
+    async fn releer_cambios(&self, ruta: &str) {
+        let Some(rama) = self.rama.borrow().clone() else { return };
+        let leido = pedir::<datos::Cambios>(&self.cliente, ruta.into()).await;
+        if let Ok(datos) = &leido {
+            rama.preparar(datos).await;
+        }
+        if !self.rama.borrow().as_ref().is_some_and(|actual| Rc::ptr_eq(actual, &rama)) {
+            return; // mientras tanto se ha ido a otra cosa
+        }
+        match leido {
+            Err(fallo) => self.poner_fallo(&fallo),
+            Ok(datos) => {
+                self.pie.set_text(&resumen(&datos));
+                if rama.nodo.parent().is_none() {
+                    self.vaciar();
+                    self.dialogo.cuerpo.append(&rama.nodo);
+                    self.puesto.replace(Some(String::new()));
+                }
+                rama.poner(datos);
             }
         }
     }
@@ -252,6 +318,7 @@ impl Registro {
                 self.vaciar();
                 cuerpo.append(&informe(texto));
             }
+            De::Cambios => {} // los pone `releer_cambios`
             De::Agente => {
                 // Suele crecer por el final: lo que ya estaba se queda como está.
                 let nuevos = md::apuntes(texto, &idioma::actual().encargos);
@@ -296,7 +363,7 @@ impl Registro {
             let (suyo, este) = (Rc::downgrade(self), guardado.clone());
             let ver = boton_con(&un_guardado(guardado), &["tarjeta", "de-guardado"], move || {
                 if let Some(suyo) = suyo.upgrade() {
-                    suyo.ver_guardado(&este, false);
+                    suyo.ver_guardado(&este);
                 }
             });
             self.dialogo.cuerpo.append(&bajado(if i == 0 { 0 } else { 8 }, ver));
@@ -306,31 +373,71 @@ impl Registro {
         }
     }
 
-    fn ver_guardado(self: &Rc<Self>, guardado: &Guardado, registro: bool) {
+    fn ver_guardado(self: &Rc<Self>, guardado: &Guardado) {
         let proyecto = self.guardados.borrow().0.clone();
-        let suyo = Rc::downgrade(self);
-        let volver = boton(Some(trazos::ATRAS), &t("Informes guardados"), &["boton"], move || {
-            if let Some(suyo) = suyo.upgrade() {
-                suyo.pintar_guardados();
-            }
-        });
-        let mut nav = vec![volver];
-        if guardado.registro {
-            let (trazo, texto) = if registro { (trazos::HECHO, t("Ver el informe")) } else { (trazos::DOCUMENTO, t("Registro")) };
-            let (suyo, este) = (Rc::downgrade(self), guardado.clone());
-            nav.push(boton(Some(trazo), &texto, &["boton"], move || {
-                if let Some(suyo) = suyo.upgrade() {
-                    suyo.ver_guardado(&este, !registro);
-                }
-            }));
-        }
-        let lectura = if registro {
-            Lectura::registro_guardado(&proyecto, guardado)
-        } else {
-            Lectura::informe(&proyecto, &guardado.tarea, ("fichero", &guardado.fichero))
+        let quien =
+            DeQuien { guardado: Some(guardado.clone()), ..DeQuien::fichero(&proyecto, &guardado.tarea, &guardado.fichero) };
+        self.leer_informe(quien, De::Informe);
+        dar_el_teclado(&self.dialogo.nav, "nav-guardados");
+    }
+
+    /// Su informe, los cambios de su rama o, de uno guardado, su registro, con un botón arriba para cada cosa.
+    pub fn leer_informe(self: &Rc<Self>, quien: DeQuien, que: De) {
+        let foco = self.dialogo.nav.root().and_then(|raiz| raiz.focus());
+        let desde_nav = foco.is_some_and(|foco| foco.is_ancestor(&self.dialogo.nav));
+        let lectura = match (que, &quien.guardado) {
+            (De::Cambios, _) => Lectura::cambios(&quien),
+            (De::Agente, Some(guardado)) => Lectura::registro_guardado(&quien.proyecto, guardado),
+            _ => Lectura::informe(&quien),
         };
-        self.empezar(lectura, &nav);
-        nav[0].grab_focus();
+        self.empezar(lectura, &self.nav_de(&quien, que));
+        if desde_nav {
+            dar_el_teclado(&self.dialogo.nav, nombre_de_nav(que));
+        }
+    }
+
+    fn nav_de(self: &Rc<Self>, quien: &DeQuien, vista: De) -> Vec<gtk::Button> {
+        let mut nav = Vec::new();
+        if quien.guardado.is_some() {
+            let suyo = Rc::downgrade(self);
+            let volver = boton(Some(trazos::ATRAS), &t("Informes guardados"), &["boton"], move || {
+                if let Some(suyo) = suyo.upgrade() {
+                    suyo.pintar_guardados();
+                }
+            });
+            volver.set_widget_name("nav-guardados");
+            nav.push(volver);
+        }
+        let mut una = |trazo, texto: String, que: De| {
+            let (suyo, este) = (Rc::downgrade(self), quien.clone());
+            let ir = boton(Some(trazo), &texto, &["boton"], move || {
+                if let Some(suyo) = suyo.upgrade() {
+                    suyo.leer_informe(este.clone(), que);
+                }
+            });
+            ir.set_widget_name(nombre_de_nav(que));
+            ir.set_accessible_role(gtk::AccessibleRole::ToggleButton);
+            let puesta = if que == vista { gtk::AccessibleTristate::True } else { gtk::AccessibleTristate::False };
+            ir.update_state(&[gtk::accessible::State::Pressed(puesta)]);
+            if que == vista {
+                ir.add_css_class("puesta");
+            }
+            nav.push(ir);
+        };
+        una(trazos::HECHO, t("Informe"), De::Informe);
+        una(trazos::RAMA, t("Cambios"), De::Cambios);
+        if quien.guardado.as_ref().is_some_and(|guardado| guardado.registro) {
+            una(trazos::DOCUMENTO, t("Registro"), De::Agente);
+        }
+        nav
+    }
+}
+
+fn nombre_de_nav(que: De) -> &'static str {
+    match que {
+        De::Cambios => "nav-cambios",
+        De::Agente | De::Servicio => "nav-registro",
+        De::Informe => "nav-informe",
     }
 }
 

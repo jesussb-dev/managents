@@ -149,7 +149,7 @@ Para usar um:
 
 2. **Clique em “Launch agent”** nessa tarefa e escolha o modelo.
 3. **Leia o relatório** quando ele terminar. A tarefa terá passado de `#auto` para `#revisar`.
-4. **Revise a branch dele** e faça o merge você mesmo, se ela convencer você.
+4. **Revise a branch dele** em “Changes”, ao lado do relatório, e faça o merge você mesmo, se ela convencer você.
 
 Com o Claude Code, abra antes `claude` uma vez na pasta do projeto e outra na do cofre, e aceite o aviso de
 confiança: sem isso, ele se recusa a lançar o agente.
@@ -250,8 +250,7 @@ O ManAgents se concentra em outra coisa:
 - **Verificar o que o agente diz.** O relatório confronta suas afirmações com os comandos que ele executou e com o git.
 - **Exigir o que dá para verificar.** Cada regra tem um caso que deve ser pego e outro que não, e é ativada por projeto.
 
-Para as próximas versões está previsto ver as mudanças da branch de um agente ao lado do seu relatório e abrir a PR pelo
-aplicativo. Hoje essa branch é revisada fora do ManAgents.
+Para as próximas versões está previsto abrir a PR de um agente pelo aplicativo. Hoje ela é aberta fora do ManAgents.
 
 *Comparado em dezembro de 2026 com o que dizem seus README e sua documentação, sem testá-las.*
 

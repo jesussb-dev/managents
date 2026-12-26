@@ -7,7 +7,7 @@ use crate::cabecera::nombre_de_herramienta;
 use crate::datos::{Agente, Agentes, Cambio, DelAgente, Modelo, Servicios};
 use crate::idioma::{self, Textos};
 use crate::piezas::{buscar_por_nombre, llevar_a_la_vista};
-use crate::registro::{Lectura, Registro};
+use crate::registro::{De, DeQuien, Lectura, Registro};
 
 /// Cada cuánto se pregunta, y cada cuánto si algo está cambiando.
 const TRANQUILO: Duration = Duration::from_millis(6000);
@@ -315,14 +315,12 @@ impl Panel {
         self.abrir_registro(|abierto| abierto.leer(Lectura::de_servicio(&proyecto, &servicio)));
     }
 
-    pub(super) fn leer_agente(self: &Rc<Self>, id: &str, informe: bool) {
+    pub(super) fn leer_agente(self: &Rc<Self>, id: &str, que: De) {
         let (Some(proyecto), Some(agente)) = (self.proyecto_que_se_ve(), self.un_agente(id)) else { return };
-        let lectura = if informe {
-            Lectura::informe(&proyecto, &agente.tarea, ("id", &agente.id))
-        } else {
-            Lectura::de_agente(&proyecto, &agente)
-        };
-        self.abrir_registro(|abierto| abierto.leer(lectura));
+        self.abrir_registro(|abierto| match que {
+            De::Informe | De::Cambios => abierto.leer_informe(DeQuien::agente(&proyecto, &agente.tarea, &agente.id), que),
+            _ => abierto.leer(Lectura::de_agente(&proyecto, &agente)),
+        });
     }
 
     /// El informe que dejó el agente de una tarea por revisar: el conservado o su borrador.
@@ -332,12 +330,12 @@ impl Panel {
         let Some(tarea) = tarea else { return };
         let texto = notas::sin_etiquetas(&tarea.texto);
         let titulo = texto.split(" → ").next().unwrap_or_default();
-        let cual = match (&tarea.informe, &tarea.borrador) {
-            (Some(fichero), _) => ("fichero", fichero.as_str()),
-            (None, Some(id)) => ("id", id.as_str()),
+        let de_quien = match (&tarea.informe, &tarea.borrador) {
+            (Some(fichero), _) => DeQuien::fichero(&proyecto, titulo, fichero),
+            (None, Some(id)) => DeQuien::agente(&proyecto, titulo, id),
             (None, None) => return,
         };
-        self.abrir_registro(|abierto| abierto.leer(Lectura::informe(&proyecto, titulo, cual)));
+        self.abrir_registro(|abierto| abierto.leer_informe(de_quien, De::Informe));
     }
 
     pub(super) fn ver_informes_guardados(self: &Rc<Self>) {

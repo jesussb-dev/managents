@@ -149,7 +149,7 @@ To use one:
 
 2. **Press “Launch agent”** on that task and choose the model.
 3. **Read its report** when it finishes. The task will have gone from `#auto` to `#revisar` (to review).
-4. **Review its branch** and merge it yourself, if it convinces you.
+4. **Review its branch** in “Changes”, next to the report, and merge it yourself, if it convinces you.
 
 With Claude Code, first open `claude` once in the project's folder and once in the vault's, and accept the
 trust prompt: otherwise it refuses to launch the agent.
@@ -252,8 +252,7 @@ ManAgents focuses on something else:
 - **Enforcing what can be checked.** Each rule has a case that must be caught and one that must not, and is enabled
   project by project.
 
-Planned for upcoming versions: seeing the changes in an agent's branch next to its report, and opening the PR from the
-app. Today that branch is reviewed outside ManAgents.
+Planned for upcoming versions: opening an agent's PR from the app. Today it is opened outside ManAgents.
 
 *Compared in December 2026 with what their READMEs and documentation say, without trying them.*
 

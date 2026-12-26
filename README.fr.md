@@ -151,7 +151,7 @@ Pour en utiliser un :
 
 2. **Appuyez sur « Launch agent »** sur cette tâche et choisissez le modèle.
 3. **Lisez son rapport** quand il a fini. La tâche sera passée de `#auto` à `#revisar` (à relire).
-4. **Relisez sa branche** et fusionnez-la vous-même, si elle vous convainc.
+4. **Relisez sa branche** dans « Changes », à côté du rapport, et fusionnez-la vous-même, si elle vous convainc.
 
 Avec Claude Code, ouvrez d'abord `claude` une fois dans le dossier du projet et une fois dans celui du
 coffre, et acceptez l'avis de confiance : sans cela, il refuse de lancer l'agent.
@@ -257,8 +257,8 @@ ManAgents se concentre sur autre chose :
 - **Imposer ce qui est vérifiable.** Chaque règle a un cas qui doit être détecté et un autre qui ne doit pas l'être, et
   s'active projet par projet.
 
-Prévu pour les prochaines versions : les changements de la branche d'un agent à côté de son rapport et l'ouverture de la
-PR depuis l'application. Aujourd'hui, cette branche se relit en dehors de ManAgents.
+Prévu pour les prochaines versions : ouvrir la PR d'un agent depuis l'application. Aujourd'hui, elle s'ouvre en dehors de
+ManAgents.
 
 *Comparé en décembre 2026 avec ce que disent leurs README et leur documentation, sans les essayer.*
 

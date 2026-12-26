@@ -275,7 +275,7 @@ transcripción para distinguir «Ha terminado» de «Parado sin acabar».
 ### Los cambios de su rama
 
 En la ventana del informe, «Cambios» enseña los ficheros que cambió el agente y, al abrir cada uno, sus líneas. Es solo
-para leer: ni comenta, ni mezcla, ni sube nada. De momento, en la web ([aplicación](../escritorio/PARIDAD.md)).
+para leer: ni comenta, ni mezcla, ni sube nada.
 
 - **Qué se compara.** El commit del que salió la rama con el último del agente, los mismos que mide el informe. Los
   commits posteriores a su sesión y los ficheros que dejó sin commit se cuentan, pero no se enseñan.
@@ -508,8 +508,9 @@ o posteriores.
 
 - Copia el reparto, las medidas y los textos de la web. La ventana está en `ventana.rs` y cada parte en su fichero:
   `cabecera.rs`, `identidad.rs` (la columna del proyecto), `sesiones.rs` (el centro), `notas.rs` y `vivo.rs`. Las ventanas de
-  encima parten de `dialogo.rs`: `alta.rs`, `baja.rs`, `reglas.rs` y `registro.rs` (registros e informes). Los colores y
-  tamaños, en `estilo.css`: la letra va un 8 % mayor que el número de la web porque allí la agranda `size-adjust`.
+  encima parten de `dialogo.rs`: `alta.rs`, `baja.rs`, `reglas.rs` y `registro.rs` (registros, informes y, con `cambios.rs`,
+  los de la rama de un agente). Los colores y tamaños, en `estilo.css`: la letra va un 8 % mayor que el número de la web
+  porque allí la agranda `size-adjust`.
 - Con la ventana estrecha ceden las columnas y la cabecera (`ventana.rs` · `estrecha`). Si la cabecera pide más ancho del que
   hay, GTK agranda todo el contenido y se sale por la derecha: por eso la cuota se queda en sus porcentajes, luego sobra
   el nombre, después la cuota entera y, por debajo de 750 px, la campana de los avisos. Lo que pide en cada corte lo mide una prueba de `cabecera.rs`.

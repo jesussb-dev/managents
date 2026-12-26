@@ -6,7 +6,7 @@ import time
 import unittest
 from pathlib import Path
 
-from managents import sesiones, vivo
+from managents import gancho, sesiones, vivo
 
 SESION = "11111111-1111-4111-8111-111111111111"
 OTRA = "22222222-2222-4222-8222-222222222222"
@@ -64,10 +64,10 @@ class Ajustes(unittest.TestCase):
                 ["/usr/bin/python3", "-I", "-S", str(vivo.GANCHO), "/cache/vivo/a b.jsonl"],
             )
 
-    def test_solo_las_herramientas_de_ficheros_y_las_skills_lanzan_el_gancho(self):
+    def test_solo_las_herramientas_de_ficheros_las_skills_y_la_terminal_lanzan_el_gancho(self):
         ajustes = vivo.ajustes(Path("/x.jsonl"))
         for suceso in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
-            self.assertEqual(ajustes["hooks"][suceso][0]["matcher"], "Read|Edit|Write|NotebookEdit|Skill")
+            self.assertEqual(ajustes["hooks"][suceso][0]["matcher"], "Read|Edit|Write|NotebookEdit|Skill|Bash")
         for suceso in ("SessionStart", "UserPromptSubmit", "Stop"):
             self.assertNotIn("matcher", ajustes["hooks"][suceso][0])
 
@@ -245,7 +245,7 @@ class Archivos(unittest.TestCase):
         self.assertEqual([archivo["ruta"] for archivo in self.seguimiento.archivos(500)], ["/etc/hosts", "~/Boveda/Inicio.md"])
 
     def test_las_herramientas_que_no_son_de_ficheros_no_cuentan(self):
-        self.apuntar(antes("Bash", "/repo/a.py", "t1", 10), despues("Grep", "/repo/a.py", "t1", 10))
+        self.apuntar(antes("Glob", "/repo/a.py", "t1", 10), despues("Grep", "/repo/a.py", "t1", 10))
         self.apuntar(antes("Read", None, "t2", 10), antes("Read", "", "t3", 10))
         self.assertEqual(self.seguimiento.archivos(500), [])
 
@@ -268,6 +268,148 @@ class Archivos(unittest.TestCase):
         self.apuntar(antes("Read", "/repo/a.py", "t1", 10), despues("Read", "/repo/a.py", "t1", 10))
         self.apuntar({"s": "inicio", "t": 20, "sesion": SESION, "origen": "compact"})
         self.assertEqual(len(self.seguimiento.archivos(500)), 1)
+
+
+class ConOrdenesDeTerminal(unittest.TestCase):
+    """Con el gancho de verdad, git de verdad y las órdenes ejecutadas."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.fuera = Path(tmp.name).resolve()
+        self.repo = self.fuera / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q")
+        (self.repo / ".gitignore").write_text("hecho/\n", encoding="utf-8")
+        for nombre in ("a.py", "b.py", "c.py"):
+            (self.repo / nombre).write_text("x\n", encoding="utf-8")
+        self.git("add", ".")
+        self.seguimiento = vivo.Seguimiento(self.repo)
+        self.cuenta = 0
+
+    def git(self, *argumentos):
+        subprocess.run(["git", "-C", str(self.repo), *argumentos], check=True, capture_output=True, timeout=20)
+
+    def avisar(self, suceso, orden, identificador, carpeta=None):
+        time.sleep(0.02)  # el reloj de los ficheros va a saltos de unos milisegundos
+        aviso = {
+            "hook_event_name": suceso, "session_id": SESION, "cwd": str(carpeta or self.repo), "tool_name": "Bash",
+            "tool_input": {"command": orden}, "tool_use_id": identificador,
+        }
+        self.seguimiento.apuntar(gancho.apunte(aviso, time.time()))
+
+    def ejecutar(self, orden, carpeta=None):
+        self.cuenta += 1
+        self.avisar("PreToolUse", orden, f"b{self.cuenta}", carpeta)
+        hecho = subprocess.run(["bash", "-c", orden], cwd=carpeta or self.repo, capture_output=True, timeout=20)
+        self.avisar("PostToolUseFailure" if hecho.returncode else "PostToolUse", orden, f"b{self.cuenta}", carpeta)
+
+    def vistos(self):
+        return {archivo["ruta"]: (archivo["estado"], archivo["veces"]) for archivo in self.seguimiento.archivos(time.time())}
+
+    def test_uno_que_solo_se_nombra_es_leido(self):
+        self.ejecutar("cat a.py")
+        self.ejecutar("sed -n 1p a.py")
+        self.assertEqual(self.vistos(), {"a.py": ("leido", 2)})
+
+    def test_uno_que_cambia_es_editado_aunque_no_se_nombre(self):
+        self.ejecutar("sed -i s/x/y/ a.py; python3 - <<'FIN'\nopen('b.' + 'py', 'w').write('z')\nFIN")
+        self.assertEqual(self.vistos(), {"a.py": ("editado", 1), "b.py": ("editado", 1)})
+
+    def test_uno_nuevo_es_creado_se_nombre_o_no(self):
+        self.ejecutar("echo x > nuevo.py; python3 -c \"open('otro' + '.py', 'w')\"")
+        self.assertEqual(self.vistos(), {"nuevo.py": ("creado", 1), "otro.py": ("creado", 1)})
+        self.ejecutar("echo y > nuevo.py")
+        self.assertEqual(self.vistos()["nuevo.py"], ("creado", 2))
+
+    def test_cuenta_uno_movido_y_no_el_que_ya_no_esta(self):
+        self.ejecutar("mv a.py movido.py")
+        self.assertEqual(self.vistos(), {"movido.py": ("creado", 1)})
+
+    def test_lo_que_cambia_entre_dos_ordenes_no_es_de_la_sesion(self):
+        self.ejecutar("true")
+        time.sleep(0.02)
+        (self.repo / "b.py").write_text("de la persona\n", encoding="utf-8")
+        (self.repo / "suyo.py").write_text("de la persona\n", encoding="utf-8")
+        self.ejecutar("true")
+        self.assertEqual(self.vistos(), {})
+
+    def test_uno_de_la_persona_que_luego_cambia_la_sesion_es_editado(self):
+        (self.repo / "suyo.py").write_text("de la persona\n", encoding="utf-8")
+        self.ejecutar("true")
+        self.ejecutar("for f in s*.py; do echo y > $f; done")
+        self.assertEqual(self.vistos(), {"suyo.py": ("editado", 1)})
+
+    def test_lo_que_cambia_al_acabar_la_orden_y_antes_de_mirarlo_no_es_suyo(self):
+        aviso = {"cwd": str(self.repo), "tool_name": "Bash", "tool_input": {"command": "cat a.py"}, "tool_use_id": "x1"}
+        time.sleep(0.02)
+        for suceso in ("PreToolUse", "PostToolUse"):
+            apunte = gancho.apunte({"hook_event_name": suceso, "session_id": SESION, **aviso}, time.time())
+            if suceso == "PostToolUse":
+                time.sleep(0.02)
+                for nombre in ("a.py", "b.py"):
+                    (self.repo / nombre).write_text("de la persona\n", encoding="utf-8")
+            self.seguimiento.apuntar(apunte)
+        self.assertEqual(self.vistos(), {"a.py": ("leido", 1)})
+
+    def test_lo_que_edita_otra_herramienta_a_la_vez_no_se_cuenta_dos_veces(self):
+        ruta = str(self.repo / "a.py")
+        self.avisar("PreToolUse", "true", "x1")
+        self.seguimiento.apuntar(antes("Edit", ruta, "e1", time.time()))
+        time.sleep(0.02)
+        (self.repo / "a.py").write_text("y\n", encoding="utf-8")
+        time.sleep(0.02)
+        self.seguimiento.apuntar(despues("Edit", ruta, "e1", time.time()))
+        self.avisar("PostToolUse", "true", "x1")
+        self.assertEqual(self.vistos(), {"a.py": ("editado", 1)})
+
+    def test_una_orden_que_falla_tambien_pudo_tocar_algo(self):
+        self.ejecutar("echo y > a.py; false")
+        self.assertEqual(self.vistos(), {"a.py": ("editado", 1)})
+
+    def test_lo_ignorado_por_git_no_sale_salvo_si_se_nombra(self):
+        self.ejecutar("mkdir hecho; for n in 1 2; do echo x > hecho/$n.o; done; echo x > hecho/3.o")
+        self.assertEqual(self.vistos(), {"hecho/3.o": ("creado", 1)})
+
+    def test_fuera_del_repositorio_solo_lo_que_se_nombra(self):
+        nota, otra = self.fuera / "nota.md", self.fuera / "otra.md"
+        nota.write_text("x", encoding="utf-8")
+        otra.write_text("x", encoding="utf-8")
+        self.ejecutar(f"echo y > {nota}; cat {otra}")
+        self.assertEqual(self.vistos(), {str(nota): ("editado", 1), str(otra): ("leido", 1)})
+
+    def test_mira_tambien_el_repositorio_al_que_se_cambia(self):
+        otro = self.fuera / "otro"
+        subprocess.run(["git", "init", "-q", str(otro)], check=True, timeout=20)
+        (otro / "z.py").write_text("x", encoding="utf-8")
+        self.ejecutar(f"cd {otro} && for f in *.py; do echo y > $f; done")
+        self.assertEqual(self.vistos(), {str(otro / "z.py"): ("editado", 1)})
+
+    def test_un_cambio_en_masa_no_llena_la_lista(self):
+        self.ejecutar(f"for n in $(seq {vivo.CAMBIOS_MAXIMOS + 1}); do echo x > m$n; done; echo y > a.py")
+        self.assertEqual(self.vistos(), {"a.py": ("editado", 1)})
+
+    def test_dos_ordenes_a_la_vez_no_cuentan_dos_veces_el_mismo_cambio(self):
+        self.avisar("PreToolUse", "uno", "x1")
+        self.avisar("PreToolUse", "otro", "x2")
+        time.sleep(0.02)
+        (self.repo / "a.py").write_text("y\n", encoding="utf-8")
+        self.avisar("PostToolUse", "uno", "x1")
+        self.avisar("PostToolUse", "otro", "x2")
+        self.assertEqual(self.vistos(), {"a.py": ("editado", 1)})
+
+    def test_una_orden_sin_su_principio_o_denegada_no_cuenta(self):
+        self.avisar("PostToolUse", "cat a.py", "x1")
+        self.avisar("PreToolUse", "cat a.py", "x2")
+        self.seguimiento.apuntar({"s": "fin", "t": time.time(), "sesion": SESION})
+        self.avisar("PostToolUse", "cat a.py", "x2")
+        self.assertEqual(self.vistos(), {})
+
+    def test_sin_git_solo_lo_que_se_nombra(self):
+        suelta = self.fuera / "suelta"
+        suelta.mkdir()
+        self.ejecutar("echo x > n.txt; for n in 1 2; do echo x > m$n; done", suelta)
+        self.assertEqual(self.vistos(), {str(suelta / "n.txt"): ("creado", 1)})
 
 
 class Skills(unittest.TestCase):

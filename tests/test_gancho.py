@@ -102,6 +102,70 @@ class Apunte(unittest.TestCase):
         self.assertIsNone(linea["ruta"])
 
 
+class OrdenDeTerminal(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.repo = Path(tmp.name)
+        (self.repo / "docs").mkdir()
+        for ruta in ("a.py", "b.py", "docs/a b.md", "docs/c.md"):
+            (self.repo / ruta).write_text("x", encoding="utf-8")
+
+    def apunte(self, orden, suceso="PreToolUse"):
+        entrada = aviso(suceso, tool_name="Bash", tool_input={"command": orden}, tool_use_id="t1")
+        return gancho.apunte({**entrada, "cwd": str(self.repo)}, 1)
+
+    def rutas(self, orden):
+        return [str(Path(ruta).relative_to(self.repo)) for ruta in self.apunte(orden)["rutas"]]
+
+    def test_apunta_los_archivos_que_nombra_y_donde_se_ejecuta(self):
+        linea = self.apunte("sed -n 1,20p a.py | grep x && cat 'docs/a b.md' nada.py")
+        self.assertEqual(
+            linea,
+            {
+                "s": "antes", "t": 1, "sesion": SESION, "h": "Bash", "id": "t1",
+                "carpetas": [str(self.repo)],
+                "rutas": [str(self.repo / "a.py"), str(self.repo / "docs/a b.md")],
+            },
+        )
+
+    def test_no_guarda_nada_mas_de_la_orden(self):
+        for suceso in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
+            linea = self.apunte("CLAVE=secreto curl -H 'token: secreto' https://x.es/secreto a.py", suceso)
+            self.assertNotIn("secreto", json.dumps(linea))
+            self.assertEqual(linea["rutas"], [str(self.repo / "a.py")])
+
+    def test_sigue_los_cambios_de_carpeta(self):
+        linea = self.apunte("cd docs && cat c.md; cat a.py")
+        self.assertEqual(linea["carpetas"], [str(self.repo), str(self.repo / "docs")])
+        self.assertEqual(linea["rutas"], [str(self.repo / "docs/c.md"), str(self.repo / "a.py")])
+
+    def test_el_programa_que_se_ejecuta_no_cuenta_como_archivo(self):
+        self.assertEqual(self.rutas("./a.py b.py"), ["b.py"])
+        self.assertEqual(self.rutas("X=1 ./a.py | ./a.py; ./a.py"), [])
+
+    def test_lo_que_se_nombra_dentro_de_un_texto_no_cuenta(self):
+        self.assertEqual(self.rutas("git commit -m 'cambia a.py y b.py'"), [])
+        self.assertEqual(self.rutas("cat > b.py <<'FIN'\nmira a.py\nFIN\ncat docs/c.md"), ["b.py", "docs/c.md"])
+        self.assertEqual(self.rutas("cat <<FIN > b.py\nmira a.py\nFIN"), ["b.py"])
+
+    def test_una_carpeta_o_una_orden_a_medio_cerrar_no_rompen(self):
+        self.assertEqual(self.rutas("ls docs"), [])
+        self.assertEqual(self.rutas("cat a.py 'sin cerrar"), ["a.py"])
+        self.assertEqual(self.rutas("cat a.py \0 b.py"), ["a.py", "b.py"])
+
+    def test_la_misma_ruta_una_vez_y_con_tope(self):
+        self.assertEqual(self.rutas("cat a.py ./a.py docs/../a.py"), ["a.py"])
+        for n in range(gancho.RUTAS_MAXIMAS + 5):
+            (self.repo / f"f{n}").touch()
+        self.assertEqual(len(self.rutas("cat " + " ".join(f"f{n}" for n in range(gancho.RUTAS_MAXIMAS + 5)))), gancho.RUTAS_MAXIMAS)
+
+    def test_sin_orden_o_sin_carpeta_no_rompe(self):
+        self.assertEqual(self.apunte(None)["rutas"], [])
+        sin = aviso("PreToolUse", tool_name="Bash", tool_input={"command": "cat a.py"}, tool_use_id="t1")
+        self.assertEqual(gancho.apunte({**sin, "cwd": None}, 1)["carpetas"], [])
+
+
 class Programa(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

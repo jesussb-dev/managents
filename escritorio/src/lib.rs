@@ -5,6 +5,7 @@ pub mod agentes;
 pub mod alta;
 pub mod baja;
 pub mod cabecera;
+pub mod cambios;
 pub mod datos;
 pub mod dialogo;
 pub mod encuentro;

@@ -154,7 +154,7 @@ So geht es:
 2. **Klicke auf „Launch agent“** bei dieser Aufgabe und wähle das Modell.
 3. **Lies seinen Bericht**, wenn er fertig ist. Die Aufgabe ist dann von `#auto` zu `#revisar` (zu prüfen)
    gewechselt.
-4. **Prüfe seinen Branch** und führe ihn selbst zusammen, wenn er dich überzeugt.
+4. **Prüfe seinen Branch** unter „Changes“, neben dem Bericht, und führe ihn selbst zusammen, wenn er dich überzeugt.
 
 Öffne bei Claude Code vorher `claude` einmal im Ordner des Projekts und einmal in dem des Vaults und bestätige
 die Vertrauensabfrage: Sonst weigert es sich, den Agenten zu starten.
@@ -261,8 +261,7 @@ ManAgents konzentriert sich auf etwas anderes:
 - **Durchsetzen, was sich prüfen lässt.** Jede Regel hat einen Fall, der erkannt werden muss, und einen, der es nicht
   darf, und wird pro Projekt aktiviert.
 
-Für kommende Versionen geplant: die Änderungen des Branches eines Agenten neben seinem Bericht und das Öffnen des PR aus
-der App. Heute wird dieser Branch außerhalb von ManAgents geprüft.
+Für kommende Versionen geplant: das Öffnen des PR eines Agenten aus der App. Heute wird er außerhalb von ManAgents geöffnet.
 
 *Verglichen im Dezember 2026 anhand ihrer READMEs und ihrer Dokumentation, ohne sie auszuprobieren.*
 

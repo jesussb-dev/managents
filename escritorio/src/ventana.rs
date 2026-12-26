@@ -29,7 +29,7 @@ use crate::piezas::{
     recortada, sin_perder_el_teclado, trazos, vaciar, CORAL, TINTA_3, VERDE,
 };
 use crate::recuerdo::{self, Recuerdo};
-use crate::registro::Registro;
+use crate::registro::{De, Registro};
 use crate::sesiones::{Centro, Contenido};
 use crate::terminal::{Cola, Despues, Envio, Terminal};
 use crate::{alta, baja, identidad, notas, reglas, vivo};
@@ -101,10 +101,10 @@ pub enum Accion {
         id: String,
         que: &'static str,
     },
-    /// Su registro o su informe.
+    /// Su registro, su informe o los cambios de su rama.
     LeerAgente {
         id: String,
-        informe: bool,
+        que: De,
     },
     /// Si se borra ese agente; sin él, deja de preguntarlo.
     PreguntarPorAgente(Option<String>),
@@ -951,7 +951,7 @@ impl Panel {
             Accion::MandarAlServicio { id, que } => self.mandar_al_servicio(id, que),
             Accion::LeerServicio(id) => self.leer_servicio(&id),
             Accion::MandarAlAgente { id, que } => self.mandar_al_agente(id, que),
-            Accion::LeerAgente { id, informe } => self.leer_agente(&id, informe),
+            Accion::LeerAgente { id, que } => self.leer_agente(&id, que),
             Accion::PreguntarPorAgente(id) => self.preguntar_por_agente(id),
             Accion::VerAnteriores => {
                 let todos = self.marcha.borrow().anteriores;

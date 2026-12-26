@@ -208,6 +208,14 @@ button.boton.por-defecto { border-color: alpha(#5cc8b8, 0.6); }
 button.tarjeta.de-guardado { color: #b6bfe0; font-weight: 400; box-shadow: none; }
 button.tarjeta.de-guardado:hover { color: #f2c14e; border-color: #f2c14e; }
 .nav-de-dialogo { padding: 10px 20px; border-bottom: 1px solid alpha(#a8b8ff, 0.15); }
+button.boton.puesta { color: #f2c14e; border-color: #f2c14e; }
+.cambio { border: 1px solid alpha(#a8b8ff, 0.16); border-radius: 12px; }
+button.de-cambio { padding: 9px 14px; min-height: 0; border: none; border-radius: 0; background: alpha(#a8b8ff, 0.05); box-shadow: none; font-weight: 400; color: #eef1ff; }
+button.de-cambio:hover { color: #f2c14e; }
+.diff { padding: 4px 0; border-top: 1px solid alpha(#a8b8ff, 0.16); background: alpha(#030510, 0.65); }
+.diff .de-nota { padding: 6px 12px; }
+textview.lineas, textview.lineas text { background: none; color: #b6bfe0; font-variant-ligatures: none; }
+button.de-cambio .mono { font-variant-ligatures: none; }
 .apunte { margin-top: 7px; padding: 0 12px; }
 .apunte.de-texto { margin-top: 19px; padding-top: 17px; border-top: 1px solid alpha(#a8b8ff, 0.18); }
 .apunte.de-encargo { margin-top: 10px; padding: 10px 12px; border-radius: 10px; background: alpha(#f2c14e, 0.07); }

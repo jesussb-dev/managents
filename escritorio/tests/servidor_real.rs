@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use escritorio::agentes::Marcha;
 use escritorio::datos::{
-    Abierta, Agentes, Archivadas, Baja, Cambiadas, Costes, Cuotas, DelAgente, Detalle, Informe, Proyectos, Registro, Reglas,
-    Servicios,
+    Abierta, Agentes, Archivadas, Baja, Cambiadas, Cambios, Costes, Cuotas, DelAgente, Detalle, Informe, Proyectos, Registro,
+    Reglas, Servicios,
 };
 use escritorio::encuentro::{conectar, reencontrar, Servidor};
 use escritorio::flujo::{seguir, Aviso, Suceso};
@@ -327,6 +327,8 @@ fn lo_que_esta_en_marcha_y_con_que_se_lanza_un_agente() {
 
     let informe = con_consulta("/api/informe", &[("nombre", "Faro"), ("fichero", "no-esta.md")]);
     assert!(matches!(cliente.pedir::<Informe>(&informe), Err(Fallo::DelServidor { estado: 404, .. })));
+    let cambios = informe.replace("/api/informe", "/api/cambios");
+    assert!(matches!(cliente.pedir::<Cambios>(&cambios), Err(Fallo::DelServidor { estado: 404, .. })));
 
     let Cuotas { herramientas } = cliente.pedir("/api/cuota").unwrap();
     assert!(herramientas.iter().any(|una| una.nombre == "claude-code"), "{herramientas:?}");

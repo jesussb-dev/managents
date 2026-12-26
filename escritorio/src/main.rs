@@ -7,6 +7,7 @@ use escritorio::encuentro::{conectar_o_arrancar, Opciones, Servidor, LANZADO};
 use escritorio::idioma::t;
 use escritorio::piezas::{boton, cargar_letra, columna, etiqueta, parrafo};
 use escritorio::recuerdo::{self, Recuerdo};
+use escritorio::registro::De;
 use escritorio::ventana::{montar, Accion, Acciones};
 use gtk::{gdk, gio, glib};
 
@@ -188,8 +189,9 @@ fn poner_ordenes(ventana: &adw::ApplicationWindow, acciones: &Acciones) {
         ("arrancar-servicio", |id| Accion::MandarAlServicio { id, que: "arrancar" }),
         ("parar-servicio", |id| Accion::MandarAlServicio { id, que: "parar" }),
         ("leer-servicio", Accion::LeerServicio),
-        ("leer-agente", |id| Accion::LeerAgente { id, informe: false }),
-        ("leer-informe", |id| Accion::LeerAgente { id, informe: true }),
+        ("leer-agente", |id| Accion::LeerAgente { id, que: De::Agente }),
+        ("leer-informe", |id| Accion::LeerAgente { id, que: De::Informe }),
+        ("leer-cambios", |id| Accion::LeerAgente { id, que: De::Cambios }),
         ("parar-agente", |id| Accion::MandarAlAgente { id, que: "parar" }),
         ("conservar-agente", |id| Accion::MandarAlAgente { id, que: "conservar" }),
     ];

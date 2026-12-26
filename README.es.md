@@ -150,7 +150,7 @@ Para usarlo:
 
 2. **Pulsa «Lanzar agente»** en esa tarea y elige con qué modelo.
 3. **Lee su informe** cuando termine. La tarea habrá pasado de `#auto` a `#revisar`.
-4. **Revisa su rama** y mézclala tú, si te convence.
+4. **Revisa su rama** en «Cambios», junto al informe, y mézclala tú, si te convence.
 
 Con Claude Code, abre antes `claude` una vez en la carpeta del proyecto y otra en la de la bóveda, y acepta
 el aviso de confianza: sin eso se niega a lanzar el agente.
@@ -248,8 +248,7 @@ ManAgents se centra en otra cosa:
 - **Comprobar lo que dice el agente.** El informe contrasta sus afirmaciones con las órdenes que ejecutó y con git.
 - **Exigir lo que se puede comprobar.** Cada regla lleva un caso que debe saltar y otro que no, y se activa por proyecto.
 
-Para próximas versiones está previsto ver los cambios de la rama de un agente junto a su informe y abrir la PR desde la
-aplicación. Hoy esa rama se revisa fuera de ManAgents.
+Para próximas versiones está previsto abrir la PR de un agente desde la aplicación. Hoy se abre fuera de ManAgents.
 
 *Comparado en diciembre de 2026 con lo que cuentan sus README y su documentación, sin probarlas.*
 

@@ -287,6 +287,30 @@
   .registro > .de-error { color: var(--color-coral); }
   .registro > li:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
   .registro > .de-encargo:first-child { padding-top: 0.6rem; }
+
+  /* Los cambios de una rama: un desplegable por fichero. Los números no se copian al seleccionar el código. */
+  .cambio { border: 1px solid rgb(168 184 255 / 0.16); border-radius: 0.75rem; overflow: clip; }
+  .cambio + .cambio { margin-top: 0.6rem; }
+  .cambio > summary { display: flex; align-items: baseline; gap: 0.75rem; padding: 0.55rem 0.9rem; background: rgb(168 184 255 / 0.05); font-size: 0.875rem; cursor: pointer; }
+  .cambio > summary::before { content: "▸"; flex: none; color: var(--color-tinta-3); }
+  .cambio[open] > summary::before { content: "▾"; }
+  .cambio > summary:hover { color: var(--color-oro); }
+  .diff { border-top: 1px solid rgb(168 184 255 / 0.16); background: rgb(3 5 16 / 0.65); }
+  .trozo { padding-bottom: 0.4rem; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.45; tab-size: 4; }
+  .trozo > .cabecera { padding: 0.35rem 0.75rem; color: var(--color-tinta-3); overflow-wrap: anywhere; }
+  .trozo > .linea { display: grid; grid-template-columns: 3.2rem 3.2rem 1.4rem minmax(0, 1fr); color: var(--color-tinta-2); }
+  .linea > .numero, .linea > .signo { user-select: none; color: var(--color-tinta-3); text-align: right; }
+  .linea > .signo { text-align: center; }
+  .linea > .codigo { padding-right: 0.75rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .linea.de-mas { background: rgb(92 200 184 / 0.13); color: var(--color-tinta); }
+  .linea.de-menos { background: rgb(255 107 74 / 0.13); color: var(--color-tinta); }
+  .linea.de-mas > .signo { color: var(--color-verde); }
+  .linea.de-menos > .signo { color: var(--color-coral); }
+  .linea.de-nota { color: var(--color-tinta-3); font-style: italic; }
+  @media (max-width: 40rem) {
+    .trozo > .linea { grid-template-columns: 0 2.8rem 1.2rem minmax(0, 1fr); }
+    .linea > .numero:first-child { visibility: hidden; }
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

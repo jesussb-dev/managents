@@ -16,6 +16,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import urlencode
 
 from managents import agentes, avisos, boveda, config, idioma, informe, puerta, reglas, servicios, servidor, sesiones, terminales, vivo
 from tests.test_reglas import REGLA
@@ -2114,6 +2115,148 @@ class Agentes(ConServidor):
         self.assertEqual(estado, 404)
         estado, datos = self.pedir("GET", "/api/informe?nombre=Demo&fichero=2026-12-18-0229-auto-viejo.md")
         self.assertEqual((estado, datos["estado"]), (200, "guardado"))
+
+    # ---- Los cambios de su rama ----
+
+    RAMA = "worktree-auto-tercera-para-el-agente"
+
+    def git(self, *argumentos, donde=None, fecha="2026-12-20T09:00:00Z"):
+        quien = {"GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@a", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@a"}
+        entorno = {**os.environ, **quien, "GIT_AUTHOR_DATE": fecha, "GIT_COMMITTER_DATE": fecha}
+        orden = ["git", "-C", str(donde or self.repo), *argumentos]
+        return subprocess.run(orden, check=True, capture_output=True, text=True, env=entorno).stdout.strip()
+
+    def con_rama(self, estado="done"):
+        """El agente acabó y dejó un commit en su rama, de verdad. Devuelve (base, punta)."""
+        self.git("init", "-q", "-b", "main")
+        (self.repo / "a.txt").write_text("uno\n", encoding="utf-8")
+        self.git("add", "a.txt")
+        self.git("commit", "-q", "-m", "Base")
+        base = self.git("rev-parse", "HEAD")
+        self.worktree = self.repo / ".claude" / "worktrees" / "auto-tercera-para-el-agente"
+        self.git("branch", self.RAMA)
+        donde = {"originalHeadCommit": base, "worktreeBranch": self.RAMA, "worktreePath": str(self.worktree), "originalBranch": "main"}
+        final = [self.FIN] if estado == "done" else []
+        self.acabado({"type": "worktree-state", "worktreeSession": donde}, *self.PRUEBAS, *final, estado=estado, afirmaciones=self.DICE)
+        shutil.rmtree(self.worktree, ignore_errors=True)
+        self.git("worktree", "add", "-q", str(self.worktree), self.RAMA)
+        return base, self.suyo("Suyo", **{"a.txt": "uno\ndos\n", "canción.txt": "la\n"})
+
+    def suyo(self, asunto, fecha="2026-12-20T10:01:00Z", **ficheros):
+        for nombre, contenido in ficheros.items():
+            (self.worktree / nombre).write_text(contenido, encoding="utf-8")
+        self.git("add", "-A", donde=self.worktree)
+        self.git("commit", "-q", "-m", asunto, donde=self.worktree, fecha=fecha)
+        return self.git("rev-parse", "HEAD", donde=self.worktree)
+
+    def cambios(self, **consulta):
+        return self.pedir("GET", "/api/cambios?" + urlencode({"nombre": "Demo", "id": self.CORTO, **consulta}))
+
+    def de_guardado(self, fichero, **consulta):
+        return self.pedir("GET", "/api/cambios?" + urlencode({"nombre": "Demo", "fichero": fichero, **consulta}))
+
+    def sin_rama(self):
+        self.git("worktree", "remove", "--force", str(self.worktree))
+        self.git("branch", "-q", "-D", self.RAMA)
+
+    def test_los_cambios_de_su_rama_y_las_lineas_de_un_fichero(self):
+        base, punta = self.con_rama()
+        self.suyo("De otro, después", fecha="2026-12-21T10:00:00Z", **{"a.txt": "otra cosa\n"})
+        (self.worktree / "suelto.txt").write_text("x", encoding="utf-8")
+        estado, datos = self.cambios()
+        self.assertEqual(estado, 200)
+        self.assertEqual(datos["ficheros"], [
+            {"ruta": "a.txt", "nombre": "a.txt", "antes": None, "mas": 1, "menos": 0},
+            {"ruta": "canción.txt", "nombre": "canción.txt", "antes": None, "mas": 1, "menos": 0},
+        ])
+        del datos["ficheros"]
+        self.assertEqual(datos, {"rama": self.RAMA, "base": base, "punta": punta, "commits": 1, "posteriores": 1, "sin_commit": 1, "aviso": None})
+        estado, datos = self.cambios(ruta="canción.txt", base=base, punta=punta)
+        self.assertEqual((estado, datos), (200, {
+            "trozos": [{"cabecera": "", "lineas": [["+", None, 1, "la"]]}], "notas": ["Fichero nuevo."], "recortado": False}))
+
+    def test_solo_se_ensenan_los_ficheros_y_los_commits_que_calcula_el_servidor(self):
+        base, punta = self.con_rama()
+        self.assertEqual(self.cambios(ruta="b.txt", base=base, punta=punta)[0], 404)
+        self.assertEqual(self.cambios(ruta="a.txt", base=punta, punta=base)[0], 409)
+        self.assertEqual(self.cambios(ruta="a.txt", base="--output=/tmp/x", punta=punta)[0], 409)
+        self.assertEqual(self.cambios(ruta="a.txt", base=base)[0], 400)
+        self.assertEqual(self.cambios(id="b67bcced")[0], 404)
+        self.assertEqual(self.de_guardado("../Tareas.md")[0], 404)
+
+    def test_mientras_trabaja_sus_cambios_avanzan(self):
+        base, punta = self.con_rama(estado="working")
+        self.assertEqual(self.cambios()[1]["punta"], punta)
+        otra = self.suyo("Otro suyo", **{"b.txt": "x\n"})
+        self.assertEqual(self.cambios()[1]["punta"], otra)
+        estado, datos = self.cambios(ruta="a.txt", base=base, punta=punta)
+        self.assertEqual((estado, "ha cambiado" in datos["error"]), (409, True))
+
+    def test_conservado_se_siguen_viendo_con_la_rama_borrada_y_sin_su_agente(self):
+        base, punta = self.con_rama()
+        self.pedir("GET", "/api/agentes?nombre=Demo")
+        self.assertEqual(self.conservar()[0], 200)
+        fichero = Path(self.apunte()["informe"]).name
+        self.sin_rama()
+        por_agente = self.cambios()
+        self.hay()
+        self.transcripcion.unlink()
+        for quien, (estado, datos) in (("agente", por_agente), ("sin agente", self.cambios()), ("guardado", self.de_guardado(fichero))):
+            with self.subTest(quien):
+                self.assertEqual((estado, datos["rama"], datos["base"], datos["punta"], datos["aviso"]), (200, self.RAMA, base, punta, None))
+                self.assertEqual([f["ruta"] for f in datos["ficheros"]], ["a.txt", "canción.txt"])
+        self.assertEqual(self.de_guardado(fichero, ruta="a.txt", base=base, punta=punta)[1]["trozos"][0]["lineas"][1], ["+", None, 2, "dos"])
+
+    def test_conservado_no_cambia_aunque_su_sesion_siga(self):
+        _, punta = self.con_rama()
+        self.pedir("GET", "/api/agentes?nombre=Demo")
+        self.conservar()
+        self.suyo("Al retomarla", fecha="2026-12-20T10:20:00Z", **{"b.txt": "x\n"})
+        with self.transcripcion.open("a", encoding="utf-8") as fichero:
+            fichero.write(json.dumps({**self.FIN, "timestamp": "2026-12-20T10:21:00.000Z"}) + "\n")
+        datos = self.cambios()[1]
+        self.assertEqual((datos["punta"], datos["commits"], datos["posteriores"]), (punta, 1, 1))
+
+    def test_sin_sus_commits_en_el_repo_lo_dice(self):
+        self.con_rama()
+        self.pedir("GET", "/api/agentes?nombre=Demo")
+        self.conservar()
+        self.sin_rama()
+        self.git("reflog", "expire", "--expire=now", "--all")
+        self.git("gc", "-q", "--prune=now")
+        estado, datos = self.cambios()
+        self.assertEqual((estado, datos["punta"], datos["ficheros"]), (200, None, []))
+        self.assertIn("Git ya no tiene los commits", datos["aviso"])
+
+    def sin_apuntar(self, ruta):
+        """Como los dejaba ManAgents antes: sin rama ni commits en la cabecera."""
+        texto = re.sub(r"(?m)^(rama|base|punta): .*\n", "", ruta.read_text(encoding="utf-8"))
+        ruta.write_text(texto.replace("Pasan las pruebas", "DE ANTES"), encoding="utf-8")
+
+    def test_un_borrador_de_antes_gana_los_commits_sin_rehacerse(self):
+        _, punta = self.con_rama()
+        self.pedir("GET", "/api/agentes?nombre=Demo")
+        self.sin_apuntar(self.borrador())
+        self.conservar()
+        guardado = Path(self.apunte()["informe"]).read_text(encoding="utf-8")
+        self.assertIn(f"punta: {punta}\n", guardado)
+        self.assertIn("DE ANTES", guardado)
+
+    def test_un_conservado_de_antes_usa_su_agente_y_sin_el_lo_explica(self):
+        _, punta = self.con_rama()
+        self.pedir("GET", "/api/agentes?nombre=Demo")
+        self.conservar()
+        ruta = Path(self.apunte()["informe"])
+        self.sin_apuntar(ruta)
+        self.assertEqual(self.de_guardado(ruta.name)[1]["punta"], punta)
+        self.hay()
+        estado, datos = self.de_guardado(ruta.name)
+        self.assertEqual((estado, datos["punta"]), (200, None))
+        self.assertIn("No consta de qué commit salió la rama", datos["aviso"])
+
+    def test_los_cambios_son_solo_de_los_agentes_que_lanza_managents(self):
+        self.hay(self.sesion(name="Errores backend", state="done"))
+        self.assertEqual(self.cambios()[0], 409)
 
     # ---- Borrar un agente ----
 

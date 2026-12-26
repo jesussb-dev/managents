@@ -515,9 +515,28 @@ class Git(unittest.TestCase):
         (self.worktree / "c.txt").write_text("suelto\n", encoding="utf-8")
         rama = informe.de_git(self.repo, self.base, "worktree-auto-x", self.worktree)
         self.assertEqual([asunto for _, asunto in rama.commits], ["Añade b", "Añade dos líneas"])
-        self.assertEqual(sorted(rama.ficheros), [("1", "0", "b.txt"), ("2", "0", "a.txt")])
+        self.assertEqual(sorted(rama.ficheros), [("1", "0", "b.txt", None), ("2", "0", "a.txt", None)])
         self.assertEqual(rama.sin_commit, ["?? c.txt"])
         self.assertEqual((rama.existe, rama.remotas, rama.fallo), (True, [], None))
+
+    def test_dice_los_dos_commits_que_compara_enteros(self):
+        rama = informe.de_git(self.repo, self.base[:9], "worktree-auto-x")
+        self.assertEqual((rama.base, rama.punta), (self.base, git(self.worktree, "rev-parse", "HEAD")))
+        git(self.repo, "branch", "vacia", self.base)
+        vacia = informe.de_git(self.repo, self.base, "vacia")
+        self.assertEqual((vacia.base, vacia.punta, vacia.ficheros), (self.base, self.base, []))
+        rota = informe.de_git(self.repo, "0" * 40, "worktree-auto-x")
+        self.assertEqual((rota.base, rota.punta), (None, None))
+        self.assertIn("git no pudo comparar", rota.fallo)
+
+    def test_los_nombres_con_tildes_y_los_renombrados_salen_como_son(self):
+        (self.worktree / "canción nueva.txt").write_text("la\n", encoding="utf-8")
+        git(self.worktree, "mv", "b.txt", "c.txt")
+        git(self.worktree, "add", ".")
+        git(self.worktree, "commit", "-q", "-m", "Nombres", fecha="2026-12-20T10:11:00Z")
+        git(self.repo, "branch", "-f", "desde-b", "worktree-auto-x~1")
+        rama = informe.de_git(self.repo, git(self.repo, "rev-parse", "desde-b"), "worktree-auto-x")
+        self.assertEqual(sorted(rama.ficheros), [("0", "0", "c.txt", "b.txt"), ("1", "0", "canción nueva.txt", None)])
 
     def test_los_commits_de_despues_de_su_sesion_no_son_suyos(self):
         git(self.worktree, "commit", "-q", "--allow-empty", "-m", "Lo añade alguien después", fecha="2026-12-21T08:00:00Z")
@@ -528,7 +547,7 @@ class Git(unittest.TestCase):
         (self.worktree / "a.txt").write_text("cambiado después\n", encoding="utf-8")
         git(self.worktree, "commit", "-q", "-am", "Otro de después", fecha="2026-12-21T09:00:00Z")
         rama = informe.de_git(self.repo, self.base, "worktree-auto-x", self.worktree, hasta=hasta)
-        self.assertEqual(sorted(rama.ficheros), [("1", "0", "b.txt"), ("2", "0", "a.txt")])
+        self.assertEqual(sorted(rama.ficheros), [("1", "0", "b.txt", None), ("2", "0", "a.txt", None)])
 
     def test_encuentra_las_firmas_de_sus_commits_y_no_las_de_despues(self):
         firma = "Co-Authored-By: Claude <noreply@anthropic.com>"
@@ -593,7 +612,7 @@ class Componer(unittest.TestCase):
             estado="terminado",
             tope=30,
             transcripcion=t,
-            rama=informe.Rama("worktree-auto-x", existe=True, commits=[("abcdef1234", "Prueba")], ficheros=[("10", "2", "t.py")], sin_commit=[]),
+            rama=informe.Rama("worktree-auto-x", existe=True, commits=[("abcdef1234", "Prueba")], ficheros=[("10", "2", "t.py", None)], sin_commit=[]),
             afirmaciones=[informe.Afirmacion("Pasan las pruebas", orden="python3 -m unittest"), informe.Afirmacion("Lo subí", orden="git push")],
             pendientes=["Probarlo en Firefox"],
             problema=None,
@@ -631,6 +650,15 @@ class Componer(unittest.TestCase):
             "- Probarlo en Firefox",
         ):
             self.assertIn(frase, cuerpo)
+
+    def test_la_cabecera_lleva_su_rama_y_los_dos_commits(self):
+        rama = informe.Rama("worktree-auto-x", existe=True, ficheros=[("0", "0", "ñ.py", "n.py")], base="a" * 40, punta="b" * 40)
+        texto = informe.componer(self.datos(rama=rama))
+        cabecera, cuerpo = boveda.leer_cabecera(texto)
+        self.assertEqual((cabecera["rama"], cabecera["base"], cabecera["punta"]), ("worktree-auto-x", "a" * 40, "b" * 40))
+        self.assertIn("  - `n.py → ñ.py` (+0 −0)", cuerpo)
+        sin_ellos = texto.replace(f"base: {'a' * 40}\n", "").replace(f"punta: {'b' * 40}\n", "")
+        self.assertEqual(informe.con_su_rama(sin_ellos, rama), texto)
 
     def test_dice_que_commits_firmo(self):
         def con(firmas):

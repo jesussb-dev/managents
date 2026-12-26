@@ -25,13 +25,13 @@ import time
 import traceback
 import uuid
 import webbrowser
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from managents import agentes, alta, avisos, baja, boveda, config, demo, encuentro, guardian, idioma, informe, lanzador, reglas, servicios, sesiones, terminales, vivo
+from managents import agentes, alta, avisos, baja, boveda, cambios, config, demo, encuentro, guardian, idioma, informe, lanzador, reglas, servicios, sesiones, terminales, vivo
 from managents.cuota import a_json as cuota_a_json
 from managents.herramientas import FalloDeHerramienta, codex_cuota, detectar
 from managents.herramientas.claude_code import ClaudeCode
@@ -1010,6 +1010,18 @@ class Panel:
         ruta = self._ruta_del_informe(proyecto, agente, apunte)
         return bool(ruta) and informe.conservado(boveda.leer(ruta))
 
+    def _hechos_de_git(self, proyecto, agente, transcripcion):
+        """(`informe.Rama`, worktree, fin de su sesión): lo que git sabe de su rama hasta que acabó."""
+        rama = agente.get("rama") or (transcripcion.rama if transcripcion else None)
+        worktree = transcripcion.worktree if transcripcion and transcripcion.worktree else None
+        if worktree is None and rama and rama.startswith("worktree-"):
+            worktree = str(Path(proyecto.ruta) / ".claude" / "worktrees" / rama.removeprefix("worktree-"))
+        fin = informe.segundos_de(transcripcion.fin) if transcripcion else None
+        hechos = informe.de_git(
+            proyecto.ruta, transcripcion.base if transcripcion else None, rama, worktree, None if fin is None else fin + 120
+        )
+        return hechos, worktree, fin
+
     def _informe(self, proyecto, agente):
         """(texto, estado): `conservado` (el de la bóveda, que ya no cambia), `trabajando` (calculado al
         vuelo), `borrador` (en los datos de ManAgents; no se rehace mientras ni su estado, ni su sesión,
@@ -1029,17 +1041,15 @@ class Panel:
             cabecera = boveda.leer_cabecera(previo)[0]
             hecho_con = (cabecera.get("estado"), cabecera.get("fin"), cabecera.get("idioma", idioma.ORIGEN))
             if previo and (transcripcion is None or hecho_con == (estado, transcripcion.fin or "", idioma.actual())):
+                if transcripcion is not None and "punta" not in cabecera:  # de antes de que se apuntara
+                    hechos_de_git = self._hechos_de_git(proyecto, agente, transcripcion)[0]
+                    if hechos_de_git.punta:
+                        previo = informe.con_su_rama(previo, hechos_de_git)
+                        informe.guardar(borrador, previo)
                 return previo, "borrador"
             if transcripcion is None and en_la_boveda:
                 return en_la_boveda, "guardado"
-        rama = agente.get("rama") or (transcripcion.rama if transcripcion else None)
-        worktree = transcripcion.worktree if transcripcion and transcripcion.worktree else None
-        if worktree is None and rama and rama.startswith("worktree-"):
-            worktree = str(Path(proyecto.ruta) / ".claude" / "worktrees" / rama.removeprefix("worktree-"))
-        fin = informe.segundos_de(transcripcion.fin) if transcripcion else None
-        hechos_de_git = informe.de_git(
-            proyecto.ruta, transcripcion.base if transcripcion else None, rama, worktree, None if fin is None else fin + 120
-        )
+        hechos_de_git, worktree, fin = self._hechos_de_git(proyecto, agente, transcripcion)
         if not trabajando:
             self._apuntar_en_bitacora(proyecto, agente, fin, hechos_de_git)
         afirmaciones, pendientes, problema = informe.leer_afirmaciones(apunte.get("afirmaciones"))
@@ -1143,19 +1153,116 @@ class Panel:
         }
 
     def _informe_sin_agente(self, proyecto, identificador):
-        """El de un agente que ya no está en la lista (se borró con `claude rm`): su borrador o el
+        texto, estado = self._texto_sin_agente(proyecto, identificador)
+        return self._respuesta_de_informe(proyecto, {"id": identificador, "estado": "desconocido"}, texto, estado)
+
+    def _texto_sin_agente(self, proyecto, identificador):
+        """(informe, estado) de un agente que ya no está en la lista (se borró con `claude rm`): su borrador o el
         conservado, si ManAgents lo lanzó para este proyecto."""
         apunte = informe.leer_apunte(self.configuracion.datos, identificador) if agentes._ID.fullmatch(identificador) else None
         if not apunte or apunte.get("proyecto") != proyecto.nombre:
             raise Fallo(404, t("«{proyecto}» no tiene esa sesión en segundo plano.", proyecto=proyecto.nombre))
-        agente = {"id": identificador, "estado": "desconocido"}
         conservado = boveda.leer(Path(apunte["informe"])) if apunte.get("informe") else ""
         if informe.conservado(conservado):
-            return self._respuesta_de_informe(proyecto, agente, conservado, "conservado")
+            return conservado, "conservado"
         borrador = boveda.leer(informe.borrador(self.configuracion.datos, identificador))
         if not borrador:
             raise Fallo(404, t("Ese agente no dejó informe."))
-        return self._respuesta_de_informe(proyecto, agente, borrador, "borrador")
+        return borrador, "borrador"
+
+    # ---- Los cambios de su rama ----
+
+    def cambios(self, nombre, identificador=None, fichero=None):
+        """Los ficheros que cambió un agente en su rama, por su id o por su informe guardado. Sin comparación posible,
+        `base` y `punta` son None y `aviso` dice por qué."""
+        proyecto = self._buscar(nombre)
+        rama = self._que_comparar(proyecto, identificador, fichero)
+        de_git, total, aviso = [], 0, None
+        if not rama.punta:
+            aviso = rama.fallo or t(
+                "No consta de qué commit salió la rama ni cuál fue el último del agente: el informe es de antes de que "
+                "ManAgents los apuntara, o su conversación ya no está.")
+        else:
+            try:
+                de_git = cambios.ficheros(proyecto.ruta, rama.base, rama.punta)
+                total = cambios.commits(proyecto.ruta, rama.base, rama.punta)
+            except cambios.Fallo as fallo:
+                if all(cambios.esta(proyecto.ruta, commit) for commit in (rama.base, rama.punta)):
+                    aviso = t("No se pudo preguntar a git: {fallo}.", fallo=fallo)
+                else:
+                    aviso = t("Git ya no tiene los commits de este agente: sus cambios no se pueden enseñar.")
+        numero = lambda cuenta: int(cuenta) if cuenta.isdigit() else None  # noqa: E731 · «-» en los binarios
+        return {
+            "rama": rama.nombre,
+            "base": None if aviso else rama.base,
+            "punta": None if aviso else rama.punta,
+            "commits": total,
+            "posteriores": rama.posteriores,
+            "sin_commit": None if rama.sin_commit is None else len(rama.sin_commit),
+            "ficheros": [
+                {"ruta": ruta, "nombre": cambios.nombre(ruta, antes), "antes": antes, "mas": numero(mas), "menos": numero(menos)}
+                for mas, menos, ruta, antes in de_git
+            ],
+            "aviso": aviso,
+        }
+
+    def cambios_de_fichero(self, nombre, ruta, base, punta, identificador=None, fichero=None):
+        """Las líneas de uno de esos ficheros. A git solo van la ruta y los commits que salen de `cambios`: los que
+        llegan de fuera se comparan con ellos."""
+        todos = self.cambios(nombre, identificador, fichero)
+        if not todos["punta"] or (todos["base"], todos["punta"]) != (base, punta):
+            raise Fallo(409, t("La rama del agente ha cambiado: vuelve a abrir sus cambios."))
+        de_este = next((uno for uno in todos["ficheros"] if uno["ruta"] == ruta), None)
+        if de_este is None:
+            raise Fallo(404, t("El agente no cambió ese fichero."))
+        try:
+            cambio = cambios.de_fichero(self._buscar(nombre).ruta, todos["base"], todos["punta"], ruta, de_este["antes"])
+        except cambios.Fallo as fallo:
+            raise Fallo(500, t("No se pudo preguntar a git: {fallo}.", fallo=fallo)) from fallo
+        return {
+            "trozos": [{"cabecera": cabecera, "lineas": lineas} for cabecera, lineas in cambio.trozos],
+            "notas": cambio.notas,
+            "recortado": cambio.recortado,
+        }
+
+    def _que_comparar(self, proyecto, identificador, fichero):
+        """La `informe.Rama` con los dos commits: los que apuntó el informe conservado, que ya no cambian; si no, los de
+        su sesión de ahora y, sin ella, los de su borrador."""
+        agente = None
+        if fichero is not None:
+            texto = informe.leer_guardado(self._con_ficha(proyecto.nombre).notas, fichero)
+            if texto is None:
+                raise Fallo(404, t("No hay ningún informe con ese nombre en este proyecto."))
+        else:
+            try:
+                agente = self._agente(proyecto, identificador)
+            except Fallo:
+                texto = self._texto_sin_agente(proyecto, identificador)[0]
+            else:
+                if not agente["auto"]:
+                    raise Fallo(409, t("Solo tienen informe los agentes que lanza ManAgents."))
+                apunte = informe.leer_apunte(self.configuracion.datos, agente["id"]) or {}
+                definitivo = self._ruta_del_informe(proyecto, agente, apunte)
+                texto = boveda.leer(definitivo) if definitivo else ""
+                if not informe.conservado(texto):
+                    texto = boveda.leer(informe.borrador(self.configuracion.datos, agente["id"]))
+        cabecera = boveda.leer_cabecera(texto)[0]
+        apuntados = informe.commits_de(cabecera)
+        if agente is None and not apuntados:  # de un informe de antes: quizá su agente siga en la lista
+            agente = next((uno for uno in self._agentes(proyecto) if uno["auto"] and uno["id"] == cabecera.get("agente")), None)
+        rama = informe.Rama(cabecera.get("rama") or None)
+        transcripcion = self._transcripcion(agente) if agente else None
+        if transcripcion is not None:
+            rama = self._hechos_de_git(proyecto, agente, transcripcion)[0]
+        if apuntados and (informe.conservado(texto) or not rama.punta) and apuntados != (rama.base, rama.punta):
+            despues = 0
+            if rama.existe:
+                try:
+                    despues = cambios.commits(proyecto.ruta, apuntados[1], f"refs/heads/{rama.nombre}")
+                except cambios.Fallo:
+                    pass  # tampoco se podrán enseñar: lo dice `cambios`
+            rama = replace(rama, base=apuntados[0], punta=apuntados[1], posteriores=despues)
+        return rama
 
     def informe_guardado(self, nombre, fichero, registro=False):
         proyecto = self._con_ficha(nombre)
@@ -1321,6 +1428,13 @@ class Manejador(BaseHTTPRequestHandler):
                         _campo(consulta, "nombre", str), _campo(consulta, "fichero", str), registro=consulta.get("registro") == "1"
                     )
                 return panel.informe_de_agente(_campo(consulta, "nombre", str), _campo(consulta, "id", str))
+            if partes.path == "/api/cambios":
+                nombre = _campo(consulta, "nombre", str)
+                de_quien = {"fichero": _campo(consulta, "fichero", str)} if "fichero" in consulta else {"identificador": _campo(consulta, "id", str)}
+                if "ruta" not in consulta:
+                    return panel.cambios(nombre, **de_quien)
+                ruta, base, punta = (_campo(consulta, clave, str) for clave in ("ruta", "base", "punta"))
+                return panel.cambios_de_fichero(nombre, ruta, base, punta, **de_quien)
             raise Fallo(404, t("No existe."))
 
         datos = self._cuerpo()

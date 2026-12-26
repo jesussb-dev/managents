@@ -141,7 +141,7 @@ Las tildes en Firefox no pasan por la composición de xterm, que espera otros c�
 |---|---|---|
 | Contexto | Tokens del último turno, cuánto ha subido y el umbral de aviso | Transcripción |
 | Modelo | El que está respondiendo | Transcripción |
-| Archivos | Ruta, si se leyó, editó o creó, y cuáles se tocan ahora | Ganchos |
+| Archivos | Ruta, si se leyó, editó o creó, y cuáles se tocan ahora | Ganchos; tras una orden de terminal, también los ficheros |
 | Skills | Las usadas y cuántas hay cargadas | Ganchos y transcripción |
 | Rama | La del proyecto | git |
 
@@ -152,8 +152,8 @@ cambian. `managents/gancho.py` se ejecuta en cada suceso, añade una línea a un
 Siempre sale con código 0 y sin escribir nada, para no estorbar a la sesión.
 
 Apunta el suceso, la hora, la herramienta y la ruta o la skill. No guarda el contenido de los ficheros ni
-lo que escribe la persona; de una orden con `/` solo queda el nombre. Los avisos se borran al cerrar la
-terminal.
+lo que escribe la persona; de una orden con `/` solo queda el nombre, y de una de terminal, las rutas de los
+ficheros que nombra y existen, y las carpetas por las que pasa. Los avisos se borran al cerrar la terminal.
 
 ### El seguimiento
 
@@ -163,6 +163,18 @@ publica el resumen por el flujo si algo ha cambiado.
 Un archivo se está tocando «ahora» si hay aviso de inicio sin aviso de fin. Como una lectura dura
 milisegundos, la marca se mantiene al menos 1,5 segundos. Una herramienta denegada nunca envía el aviso de
 fin, así que esas marcas se limpian al acabar el turno. Editar un archivo prevalece sobre haberlo leído.
+
+### Las órdenes de terminal
+
+Un agente lee y edita también con `cat`, `sed` o un guion, y esas órdenes no dicen qué ficheros tocan. Al
+acabar cada una, `Seguimiento` lo averigua:
+
+- **Editado o creado**: lo que ha cambiado entre su principio y su final, según la hora de cambio del
+  fichero. Se miran los que nombra y los que git sigue o podría seguir en los repositorios por los que pasa;
+  lo ignorado, como lo compilado, solo si lo nombra.
+- **Leído**: lo que nombra y no ha cambiado.
+
+Si cambian más de 30 sin nombrarlos (un `git switch`, un formateador), no se enseñan: taparían lo demás.
 
 ### Con OpenCode
 
@@ -205,8 +217,10 @@ tecla `/` enfoca el buscador solo fuera de la terminal, donde pertenece a la her
 ## Limitaciones
 
 - Parar `managents` cierra las sesiones abiertas.
-- Los archivos que una sesión cambia con órdenes de terminal (`sed`, `mv`…) no salen en «En vivo»: solo
-  cuentan las herramientas de lectura y edición.
+- De una orden de terminal, «En vivo» no ve lo que lee sin nombrarlo (`grep -r`, un `*`, una variable) ni lo que
+  cambia después de quedarse en segundo plano. Si la persona guarda un fichero mientras corre una orden, sale
+  como editado por la sesión.
+- Con OpenCode, las órdenes de terminal no cuentan: solo sus herramientas de lectura y edición.
 - En una sesión reanudada, los archivos y las skills cuentan desde que se abre en el panel.
 - Las sesiones abiertas en la terminal externa no tienen «En vivo».
 - El navegador se reserva algunos atajos, como Ctrl+W, Ctrl+T y Ctrl+N, que no llegan a la terminal.

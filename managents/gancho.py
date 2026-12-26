@@ -2,7 +2,8 @@
 
 Recibe el aviso (JSON) por la entrada estándar y apunta una línea corta en el fichero que se le
 pasa: suceso, herramienta, ruta o skill, identificador y hora. No copia el contenido de los
-ficheros ni lo que escribe la persona: de una orden con «/» solo se queda con el nombre.
+ficheros ni lo que escribe la persona: de una orden con «/» solo se queda con el nombre, y de una
+de terminal, con las rutas de los ficheros que nombra y que existen.
 
 Se ejecuta suelto (`python -I -S gancho.py <avisos>`), sin el paquete, porque corre una vez por
 herramienta y tiene que arrancar deprisa. Nunca estorba a la sesión: pase lo que pase, sale con 0
@@ -23,6 +24,67 @@ SUCESOS = {
     "Stop": "fin",
 }
 ORDEN_MAXIMA = 80  # caracteres del nombre de una orden con «/»
+RUTAS_MAXIMAS = 40  # ficheros que se apuntan de una orden de terminal
+CARPETAS_MAXIMAS = 4
+LARGO_MAXIMO = 50_000  # caracteres de una orden de terminal que se miran
+# Tras estas palabras viene otro programa, no un fichero.
+ANTES_DE_UN_PROGRAMA = {
+    "!", "{", "command", "do", "elif", "else", "env", "exec", "if", "nohup", "sudo", "then", "time", "until", "while",
+}  # fmt: skip
+
+
+def _palabras(orden):
+    """Las palabras de una orden y, aparte, sus signos (`&&`, `|`, `>`, el salto de línea…). Si no se entiende, hasta donde se pueda."""
+    import re
+    import shlex
+
+    # Lo que va dentro de un «<<FIN … FIN» es texto: puede nombrar ficheros que la orden no toca.
+    orden = re.sub(
+        r"(?<!<)<<(?!<)-?[ \t]*(['\"]?)(\w+)\1([^\n]*)\n.*?(?:^[ \t]*\2[ \t]*$|\Z)", r"\3", orden, flags=re.DOTALL | re.MULTILINE
+    )
+    partes = shlex.shlex(orden, posix=True, punctuation_chars="();<>|&\n")
+    partes.whitespace, partes.whitespace_split, partes.commenters = " \t\r", True, ""
+    try:
+        for palabra in partes:
+            yield palabra, not palabra.strip("();<>|&\n") and palabra != ""
+    except ValueError:  # unas comillas sin cerrar
+        return
+
+
+def de_la_orden(orden, carpeta):
+    """(carpetas, rutas) de una orden de terminal: por dónde pasa y qué ficheros nombra, de los que existen.
+
+    Es aproximado: no ve los que salen de una variable, de un `*` o de recorrer una carpeta."""
+    if not isinstance(carpeta, str) or not os.path.isabs(carpeta):
+        return [], []
+    carpetas, rutas, aqui = [carpeta], [], carpeta
+    programa, a_otra = True, False  # la palabra que viene es un programa; es a dónde va un `cd`
+    for palabra, es_signo in _palabras(orden[:LARGO_MAXIMO] if isinstance(orden, str) else ""):
+        if es_signo:
+            if "<" not in palabra and ">" not in palabra:
+                programa, a_otra = True, False
+            continue
+        if programa:
+            nombre, igual, _ = palabra.partition("=")
+            if palabra not in ANTES_DE_UN_PROGRAMA and not (igual and nombre.isidentifier()):
+                programa, a_otra = False, palabra == "cd"
+            continue
+        palabra = os.path.expanduser(palabra)
+        if a_otra:
+            a_otra = False
+            otra = os.path.normpath(os.path.join(aqui, palabra))
+            if os.path.isdir(otra):
+                aqui = otra
+                if otra not in carpetas and len(carpetas) < CARPETAS_MAXIMAS:
+                    carpetas.append(otra)
+            continue
+        for base in (aqui, carpeta):  # un `cd` entre paréntesis no vale para lo que sigue
+            ruta = os.path.normpath(os.path.join(base, palabra))
+            if os.path.isfile(ruta):
+                if ruta not in rutas and len(rutas) < RUTAS_MAXIMAS:
+                    rutas.append(ruta)
+                break
+    return carpetas, rutas
 
 
 def apunte(aviso, ahora, existe=os.path.exists):
@@ -45,6 +107,8 @@ def apunte(aviso, ahora, existe=os.path.exists):
         linea["id"] = aviso.get("tool_use_id")
         if linea["h"] == "Skill":
             linea["skill"] = entrada.get("skill")
+        elif linea["h"] == "Bash":
+            linea["carpetas"], linea["rutas"] = de_la_orden(entrada.get("command"), aviso.get("cwd"))
         else:
             ruta = entrada.get("file_path") or entrada.get("notebook_path")
             linea["ruta"] = ruta

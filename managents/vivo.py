@@ -2,8 +2,10 @@
 
 Tres piezas:
 - los ajustes de ganchos que viajan solo con esa sesión (`claude --settings`): cada herramienta
-  de ficheros, cada skill y cada fin de turno dejan una línea en un fichero de avisos (gancho.py);
-- `Seguimiento`, que convierte esos avisos en archivos y skills con su estado;
+  de ficheros, cada orden de terminal, cada skill y cada fin de turno dejan una línea en un fichero
+  de avisos (gancho.py);
+- `Seguimiento`, que convierte esos avisos en archivos y skills con su estado. De una orden de
+  terminal mira además qué ficheros cambiaron mientras corría;
 - `Vigia`, que relee los avisos y la transcripción de cada sesión abierta y avisa cuando cambia
   lo que se ve.
 El contexto, el modelo y las skills cargadas salen de la transcripción, como en `sesiones`: los
@@ -11,9 +13,12 @@ ganchos no los traen.
 """
 
 import json
+import os
 import re
 import secrets
 import shlex
+import stat
+import subprocess
 import sys
 import threading
 import time
@@ -25,10 +30,12 @@ from managents.idioma import t
 
 GANCHO = Path(__file__).with_name("gancho.py")
 LINEA_DE_ESTADO = Path(__file__).with_name("linea_de_estado.py")
-HERRAMIENTAS = "Read|Edit|Write|NotebookEdit|Skill"  # las únicas por las que se lanza el gancho
+HERRAMIENTAS = "Read|Edit|Write|NotebookEdit|Skill|Bash"  # las únicas por las que se lanza el gancho
 ACCIONES = {"Read": "leyendo", "Edit": "editando", "Write": "escribiendo", "NotebookEdit": "editando"}
 MINIMO_AHORA = 1.5  # segundos que un toque sigue «ahora», aunque una lectura dure milisegundos
 ARCHIVOS_A_LA_VISTA = 60
+CAMBIOS_MAXIMOS = 30  # de una orden de terminal: si cambia más sin nombrarlos (un `git switch`), no son ediciones
+SALTO_DEL_RELOJ = 0.01  # segundos que la hora de un fichero puede ir por detrás de la del gancho
 SKILLS_SIN_USAR = 3  # nombres de skills cargadas y sin usar que se enseñan
 PAUSA = 0.4  # segundos entre dos vistazos del vigía
 CABEZA = 1_048_576  # bytes del principio de una transcripción: ahí está la lista de skills
@@ -110,6 +117,37 @@ def rama_de(directorio):
     return cabeza[:8]  # cabeza suelta: el principio del commit
 
 
+def repositorio_de(carpeta):
+    """La carpeta con `.git` que contiene a `carpeta`, o None."""
+    for una in (Path(carpeta), *Path(carpeta).parents):
+        if (una / ".git").exists():
+            return una
+    return None
+
+
+def cambio_de(ruta):
+    """Cuándo se tocó por última vez un fichero, o se puso ahí; None si no hay o no es un fichero."""
+    try:
+        datos = os.lstat(ruta)
+    except (OSError, ValueError):
+        return None
+    # La hora de cambio y no la de modificación: también se mueve con `mv` y `cp -p`, y no se puede fingir.
+    return datos.st_ctime if stat.S_ISREG(datos.st_mode) else None
+
+
+def ficheros_de(repositorio):
+    """{ruta: cuándo cambió} de lo que git sigue o podría seguir ahí. Vacío si git no contesta."""
+    orden = ["git", "-c", "core.fsmonitor=false", "-C", str(repositorio), "ls-files", "-coz", "--exclude-standard"]
+    try:
+        hecho = subprocess.run(
+            orden, stdin=subprocess.DEVNULL, capture_output=True, timeout=5, env={**os.environ, "GIT_OPTIONAL_LOCKS": "0"}
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    rutas = (os.path.join(repositorio, os.fsdecode(relativa)) for relativa in hecho.stdout.split(b"\0") if relativa)
+    return {ruta: cuando for ruta in rutas if (cuando := cambio_de(ruta)) is not None}
+
+
 class Seguimiento:
     """Archivos y skills que una sesión ha tocado desde que se abrió en el panel."""
 
@@ -118,6 +156,10 @@ class Seguimiento:
         self.sesion = None  # la sesión que avisa (Claude Code u OpenCode): cambia con `/clear`
         self.trabajando = False  # hay un turno en marcha
         self._archivos = {}  # ruta → lecturas, ediciones, creado, ultimo, accion, en_vuelo
+        self._en_marcha = {}  # órdenes de terminal sin acabar: identificador → su primer apunte
+        self._conocidos = {}  # repositorio → ficheros que había la última vez que se miró
+        if repositorio := repositorio_de(self.raiz):
+            self._conocidos[repositorio] = set(ficheros_de(repositorio))
         self._skills = {}  # nombre → veces, ultimo
         self._ordenes = {}  # órdenes con «/» de la persona: cuentan si son una skill cargada
         self._skill_del_turno = None
@@ -141,6 +183,7 @@ class Seguimiento:
         if suceso == "inicio":
             if apunte.get("origen") == "clear":  # conversación nueva: aún no ha tocado nada
                 self._archivos.clear()
+                self._en_marcha.clear()
                 self._skills.clear()
                 self._ordenes.clear()
                 self._skill_del_turno = None
@@ -159,6 +202,7 @@ class Seguimiento:
             # Lo que no avisó de su final (una herramienta denegada) no se queda «ahora» para siempre.
             self.trabajando = False
             self._skill_del_turno = None
+            self._en_marcha.clear()
             for archivo in self._archivos.values():
                 archivo["en_vuelo"].clear()
         elif suceso in ("antes", "despues", "fallo"):
@@ -167,6 +211,8 @@ class Seguimiento:
                 if suceso == "despues" and isinstance(apunte.get("skill"), str) and apunte["skill"]:
                     self._usar(self._skills, apunte["skill"], momento)
                     self._skill_del_turno = apunte["skill"]
+            elif apunte.get("h") == "Bash":
+                self._ordenar(suceso, apunte, momento)
             elif apunte.get("h") in ACCIONES and isinstance(apunte.get("ruta"), str) and apunte["ruta"]:
                 self._tocar(suceso, apunte, momento)
 
@@ -176,12 +222,53 @@ class Seguimiento:
         uso["veces"] += 1
         uso["ultimo"] = max(uso["ultimo"], momento)
 
+    def _ordenar(self, suceso, apunte, momento):
+        """Una orden de terminal: lo que cambió mientras corría es editado; lo demás que nombra, leído.
+
+        Se cuenta al acabar, y también si falla: puede haber tocado algo antes."""
+        clave = apunte.get("id")
+        if suceso == "antes":
+            self._en_marcha[clave] = apunte
+            return
+        principio = self._en_marcha.pop(clave, None)
+        if principio is None:
+            return
+        habia, hay = principio.get("rutas") or [], apunte.get("rutas") or []
+        desde = principio.get("t", momento) - SALTO_DEL_RELOJ
+        nombrados = {ruta: cambio_de(ruta) for ruta in (*habia, *hay)}
+        tocados = {ruta: ruta not in habia for ruta, cuando in nombrados.items() if cuando and desde <= cuando <= momento}
+        sin_nombrar = {}
+        carpetas = [*(principio.get("carpetas") or []), *(apunte.get("carpetas") or [])]
+        for repositorio in {repositorio_de(carpeta) for carpeta in carpetas} - {None}:
+            ficheros = ficheros_de(repositorio)
+            conocidos = self._conocidos.get(repositorio, ficheros)
+            self._conocidos[repositorio] = set(ficheros)
+            for ruta, cuando in ficheros.items():
+                if ruta not in nombrados and desde <= cuando <= momento:
+                    sin_nombrar[ruta], nombrados[ruta] = ruta not in conocidos, cuando
+        if len(sin_nombrar) <= CAMBIOS_MAXIMOS:
+            tocados |= sin_nombrar
+        for ruta, nuevo in tocados.items():
+            archivo = self._archivo(ruta)
+            if nombrados[ruta] <= archivo["contado"]:
+                continue  # el mismo cambio, ya contado con otra herramienta que iba a la vez
+            archivo.update(accion="editando", ultimo=max(archivo["ultimo"], momento), contado=nombrados[ruta])
+            archivo["ediciones"] += 1
+            archivo["creado"] = archivo["creado"] or nuevo
+        for ruta in habia:
+            if ruta not in tocados and nombrados[ruta] is not None:
+                archivo = self._archivo(ruta)
+                archivo.update(accion="leyendo", ultimo=max(archivo["ultimo"], momento))
+                archivo["lecturas"] += 1
+
+    def _archivo(self, ruta):
+        # `contado`: hasta cuándo están contados sus cambios.
+        vacio = {"lecturas": 0, "ediciones": 0, "creado": False, "ultimo": 0, "accion": "", "en_vuelo": {}, "contado": 0}
+        return self._archivos.setdefault(ruta, vacio)
+
     def _tocar(self, suceso, apunte, momento):
         herramienta = apunte["h"]
-        archivo = self._archivos.setdefault(
-            apunte["ruta"],
-            {"lecturas": 0, "ediciones": 0, "creado": False, "ultimo": 0, "accion": "", "en_vuelo": {}},
-        )
+        archivo = self._archivo(apunte["ruta"])
         clave = apunte.get("id") or herramienta
         if suceso == "antes":
             archivo["en_vuelo"][clave] = bool(apunte.get("nuevo"))
@@ -197,6 +284,7 @@ class Seguimiento:
             archivo["lecturas"] += 1
         else:
             archivo["ediciones"] += 1
+            archivo["contado"] = max(archivo["contado"], momento)
             archivo["creado"] = archivo["creado"] or era_nuevo
 
     def _relativa(self, ruta):

@@ -1136,11 +1136,14 @@ class Panel:
             return self._informe_sin_agente(proyecto, identificador)
         if not agente["auto"]:
             raise Fallo(409, t("Solo tienen informe los agentes que lanza ManAgents."))
+        texto, estado = self._su_informe(proyecto, agente)
+        return self._respuesta_de_informe(proyecto, agente, texto, estado)
+
+    def _su_informe(self, proyecto, agente):
         try:
-            texto, estado = self._informe(proyecto, agente)
+            return self._informe(proyecto, agente)
         except OSError as error:
             raise Fallo(500, t("No se pudo guardar el informe: {error}", error=error.strerror or error)) from error
-        return self._respuesta_de_informe(proyecto, agente, texto, estado)
 
     def _respuesta_de_informe(self, proyecto, agente, texto, estado):
         apunte = informe.leer_apunte(self.configuracion.datos, agente["id"]) or {}
@@ -1226,9 +1229,9 @@ class Panel:
         }
 
     def _que_comparar(self, proyecto, identificador, fichero):
-        """La `informe.Rama` con los dos commits: los que apuntó el informe conservado, que ya no cambian; si no, los de
-        su sesión de ahora y, sin ella, los de su borrador."""
-        agente = None
+        """La `informe.Rama` con los dos commits: los que apuntó su informe, para que digan lo mismo; mientras trabaja y
+        no hay uno conservado, los de su sesión de ahora."""
+        agente, trabajando = None, False
         if fichero is not None:
             texto = informe.leer_guardado(self._con_ficha(proyecto.nombre).notas, fichero)
             if texto is None:
@@ -1241,11 +1244,15 @@ class Panel:
             else:
                 if not agente["auto"]:
                     raise Fallo(409, t("Solo tienen informe los agentes que lanza ManAgents."))
-                apunte = informe.leer_apunte(self.configuracion.datos, agente["id"]) or {}
-                definitivo = self._ruta_del_informe(proyecto, agente, apunte)
-                texto = boveda.leer(definitivo) if definitivo else ""
-                if not informe.conservado(texto):
-                    texto = boveda.leer(informe.borrador(self.configuracion.datos, agente["id"]))
+                trabajando = agente["estado"] == "trabajando"
+                if trabajando:  # sin componerlo: se pregunta cada poco
+                    apunte = informe.leer_apunte(self.configuracion.datos, agente["id"]) or {}
+                    definitivo = self._ruta_del_informe(proyecto, agente, apunte)
+                    texto = boveda.leer(definitivo) if definitivo else ""
+                    if not informe.conservado(texto):
+                        texto = boveda.leer(informe.borrador(self.configuracion.datos, agente["id"]))
+                else:
+                    texto = self._su_informe(proyecto, agente)[0]  # rehace el borrador si su sesión siguió
         cabecera = boveda.leer_cabecera(texto)[0]
         apuntados = informe.commits_de(cabecera)
         if agente is None and not apuntados:  # de un informe de antes: quizá su agente siga en la lista
@@ -1254,7 +1261,7 @@ class Panel:
         transcripcion = self._transcripcion(agente) if agente else None
         if transcripcion is not None:
             rama = self._hechos_de_git(proyecto, agente, transcripcion)[0]
-        if apuntados and (informe.conservado(texto) or not rama.punta) and apuntados != (rama.base, rama.punta):
+        if apuntados and (informe.conservado(texto) or not trabajando or not rama.punta) and apuntados != (rama.base, rama.punta):
             despues = 0
             if rama.existe:
                 try:

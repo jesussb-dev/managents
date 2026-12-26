@@ -2217,6 +2217,27 @@ class Agentes(ConServidor):
         datos = self.cambios()[1]
         self.assertEqual((datos["punta"], datos["commits"], datos["posteriores"]), (punta, 1, 1))
 
+    def test_al_acabar_ensenan_los_commits_de_su_informe_aunque_llegue_otro_enseguida(self):
+        _, punta = self.con_rama()
+        self.pedir("GET", "/api/agentes?nombre=Demo")  # escribe el borrador
+        otra = self.suyo("Justo después", fecha="2026-12-20T10:03:00Z", **{"b.txt": "x\n"})
+        datos = self.cambios()[1]
+        self.assertEqual((datos["punta"], datos["commits"], datos["posteriores"]), (punta, 1, 1))
+        self.assertIn(f"punta: {punta}\n", self.borrador().read_text(encoding="utf-8"))
+        self.borrador().unlink()  # sin borrador, el margen sí lo cuenta: la prueba de arriba distingue
+        datos = self.cambios()[1]
+        self.assertEqual((datos["punta"], datos["commits"], datos["posteriores"]), (otra, 2, 0))
+        self.assertIn(f"punta: {otra}\n", self.borrador().read_text(encoding="utf-8"))
+
+    def test_si_se_retoma_y_acaba_ensenan_tambien_lo_nuevo(self):
+        self.con_rama()
+        self.pedir("GET", "/api/agentes?nombre=Demo")
+        otra = self.suyo("Al retomarla", fecha="2026-12-20T10:20:00Z", **{"b.txt": "x\n"})
+        with self.transcripcion.open("a", encoding="utf-8") as fichero:
+            fichero.write(json.dumps({**self.FIN, "timestamp": "2026-12-20T10:21:00.000Z"}) + "\n")
+        datos = self.cambios()[1]
+        self.assertEqual((datos["punta"], datos["commits"], datos["posteriores"]), (otra, 2, 0))
+
     def test_sin_sus_commits_en_el_repo_lo_dice(self):
         self.con_rama()
         self.pedir("GET", "/api/agentes?nombre=Demo")

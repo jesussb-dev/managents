@@ -59,8 +59,8 @@ The decisions that shaped it most:
   applied by deterministic hooks: it does not depend on the agent remembering.
   [What they cover and what they do not](#enforced-rules).
 - **A native app in Rust, as well as the web panel.** Anyone working with local models, for instance from OpenCode,
-  needs the computer's memory for them, and I think tools of this kind do not usually make that a priority. With GTK
-  there is no need to keep a browser open.
+  needs the computer's memory for them, and I think leaving it free matters. With GTK there is no need to keep a
+  browser open.
 
 ## What it does
 

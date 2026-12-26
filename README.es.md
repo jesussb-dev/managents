@@ -60,8 +60,8 @@ Las decisiones que más lo han marcado:
   que aplican unos *hooks* deterministas: no depende de que el agente se acuerde.
   [Qué cubren y qué no](#reglas-que-se-cumplen).
 - **Una aplicación nativa en Rust, además de la web.** Quien trabaja con modelos locales, por ejemplo desde
-  OpenCode, necesita para ellos la memoria del equipo, y creo que las herramientas de este tipo no suelen darle
-  prioridad. Con GTK no hace falta tener un navegador abierto.
+  OpenCode, necesita para ellos la memoria del equipo, y dejársela libre me parece importante. Con GTK no hace falta
+  tener un navegador abierto.
 
 ## Qué hace
 

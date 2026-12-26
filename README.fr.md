@@ -59,8 +59,8 @@ Les décisions qui l'ont le plus marqué :
   vérifier, elle ajoute aussi une règle, appliquée par des *hooks* déterministes : cela ne dépend pas de la mémoire de
   l'agent. [Ce qu'ils couvrent et ce qu'ils ne couvrent pas](#règles-appliquées).
 - **Une application native en Rust, en plus du web.** Qui travaille avec des modèles locaux, par exemple depuis
-  OpenCode, a besoin pour eux de la mémoire de l'ordinateur, et je crois que les outils de ce genre n'en font
-  généralement pas une priorité. Avec GTK, pas besoin de garder un navigateur ouvert.
+  OpenCode, a besoin pour eux de la mémoire de l'ordinateur, et la laisser libre me paraît important. Avec GTK, pas
+  besoin de garder un navigateur ouvert.
 
 ## Ce qu'il fait
 

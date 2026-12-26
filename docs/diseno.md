@@ -370,13 +370,14 @@ Para dejar trabajando a los agentes y las sesiones sin volver a mirar cada rato.
 | Un agente lanzado por ManAgents termina, espera respuesta o se para sin acabar | `VigiaDeAgentes`: al arrancar da una vuelta por todos los proyectos, sin avisar; después pregunta cada 6 s solo por los que tienen alguno sin acabar (30 s si todos esperan) |
 | Una sesión pide permiso o hace una pregunta con opciones | El gancho `Notification`, que Claude Code lanza si nadie contesta en unos 6 s |
 | Una sesión acaba un turno de más de un minuto | `Seguimiento`, desde lo último que hizo la persona: contestar a una pregunta vuelve a empezar la cuenta |
+| Un turno se corta por un error o por el límite de uso, dure lo que dure | El gancho `StopFailure`, que Claude Code lanza en vez de `Stop`. El de un subagente (trae `agent_id`) no cuenta: la conversación sigue |
 
 - **No se avisa** de la sesión que se tiene delante con la ventana activa, ni del agente que para la persona. Cada ventana
   dice qué sesión mira (`POST /api/mirando`) al cambiar, cada 5 s y al cerrarse; si muere sin decirlo, se olvida a los 15 s.
 - **Uno por sesión o agente**: antes de poner el siguiente se quita el anterior. No se sustituye con `--replace-id`: si
   Plasma ya lo había retirado de la pantalla, cambia el del historial y el nuevo no se ve.
 - **Qué dice**: qué ha pasado y en qué proyecto, el título de la tarea o de la sesión, y un detalle: cuánto ha trabajado y
-  cuántos archivos ha cambiado, o qué clase de permiso pide. Nunca lo que se ha escrito dentro, ni la orden ni la pregunta:
+  cuántos archivos ha cambiado, qué clase de permiso pide o qué clase de error lo ha cortado. Nunca lo que se ha escrito dentro, ni la orden ni la pregunta:
   un aviso puede verse con la pantalla compartida. Si dos herramientas piden permiso a la vez, no dice cuál.
 - **Se ponen con `notify-send`** (libnotify). Si falta, la campana lo dice y lo demás funciona igual; uno anterior a la 0.8
   avisa sin botón. Cada aviso es un proceso que espera a que se pulse.

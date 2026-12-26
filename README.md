@@ -75,7 +75,8 @@ The decisions that shaped it most:
 - **Autonomous agents.** You give them a task and they work alone, with limits and a report of what they
   did.
 - **Desktop notifications.** Tells you when an agent finishes or is waiting for an answer, and when a session asks for
-  permission, asks a question or finishes a long turn, even with the window closed. The bell turns them off.
+  permission, asks a question, finishes a long turn or is cut off by an error or the usage limit, even with the window
+  closed. The bell turns them off.
 - **Enforced rules.** Whatever a program can check is always rejected the same way, instead of staying as an
   instruction the agent may overlook.
 - **Services.** Starts, stops and shows the log of whatever the project needs: docker compose, or

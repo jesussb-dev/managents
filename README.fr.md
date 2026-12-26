@@ -75,7 +75,8 @@ Les décisions qui l'ont le plus marqué :
 - **Agents autonomes.** Vous leur confiez une tâche et ils travaillent seuls, avec des limites et un rapport
   de ce qu'ils ont fait.
 - **Notifications de bureau.** Prévient quand un agent termine ou attend une réponse, et quand une session demande une
-  permission, pose une question ou termine un long tour, même fenêtre fermée. La cloche les désactive.
+  permission, pose une question, termine un long tour ou s'interrompt à cause d'une erreur ou de la limite d'utilisation,
+  même fenêtre fermée. La cloche les désactive.
 - **Règles appliquées.** Ce qu'un programme peut vérifier est toujours refusé de la même façon, au lieu de
   rester une consigne que l'agent peut négliger.
 - **Services.** Démarre, arrête et montre le journal de ce dont le projet a besoin : docker compose, ou des

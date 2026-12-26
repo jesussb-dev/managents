@@ -74,7 +74,8 @@ As decisões que mais o marcaram:
 - **Agentes autônomos.** Você passa uma tarefa e eles trabalham sozinhos, com limites e um relatório do que
   fizeram.
 - **Avisos na área de trabalho.** Avisa quando um agente termina ou espera uma resposta, e quando uma sessão pede
-  permissão, faz uma pergunta ou termina um turno longo, mesmo com a janela fechada. O sino os desliga.
+  permissão, faz uma pergunta, termina um turno longo ou é interrompida por um erro ou pelo limite de uso, mesmo com a
+  janela fechada. O sino os desliga.
 - **Regras que são cumpridas.** O que um programa consegue verificar é sempre recusado do mesmo jeito, em vez de
   ficar em uma instrução que o agente pode ignorar.
 - **Serviços.** Inicia, para e mostra o log do que o projeto precisa: docker compose, ou processos como um

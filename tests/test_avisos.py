@@ -215,6 +215,20 @@ class CuandoSeAvisa(unittest.TestCase):
                     ("Puerto · Claude ha terminado", f"«Leer el viento»\n{detalle}"),
                 )
 
+    def test_un_turno_que_muere_dice_por_que_y_que_hacer(self):
+        cuenta = "Hay un problema con la cuenta o con el pago. Abre la sesión para ver cuál."
+        for error, que, detalle in (
+            ("rate_limit", "Claude ha llegado al límite de uso", "El turno se ha quedado a medias. Abre la sesión para ver cuándo puede seguir."),
+            ("server_error", "Claude se ha parado por un error", "Ha fallado el servicio, no tu proyecto. Suele pasarse pronto: pídele que siga."),
+            ("max_output_tokens", "Claude se ha parado por un error", "Su respuesta era demasiado larga. Pídele que siga por partes."),
+            ("authentication_failed", "Claude se ha parado por un error", cuenta),
+            ("billing_error", "Claude se ha parado por un error", cuenta),
+            ("uno_nuevo", "Claude se ha parado por un error", "El turno se ha quedado a medias. Abre la sesión para ver por qué."),
+            (None, "Claude se ha parado por un error", "El turno se ha quedado a medias. Abre la sesión para ver por qué."),
+        ):
+            with self.subTest(error=error):
+                self.assertEqual(self.dice({"que": "cortado", "error": error}), (f"Puerto · {que}", f"«Leer el viento»\n{detalle}"))
+
     def test_en_una_sesion_de_opencode_no_se_habla_de_claude(self):
         turno = {"que": "turno", "segundos": 90, "archivos": 0}
         self.assertEqual(self.dice(turno, herramienta="opencode")[0], "Puerto · OpenCode ha terminado")

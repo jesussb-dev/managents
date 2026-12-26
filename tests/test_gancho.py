@@ -110,6 +110,13 @@ class Apunte(unittest.TestCase):
         self.assertEqual(gancho.apunte(aviso("SessionStart", source="clear"), 1)["origen"], "clear")
         self.assertEqual(gancho.apunte(aviso("Stop", last_assistant_message="hecho"), 1), {"s": "fin", "t": 1, "sesion": SESION})
 
+    def test_de_un_turno_que_muere_solo_se_apunta_la_clase_de_error(self):
+        muerto = aviso("StopFailure", error="rate_limit", error_details="429 {…}", last_assistant_message="You've hit your limit")
+        self.assertEqual(gancho.apunte(muerto, 1), {"s": "cortado", "t": 1, "sesion": SESION, "error": "rate_limit"})
+
+    def test_el_error_de_un_subagente_no_corta_el_turno(self):
+        self.assertIsNone(gancho.apunte(aviso("StopFailure", error="server_error", agent_id="a1", agent_type="general-purpose"), 1))
+
     def test_un_suceso_que_no_interesa_no_se_apunta(self):
         self.assertIsNone(gancho.apunte(aviso("Notification", message="hola"), 1))
 

@@ -51,10 +51,20 @@ su lista de sesiones.
 
 ## Ganchos
 
-ManAgents usa `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure` y `Stop`.
-Los de herramienta solo se activan con `Read`, `Edit`, `Write`, `NotebookEdit` y `Skill`. Cada uno recibe el
+ManAgents usa `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`,
+`PermissionRequest`, `Notification`, `Stop` y `StopFailure`. Los tres de herramienta solo se activan con las de
+`HERRAMIENTAS` (`managents/vivo.py`). Cada uno recibe el
 aviso como JSON por la entrada estándar. Qué se apunta y qué no está en
 [«Los ganchos»](../diseno-sesion-en-navegador.md#los-ganchos).
+
+De `StopFailure`, comprobado con la 2.1.358 y una API de mentira que solo da errores:
+
+- Llega en vez de `Stop`, después de los reintentos. `error` trae la clase: `rate_limit` (también el límite de uso de la
+  suscripción), `server_error` (500 y 529), `authentication_failed`, `billing_error`, `max_output_tokens`, `model_not_found`,
+  `invalid_request`, `unknown`… El mensaje va en `last_assistant_message`.
+- El de un subagente trae `agent_id`, y el turno sigue hasta su `Stop`.
+- Tras el límite de uso, la sesión puede seguir sola cuando se renueva. Entonces manda `UserPromptSubmit`, como si
+  escribiera la persona.
 
 ## Cuota
 

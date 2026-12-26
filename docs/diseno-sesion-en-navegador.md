@@ -159,6 +159,9 @@ Uno de ellos, `Notification`, dice que la sesión espera a la persona, y con él
 [aviso de escritorio](diseno.md#avisos-de-escritorio). No trae para qué: eso sale de `PermissionRequest`, del que solo se
 apunta el nombre de la herramienta.
 
+`StopFailure` llega en vez de `Stop` si un error mata el turno: lo cierra igual y pone otro aviso. Del error solo se apunta
+la clase (`rate_limit`, `server_error`…), no el mensaje.
+
 ### El seguimiento
 
 Un hilo (`vivo.Vigia`) mira cada 0,4 segundos los avisos y la transcripción de las sesiones abiertas, y

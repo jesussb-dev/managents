@@ -59,8 +59,9 @@ Las decisiones que más lo han marcado:
   usar el agente una herramienta o hacer algo. Si lo acepto y un programa puede comprobarlo, añade también una regla,
   que aplican unos *hooks* deterministas: no depende de que el agente se acuerde.
   [Qué cubren y qué no](#reglas-que-se-cumplen).
-- **Una aplicación nativa en Rust, además de la web.** Quería tenerla siempre abierta junto a OpenCode y modelos
-  locales, que necesitan la memoria del equipo. Con GTK no hace falta tener un navegador abierto.
+- **Una aplicación nativa en Rust, además de la web.** Quien trabaja con modelos locales, por ejemplo desde
+  OpenCode, necesita para ellos la memoria del equipo, y creo que las herramientas de este tipo no suelen darle
+  prioridad. Con GTK no hace falta tener un navegador abierto.
 
 ## Qué hace
 

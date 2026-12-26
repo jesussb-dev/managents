@@ -60,8 +60,9 @@ Die Entscheidungen, die es am stärksten geprägt haben:
   festzuhalten, wie der Agent ein Werkzeug nutzen oder etwas tun soll. Nehme ich an und kann ein Programm es prüfen,
   kommt auch eine Regel hinzu, die deterministische Hooks anwenden: Es hängt nicht davon ab, dass der Agent daran
   denkt. [Was sie abdecken und was nicht](#durchgesetzte-regeln).
-- **Eine native App in Rust, zusätzlich zum Web.** Ich wollte sie immer neben OpenCode und lokalen Modellen offen
-  haben, die den Arbeitsspeicher des Rechners brauchen. Mit GTK muss dafür kein Browser offen sein.
+- **Eine native App in Rust, zusätzlich zum Web.** Wer mit lokalen Modellen arbeitet, etwa über OpenCode, braucht
+  den Arbeitsspeicher des Rechners für sie, und ich glaube, dass Werkzeuge dieser Art das meist nicht priorisieren.
+  Mit GTK muss kein Browser offen sein.
 
 ## Was es kann
 

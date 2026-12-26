@@ -58,8 +58,9 @@ Les décisions qui l'ont le plus marqué :
   dans une skill comment l'agent doit utiliser un outil ou faire quelque chose. Si j'accepte et qu'un programme peut le
   vérifier, elle ajoute aussi une règle, appliquée par des *hooks* déterministes : cela ne dépend pas de la mémoire de
   l'agent. [Ce qu'ils couvrent et ce qu'ils ne couvrent pas](#règles-appliquées).
-- **Une application native en Rust, en plus du web.** Je voulais l'avoir toujours ouverte à côté d'OpenCode et de
-  modèles locaux, qui ont besoin de la mémoire de l'ordinateur. Avec GTK, pas besoin de garder un navigateur ouvert.
+- **Une application native en Rust, en plus du web.** Qui travaille avec des modèles locaux, par exemple depuis
+  OpenCode, a besoin pour eux de la mémoire de l'ordinateur, et je crois que les outils de ce genre n'en font
+  généralement pas une priorité. Avec GTK, pas besoin de garder un navigateur ouvert.
 
 ## Ce qu'il fait
 

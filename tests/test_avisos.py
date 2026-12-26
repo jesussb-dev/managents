@@ -12,7 +12,8 @@ from unittest import mock
 from managents import avisos
 
 # Hace de `notify-send`: apunta sus argumentos, da un número y, si se le pide, «pulsa» el botón.
-NOTIFY = """#!/bin/sh
+# Con bash y no con sh: el de Ubuntu (dash) no sabe escribir en un descriptor de dos cifras, y el del testigo puede serlo.
+NOTIFY = """#!/usr/bin/env bash
 if [ "$1" = --help ]; then cat "{raiz}/ayuda"; exit; fi
 for uno in "$@"; do
   printf '%s\\n' "$uno"

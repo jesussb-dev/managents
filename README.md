@@ -234,6 +234,26 @@ project's repo.
 way gets through. And the agent works as your user, so the known ways of turning the controls off are watched,
 not every possible one. Whatever must never fail, require it on the server too, with CI and branch protection.
 
+## Compared with other tools
+
+To run many agents at once there are tools with more features, such as [Orca](https://github.com/stablyai/orca),
+[Paradev](https://github.com/ParadevAI/Paradev) or [Emdash](https://github.com/generalaction/emdash): they show each
+agent's changes, open the PR without leaving the app and also work on remote machines. If that is what you need, they
+will suit you better.
+
+ManAgents focuses on something else:
+
+- **Starting with little context.** Each session starts with a summary of the project and closes by noting where to
+  pick up.
+- **Checking what the agent says.** The report compares its claims with the commands it ran and with git.
+- **Enforcing what can be checked.** Each rule has a case that must be caught and one that must not, and is enabled
+  project by project.
+
+Planned for upcoming versions: desktop notifications when an agent finishes or needs a decision, seeing the changes in
+its branch next to the report, and opening the PR from the app. Today that branch is reviewed outside ManAgents.
+
+*Compared in December 2026 with what their READMEs and documentation say, without trying them.*
+
 ## Compatibility
 
 ### Agent tools

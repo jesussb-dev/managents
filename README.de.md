@@ -243,6 +243,27 @@ kommt durch. Und der Agent arbeitet mit deinem Benutzer: Überwacht werden die b
 abzuschalten, nicht alle denkbaren. Was nie schiefgehen darf, verlange auch auf dem Server, mit CI und
 Branch-Schutz.
 
+## Im Vergleich zu anderen Werkzeugen
+
+Um viele Agenten gleichzeitig zu führen, gibt es Werkzeuge mit mehr Funktionen, etwa
+[Orca](https://github.com/stablyai/orca), [Paradev](https://github.com/ParadevAI/Paradev) oder
+[Emdash](https://github.com/generalaction/emdash): Sie zeigen die Änderungen jedes Agenten, öffnen den PR, ohne dass
+du die App verlässt, und arbeiten auch auf entfernten Rechnern. Wenn du das suchst, passen sie besser zu dir.
+
+ManAgents konzentriert sich auf etwas anderes:
+
+- **Mit wenig Kontext anfangen.** Jede Sitzung startet mit einer Zusammenfassung des Projekts und hält am Ende fest, wo
+  es weitergeht.
+- **Prüfen, was der Agent sagt.** Der Bericht vergleicht seine Behauptungen mit den ausgeführten Befehlen und mit git.
+- **Durchsetzen, was sich prüfen lässt.** Jede Regel hat einen Fall, der erkannt werden muss, und einen, der es nicht
+  darf, und wird pro Projekt aktiviert.
+
+Für kommende Versionen geplant: Desktop-Benachrichtigungen, wenn ein Agent fertig ist oder eine Entscheidung braucht, die
+Änderungen seines Branches neben dem Bericht und das Öffnen des PR aus der App. Heute wird dieser Branch außerhalb von
+ManAgents geprüft.
+
+*Verglichen im Dezember 2026 anhand ihrer READMEs und ihrer Dokumentation, ohne sie auszuprobieren.*
+
 ## Kompatibilität
 
 ### Agenten-Werkzeuge

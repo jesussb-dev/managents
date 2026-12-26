@@ -54,7 +54,10 @@ class Ajustes(unittest.TestCase):
         ajustes = vivo.ajustes(Path("/cache/vivo/a b.jsonl"), python="/usr/bin/python3")
         self.assertEqual(
             set(ajustes["hooks"]),
-            {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "Stop", "Notification"},
+            {
+                "SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest",
+                "Stop", "StopFailure", "Notification",
+            },
         )
         for grupos in ajustes["hooks"].values():
             (grupo,) = grupos
@@ -70,7 +73,7 @@ class Ajustes(unittest.TestCase):
         for suceso in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
             self.assertEqual(ajustes["hooks"][suceso][0]["matcher"], "Read|Edit|Write|NotebookEdit|Skill|Bash|AskUserQuestion|ExitPlanMode")
         # Un permiso lo puede pedir cualquier herramienta, también las de un servidor MCP.
-        for suceso in ("SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop"):
+        for suceso in ("SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop", "StopFailure"):
             self.assertNotIn("matcher", ajustes["hooks"][suceso][0])
 
     def test_de_los_avisos_de_claude_code_solo_los_que_el_gancho_apunta(self):
@@ -231,6 +234,13 @@ class Archivos(unittest.TestCase):
         )
         archivo = self.uno(ahora=500)
         self.assertEqual((archivo["ahora"], archivo["estado"]), (False, "leido"))
+
+    def test_un_error_tambien_acaba_el_turno(self):
+        self.apuntar({"s": "peticion", "t": 5, "sesion": SESION}, skill("bitacora", 7), antes("Edit", "/repo/a.py", "t1", 10))
+        self.assertEqual((self.seguimiento.trabajando, len(self.seguimiento.archivos(500))), (True, 1))
+        self.apuntar({"s": "cortado", "t": 20, "sesion": SESION, "error": "server_error"})
+        self.assertEqual((self.seguimiento.trabajando, self.seguimiento.archivos(500)), (False, []))
+        self.assertEqual([s["ahora"] for s in self.seguimiento.skills()], [False])
 
     def test_primero_lo_que_se_toca_ahora_y_luego_por_ultimo_toque(self):
         self.apuntar(
@@ -650,6 +660,26 @@ class LoOcurrido(unittest.TestCase):
 
     def test_lo_que_pasa_sin_haber_esperado_no_reinicia_el_minuto(self):
         self.assertEqual(self.que({"s": "peticion", "t": 100}, antes("Read", "/a", "1", 155), {"s": "fin", "t": 161}), ["turno"])
+
+    def test_un_turno_que_muere_se_dice_siempre_y_por_que(self):
+        cortado = {"s": "cortado", "t": 101, "error": "rate_limit"}
+        esperado = {"que": "cortado", "error": "rate_limit"}
+        self.assertEqual(self.ocurrido({"s": "peticion", "t": 100}, cortado), [esperado])  # aunque no llegue al minuto
+        self.assertEqual(self.ocurrido({"s": "peticion", "t": 100}, {**cortado, "t": 900}), [esperado])  # y no además «ha terminado»
+        self.assertEqual(self.ocurrido(cortado), [esperado])
+        for raro in ({"s": "cortado", "t": 101}, {**cortado, "error": ["x"]}):
+            self.assertEqual(self.ocurrido(raro), [{"que": "cortado", "error": None}])
+
+    def test_tras_un_error_el_minuto_vuelve_a_empezar(self):
+        muere = {"s": "peticion", "t": 100}, {"s": "cortado", "t": 110, "error": "server_error"}
+        self.assertEqual(self.que(*muere, {"s": "peticion", "t": 500}, {"s": "fin", "t": 510}), ["cortado"])
+        self.assertEqual(self.que(*muere, {"s": "peticion", "t": 500}, {"s": "fin", "t": 570}), ["cortado", "turno"])
+
+    def test_un_permiso_pedido_antes_del_error_no_se_confunde_con_el_siguiente(self):
+        self.assertEqual(
+            self.ocurrido(permiso("Bash"), {"s": "cortado", "t": 103, "error": "unknown"}, permiso("Edit"), ESPERA)[-1],
+            {"que": "espera", "para": "Edit"},
+        )
 
     def test_un_fin_sin_peticion_no_se_sabe_cuanto_duro(self):
         self.assertEqual(self.ocurrido({"s": "fin", "t": 5000}), [])

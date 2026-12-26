@@ -22,6 +22,7 @@ SUCESOS = {
     "PostToolUse": "despues",
     "PostToolUseFailure": "fallo",
     "Stop": "fin",
+    "StopFailure": "cortado",  # en vez de `Stop`, si un error de la API o el límite de uso mata el turno
     "PermissionRequest": "permiso",
     "Notification": "espera",
 }
@@ -97,6 +98,8 @@ def apunte(aviso, ahora, existe=os.path.exists):
     suceso = SUCESOS.get(aviso.get("hook_event_name"))
     if suceso is None or (suceso == "espera" and aviso.get("notification_type") not in ESPERAS):
         return None
+    if suceso == "cortado" and aviso.get("agent_id"):
+        return None  # el de un subagente: la conversación sigue
     linea = {"s": suceso, "t": round(ahora, 3), "sesion": aviso.get("session_id")}
     if suceso == "inicio":
         linea["origen"] = aviso.get("source")
@@ -105,6 +108,8 @@ def apunte(aviso, ahora, existe=os.path.exists):
         palabras = texto[1:].split() if isinstance(texto, str) and texto.startswith("/") else []
         if palabras and not texto[1:2].isspace():
             linea["orden"] = palabras[0][:ORDEN_MAXIMA]
+    elif suceso == "cortado":
+        linea["error"] = aviso.get("error")  # la clase; el mensaje no, que puede traer datos de la cuenta
     elif suceso == "permiso":
         linea["h"] = aviso.get("tool_name")  # solo cuál es: ni la orden ni la pregunta
     elif suceso == "espera" and aviso["notification_type"] != "permission_prompt":

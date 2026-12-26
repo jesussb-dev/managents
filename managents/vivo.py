@@ -6,7 +6,7 @@ Tres piezas:
   de avisos (gancho.py);
 - `Seguimiento`, que convierte esos avisos en archivos y skills con su estado. De una orden de
   terminal mira además qué ficheros cambiaron mientras corría. También dice lo que merece un aviso
-  de escritorio: que la sesión espera a la persona o que ha acabado un turno largo;
+  de escritorio: que la sesión espera a la persona, que ha acabado un turno largo o que un error lo ha cortado;
 - `Vigia`, que relee los avisos y la transcripción de cada sesión abierta y avisa cuando cambia
   lo que se ve.
 El contexto, el modelo y las skills cargadas salen de la transcripción, como en `sesiones`: los
@@ -62,6 +62,7 @@ def ajustes(avisos, python=sys.executable, gancho=GANCHO, linea=None, cuota=None
             "PostToolUseFailure": por_herramienta,
             "PermissionRequest": siempre,
             "Stop": siempre,
+            "StopFailure": siempre,
             "Notification": [{"matcher": "|".join(sorted(ESPERAS)), "hooks": siempre[0]["hooks"]}],
         }
     }
@@ -188,15 +189,16 @@ class Seguimiento:
     def sucesos(self):
         """Lo ocurrido desde la última vez que se preguntó, cada cosa con su `que`:
         - `espera`, a la persona; `para` es la herramienta que pide permiso o pregunta, o None si no es seguro cuál;
-        - `turno`, uno largo ha acabado; `segundos` y `archivos` cambiados, desde lo último que hizo la persona.
+        - `turno`, uno largo ha acabado; `segundos` y `archivos` cambiados, desde lo último que hizo la persona;
+        - `cortado`, lo ha matado un error; `error` es su clase, como la llama Claude Code, o None.
         """
         ocurrido, self._sucesos = self._sucesos, []
         return ocurrido
 
-    def _cronometrar(self, suceso, momento, herramienta=None):
+    def _cronometrar(self, suceso, momento, herramienta=None, error=None):
         if suceso in ("despues", "fallo"):
             self._pedidas.discard(herramienta)
-        elif suceso in ("peticion", "inicio", "fin"):
+        elif suceso in ("peticion", "inicio", "fin", "cortado"):
             self._pedidas.clear()
         if suceso == "espera":
             self._esperando = True
@@ -208,7 +210,9 @@ class Seguimiento:
             self._pedidas.add(herramienta)
         elif suceso == "peticion" or (self._esperando and suceso in ("antes", "despues", "fallo")):
             self._desde, self._esperando = momento, False
-        elif suceso in ("inicio", "fin"):
+        elif suceso in ("inicio", "fin", "cortado"):
+            if suceso == "cortado":  # también uno corto: nadie va a seguirlo si no se entera la persona
+                self._sucesos.append({"que": "cortado", "error": error})
             if suceso == "fin" and self._desde is not None and momento - self._desde > TURNO_LARGO:
                 cambiados = sum(1 for archivo in self._archivos.values() if archivo["contado"] >= self._desde)
                 self._sucesos.append({"que": "turno", "segundos": momento - self._desde, "archivos": cambiados})
@@ -219,7 +223,8 @@ class Seguimiento:
         momento = apunte.get("t") if isinstance(apunte.get("t"), (int, float)) else 0
         if sesiones.es_id(apunte.get("sesion")) or sesiones.es_id_de_opencode(apunte.get("sesion")):
             self.sesion = apunte["sesion"]
-        self._cronometrar(suceso, momento, apunte.get("h") if isinstance(apunte.get("h"), str) else None)
+        herramienta, error = (apunte.get(clave) if isinstance(apunte.get(clave), str) else None for clave in ("h", "error"))
+        self._cronometrar(suceso, momento, herramienta, error)
         if suceso == "inicio":
             if apunte.get("origen") == "clear":  # conversación nueva: aún no ha tocado nada
                 self._archivos.clear()
@@ -238,7 +243,7 @@ class Seguimiento:
             self._al_empezar = self.contexto
             if isinstance(apunte.get("orden"), str) and apunte["orden"]:
                 self._usar(self._ordenes, apunte["orden"], momento)
-        elif suceso == "fin":
+        elif suceso in ("fin", "cortado"):
             # Lo que no avisó de su final (una herramienta denegada) no se queda «ahora» para siempre.
             self.trabajando = False
             self._skill_del_turno = None

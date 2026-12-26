@@ -1,4 +1,4 @@
-"""Avisos de escritorio: que un agente ha acabado o que una sesión espera a la persona.
+"""Avisos de escritorio: que un agente ha acabado, o que una sesión espera a la persona o se ha cortado.
 
 Los manda ManAgents y no la ventana: así llegan con la ventana oculta o cerrada, y también a quien usa
 la web. Tres piezas:
@@ -51,6 +51,24 @@ ESPERA = {
     "WebSearch": INTERNET,
 }
 ESPERA_DE_OTRA = (PIDE_PERMISO, PARADO)
+# Por qué ha muerto un turno, según la clase de error de Claude Code: (qué pasa, el detalle).
+POR_UN_ERROR = marca("{quien} se ha parado por un error")
+CUENTA = (POR_UN_ERROR, marca("Hay un problema con la cuenta o con el pago. Abre la sesión para ver cuál."))
+CORTADO = {
+    # Tras el límite puede seguir solo cuando se renueve, según cómo esté Claude Code: lo dice la sesión.
+    "rate_limit": (
+        marca("{quien} ha llegado al límite de uso"),
+        marca("El turno se ha quedado a medias. Abre la sesión para ver cuándo puede seguir."),
+    ),
+    "server_error": (POR_UN_ERROR, marca("Ha fallado el servicio, no tu proyecto. Suele pasarse pronto: pídele que siga.")),
+    "max_output_tokens": (POR_UN_ERROR, marca("Su respuesta era demasiado larga. Pídele que siga por partes.")),
+    "authentication_failed": CUENTA,
+    "oauth_org_not_allowed": CUENTA,
+    "account_on_hold": CUENTA,
+    "billing_error": CUENTA,
+    "cloud_credential_error": CUENTA,
+}
+CORTADO_POR_OTRO = (POR_UN_ERROR, marca("El turno se ha quedado a medias. Abre la sesión para ver por qué."))
 # De un agente: (qué pasa, el detalle si se sabe cuánto lleva, y si no).
 DE_AGENTE = {
     "terminado": (
@@ -246,6 +264,9 @@ class Avisos:
             return
         if suceso["que"] == "espera":
             que, detalle = ESPERA.get(suceso["para"], ESPERA_DE_OTRA)
+            detalle = t(detalle)
+        elif suceso["que"] == "cortado":
+            que, detalle = CORTADO.get(suceso["error"], CORTADO_POR_OTRO)
             detalle = t(detalle)
         else:
             que, tiempo, archivos = marca("{quien} ha terminado"), informe._lapso(suceso["segundos"]), suceso["archivos"]

@@ -76,7 +76,8 @@ Las decisiones que más lo han marcado:
 - **Agentes autónomos.** Les encargas una tarea y trabajan solos, con límites y un informe de lo que
   hicieron.
 - **Avisos de escritorio.** Te avisa cuando un agente acaba o espera una respuesta, y cuando una sesión pide permiso,
-  pregunta o acaba un turno largo, también con la ventana cerrada. Se apagan con la campana.
+  pregunta, acaba un turno largo o se corta por un error o por el límite de uso, también con la ventana cerrada. Se
+  apagan con la campana.
 - **Reglas que se cumplen.** Lo que un programa puede comprobar se rechaza siempre igual, en vez de quedar en una
   instrucción que el agente puede pasar por alto.
 - **Servicios.** Arranca, para y enseña el registro de lo que el proyecto necesita: docker compose o

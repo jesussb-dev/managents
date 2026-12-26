@@ -77,7 +77,8 @@ Die Entscheidungen, die es am stärksten geprägt haben:
 - **Autonome Agenten.** Du gibst ihnen eine Aufgabe, und sie arbeiten allein, mit Grenzen und einem Bericht
   über das Erledigte.
 - **Desktop-Benachrichtigungen.** Meldet, wenn ein Agent fertig ist oder auf eine Antwort wartet und wenn eine Sitzung um
-  Erlaubnis bittet, etwas fragt oder eine lange Runde beendet, auch bei geschlossenem Fenster. Die Glocke schaltet sie aus.
+  Erlaubnis bittet, etwas fragt, eine lange Runde beendet oder durch einen Fehler oder das Nutzungslimit abbricht, auch bei
+  geschlossenem Fenster. Die Glocke schaltet sie aus.
 - **Durchgesetzte Regeln.** Was ein Programm prüfen kann, wird immer gleich abgelehnt, statt eine Anweisung zu
   bleiben, die der Agent übersehen kann.
 - **Dienste.** Startet und stoppt, was das Projekt braucht, und zeigt das Protokoll: docker compose oder

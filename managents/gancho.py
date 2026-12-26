@@ -22,7 +22,10 @@ SUCESOS = {
     "PostToolUse": "despues",
     "PostToolUseFailure": "fallo",
     "Stop": "fin",
+    "Notification": "espera",
 }
+# Los avisos de Claude Code que dicen que espera a la persona. Llegan si no contesta en unos 6 segundos.
+ESPERAS = {"permission_prompt", "elicitation_dialog", "elicitation_url_dialog"}
 ORDEN_MAXIMA = 80  # caracteres del nombre de una orden con «/»
 RUTAS_MAXIMAS = 40  # ficheros que se apuntan de una orden de terminal
 CARPETAS_MAXIMAS = 4
@@ -90,7 +93,7 @@ def de_la_orden(orden, carpeta):
 def apunte(aviso, ahora, existe=os.path.exists):
     """La línea que se guarda de un aviso, o None si ese aviso no interesa."""
     suceso = SUCESOS.get(aviso.get("hook_event_name"))
-    if suceso is None:
+    if suceso is None or (suceso == "espera" and aviso.get("notification_type") not in ESPERAS):
         return None
     linea = {"s": suceso, "t": round(ahora, 3), "sesion": aviso.get("session_id")}
     if suceso == "inicio":

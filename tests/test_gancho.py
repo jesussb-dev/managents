@@ -40,6 +40,17 @@ class Apunte(unittest.TestCase):
         self.assertNotIn("secreto", json.dumps(linea))
         self.assertNotIn("el fichero entero", json.dumps(linea))
 
+    def test_pedir_permiso_o_preguntar_se_apunta_como_espera_y_sin_su_texto(self):
+        for tipo in ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog"):
+            with self.subTest(tipo=tipo):
+                linea = gancho.apunte(aviso("Notification", notification_type=tipo, message="un secreto"), 7)
+                self.assertEqual(linea, {"s": "espera", "t": 7, "sesion": SESION})
+
+    def test_los_demas_avisos_de_claude_code_no_se_apuntan(self):
+        for tipo in ("idle_prompt", "auth_success", None):  # `idle_prompt` llega tras cada turno: ya se sabe por su fin
+            with self.subTest(tipo=tipo):
+                self.assertIsNone(gancho.apunte(aviso("Notification", notification_type=tipo), 7))
+
     def test_una_herramienta_que_falla_se_apunta_como_fallo(self):
         linea = gancho.apunte(
             aviso("PostToolUseFailure", tool_name="Edit", tool_input={"file_path": "/repo/a.py"}, tool_use_id="t3"), 1

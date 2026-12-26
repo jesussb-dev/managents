@@ -505,7 +505,7 @@ o posteriores.
   para el repositorio. La entrada se llama como la aplicación, que es como Wayland le pone el icono, y lleva la ruta entera.
   Al acabar avisa a KDE, que si no, no enseña el icono en lo que ya estaba abierto hasta volver a entrar.
 - La descarga la hace la CI en Ubuntu 24.04 (`herramientas/ci/empaquetar.py`), con las licencias de lo que lleva dentro, y la
-  prueba allí y en Arch abriéndola desde su entrada del menú (`comprobar_paquete.sh`). Para publicar una versión: subir la de
+  prueba allí y en Arch abriéndola desde su entrada del menú y saliendo de ella (`comprobar_paquete.sh`). Para publicar una versión: subir la de
   `escritorio/Cargo.toml` y la de `pyproject.toml`, poner la etiqueta `v…` y publicar el borrador que deja `publicar.yml`.
 - El último proyecto, la sesión que se veía y el ancho se guardan en `~/.local/share/managents/escritorio.json`.
 - `managents-escritorio --demo` abre la demostración y la para al cerrar la ventana. Las pruebas que necesitan pantalla

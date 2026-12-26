@@ -541,6 +541,9 @@ export function crearModoSesion({
   }
 
   // Con una búsqueda puesta, la columna enseña las tareas; al quitarla, vuelve a lo que enseñaba.
+  // La terminal que se tiene delante, o ninguna: de esa no hacen falta avisos.
+  const viendo = () => (dentro && terminales.has(activa) ? activa : null);
+
   function buscar(si) {
     if (buscando === si) return;
     buscando = si;
@@ -575,6 +578,7 @@ export function crearModoSesion({
     entrar,
     salir,
     enfocar,
+    viendo,
     buscar,
     anotarTareas,
   };

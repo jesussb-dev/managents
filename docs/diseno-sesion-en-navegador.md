@@ -155,6 +155,9 @@ Apunta el suceso, la hora, la herramienta y la ruta o la skill. No guarda el con
 lo que escribe la persona; de una orden con `/` solo queda el nombre, y de una de terminal, las rutas de los
 ficheros que nombra y existen, y las carpetas por las que pasa. Los avisos se borran al cerrar la terminal.
 
+Uno de ellos, `Notification`, dice que la sesión espera a la persona, y con él se pone un
+[aviso de escritorio](diseno.md#avisos-de-escritorio). Solo se apunta que espera, no qué pregunta.
+
 ### El seguimiento
 
 Un hilo (`vivo.Vigia`) mira cada 0,4 segundos los avisos y la transcripción de las sesiones abiertas, y

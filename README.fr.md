@@ -74,6 +74,8 @@ Les décisions qui l'ont le plus marqué :
 - **En direct.** À côté de la session, montre le contexte, les fichiers et les skills qu'elle utilise.
 - **Agents autonomes.** Vous leur confiez une tâche et ils travaillent seuls, avec des limites et un rapport
   de ce qu'ils ont fait.
+- **Notifications de bureau.** Prévient quand un agent termine ou attend une réponse, et quand une session demande une
+  permission, pose une question ou termine un long tour, même fenêtre fermée. La cloche les désactive.
 - **Règles appliquées.** Ce qu'un programme peut vérifier est toujours refusé de la même façon, au lieu de
   rester une consigne que l'agent peut négliger.
 - **Services.** Démarre, arrête et montre le journal de ce dont le projet a besoin : docker compose, ou des
@@ -254,9 +256,8 @@ ManAgents se concentre sur autre chose :
 - **Imposer ce qui est vérifiable.** Chaque règle a un cas qui doit être détecté et un autre qui ne doit pas l'être, et
   s'active projet par projet.
 
-Prévu pour les prochaines versions : des notifications de bureau quand un agent termine ou a besoin d'une décision, les
-changements de sa branche à côté du rapport et l'ouverture de la PR depuis l'application. Aujourd'hui, cette branche se
-relit en dehors de ManAgents.
+Prévu pour les prochaines versions : les changements de la branche d'un agent à côté de son rapport et l'ouverture de la
+PR depuis l'application. Aujourd'hui, cette branche se relit en dehors de ManAgents.
 
 *Comparé en décembre 2026 avec ce que disent leurs README et leur documentation, sans les essayer.*
 
@@ -271,6 +272,7 @@ relit en dehors de ManAgents.
 | En direct | Contexte, fichiers et skills | Contexte et fichiers | Non |
 | Agents autonomes | Oui, en choisissant le modèle | Oui, avec le modèle configuré | Non |
 | Quota | 5 heures et hebdomadaire (Pro ou Max) | Usage des 5 dernières heures | 5 heures et hebdomadaire ¹ |
+| Notifications de bureau | Oui | Pour les agents et les longs tours, pas les permissions | Non |
 | Registre des coûts | Oui | Oui | Tokens seulement ¹ |
 | Dernière version testée | 2.1.354 | 1.19.6 | Aucune avec un compte |
 
@@ -293,6 +295,7 @@ de fonctionner.
 | systemd utilisateur | Pour les agents et les services `proceso` | La limite de temps et les processus en arrière-plan |
 | Docker avec Compose v2 | Facultatif | Les services `compose` |
 | Konsole ou un autre terminal | Facultatif | Ouvrir des sessions hors de ManAgents et « Attach » sur un agent. Konsole par défaut ; se change avec `terminal` dans la configuration |
+| `notify-send` (libnotify) | Facultatif | Les notifications de bureau |
 | Obsidian | Facultatif | Lire et modifier le coffre confortablement ; tout éditeur convient |
 
 ## Installation

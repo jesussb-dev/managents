@@ -56,6 +56,7 @@ Principios:
 | `managents/sesiones.py` | Índice de las sesiones de Claude Code: título, fecha, contexto y coste |
 | `managents/lanzador.py` | Compone la orden de `claude` y abre la terminal externa |
 | `managents/terminales.py`, `vivo.py`, `gancho.py` | La sesión dentro del panel (ver su documento) |
+| `managents/avisos.py` | Avisos de escritorio y vigilancia de los agentes que nadie mira |
 | `managents/servicios.py` | docker compose y unidades de systemd de usuario |
 | `managents/agentes.py`, `informe.py` | Agente autónomo de Claude Code e informe de cualquier agente |
 | `managents/guardian.py`, `reglas.py` | Hacen cumplir las reglas de las skills ([diseño](diseno-reglas.md)) |
@@ -358,6 +359,33 @@ el texto se pueda ampliar al 200 %), así que sale de lo que recomiendan otras f
 La raíz es `100%`, no píxeles: así cuenta el tamaño que la persona tenga puesto en su navegador. La separación
 (`--spacing`) va aparte de la letra.
 
+## Avisos de escritorio
+
+Para dejar trabajando a los agentes y las sesiones sin volver a mirar cada rato. Los pone el proceso `managents`
+(`managents/avisos.py`) y no la ventana: así llegan con la ventana oculta o cerrada, y también a quien usa la web. Con
+«Salir» se paran, y con ellos el aviso de un agente que siga trabajando.
+
+| Cuándo | De dónde sale |
+|---|---|
+| Un agente lanzado por ManAgents termina, espera respuesta o se para sin acabar | `VigiaDeAgentes`: al arrancar da una vuelta por todos los proyectos, sin avisar; después pregunta cada 6 s solo por los que tienen alguno sin acabar (30 s si todos esperan) |
+| Una sesión pide permiso o hace una pregunta con opciones | El gancho `Notification`, que Claude Code lanza si nadie contesta en unos 6 s |
+| Una sesión acaba un turno de más de un minuto | `Seguimiento`, desde lo último que hizo la persona: contestar a una pregunta vuelve a empezar la cuenta |
+
+- **No se avisa** de la sesión que se tiene delante con la ventana activa, ni del agente que para la persona. Cada ventana
+  dice qué sesión mira (`POST /api/mirando`) al cambiar, cada 5 s y al cerrarse; si muere sin decirlo, se olvida a los 15 s.
+- **Uno por sesión o agente**: el siguiente sustituye al anterior.
+- **Qué dice**: el proyecto y el título de la tarea o de la sesión, nunca lo que se ha escrito dentro. Un aviso puede
+  verse con la pantalla compartida.
+- **Se ponen con `notify-send`** (libnotify). Si falta, la campana lo dice y lo demás funciona igual; uno anterior a la 0.8
+  avisa sin botón. Cada aviso es un proceso que espera a que se pulse.
+- **«Abrir»** ejecuta `managents-escritorio --ver-terminal=…` o `--ver-proyecto=…`, con el testigo de activación que da el
+  escritorio: sin él, Wayland no deja que la ventana se ponga delante. Si ya hay una abierta, va ahí; si no, se abre ahí.
+  Sin la aplicación instalada no hay botón.
+- **La campana** de la cabecera los apaga, y se recuerda en `~/.local/share/managents/avisos`. La demostración no avisa.
+
+Que avisara la ventana (`gio::Notification`) dejaría sin avisos con ella cerrada y a la web; que avisara cada sesión con su
+gancho no permitiría saber si se está mirando ni sustituir el anterior.
+
 ## Idiomas
 
 ManAgents está en español y en inglés. Hay un solo idioma para todo: la página, los errores, la terminal,
@@ -421,6 +449,8 @@ Todas las rutas de `/api/` exigen la llave. Las de la terminal están en el docu
 | `GET /api/textos` | El catálogo del idioma de ahora, para la aplicación de escritorio |
 | `GET /api/cuota`, `GET /api/coste` | Cuota restante; coste por proyecto |
 | `POST /api/idioma` | Cambiar el idioma y recordarlo |
+| `GET /api/avisos`, `POST /api/avisos` | Si hay avisos de escritorio y si están encendidos; encenderlos o apagarlos |
+| `POST /api/mirando` | Qué sesión tiene delante una ventana, para no avisar de ella |
 
 ## Configuración y ficheros
 
@@ -459,7 +489,7 @@ o posteriores.
   tamaños, en `estilo.css`: la letra va un 8 % mayor que el número de la web porque allí la agranda `size-adjust`.
 - Con la ventana estrecha ceden las columnas y la cabecera (`ventana.rs` · `estrecha`). Si la cabecera pide más ancho del que
   hay, GTK agranda todo el contenido y se sale por la derecha: por eso la cuota se queda en sus porcentajes, luego sobra
-  el nombre y al final la cuota entera. Lo que pide en cada corte lo mide una prueba de `cabecera.rs`.
+  el nombre, después la cuota entera y, por debajo de 750 px, la campana de los avisos. Lo que pide en cada corte lo mide una prueba de `cabecera.rs`.
 - La escena (`escena.rs` y `escena.glsl`) llena la ventana por detrás de todo y centra el sistema en el hueco del visor, con
   la cámara, las semillas y los colores de la web. Bajo los paneles no pinta estrellas, porque GTK no desenfoca lo de detrás.
   Con poco alto se queda solo el cielo, y en el modo sesión no se pinta.
@@ -482,7 +512,7 @@ o posteriores.
   sigue dando por suyo del botón que ya no está y el campo nuevo no lo coge.
 - Lo que está en marcha (servicios y agentes) lo lleva `ventana/marcha.rs`: pregunta cada 6 s, o cada 2,5 s con algo
   cambiando o un registro abierto, y solo repinta si la respuesta es otra. Con la ventana minimizada o sin verse
-  (`is_suspended`) no pregunta. Mandar algo empieza otra vuelta y deja sin efecto la que hubiera, para que una respuesta
+  (`is_suspended`) no pregunta: de los avisos de escritorio se encarga ManAgents. Mandar algo empieza otra vuelta y deja sin efecto la que hubiera, para que una respuesta
   vieja no tape la nueva.
 - Si al repintar desaparece el botón que tenía el teclado (el de arrancar, al arrancar), pasa al «Registro» de lo mismo.
 - Al cambiar de idioma se vuelve a montar la ventana entera (`cambiar_de_idioma`), que se queda donde estaba. Las sesiones

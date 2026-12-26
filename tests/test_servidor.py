@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from managents import agentes, boveda, config, idioma, informe, puerta, reglas, servicios, servidor, sesiones, terminales, vivo
+from managents import agentes, avisos, boveda, config, idioma, informe, puerta, reglas, servicios, servidor, sesiones, terminales, vivo
 from tests.test_reglas import REGLA
 from tests.test_servicios import Maquina, contenedor
 
@@ -1544,6 +1544,74 @@ class Servicios(ConServidor):
         self.assertIn("No journal files", datos["error"])
 
 
+class AvisosDeEscritorio(ConServidor):
+    """El interruptor, lo que se está mirando y lo que cuentan las sesiones; los agentes, en `Agentes`."""
+
+    def setUp(self):
+        super().setUp()
+        self.puestos = []
+        self.escritorio = mock.Mock(disponible=True)
+        self.escritorio.mostrar.side_effect = lambda *aviso: self.puestos.append(aviso)
+        self.panel.avisos = avisos.Avisos(self.configuracion.datos, self.escritorio, hilo=False)
+
+    def abierta(self):
+        self.assertEqual(self.pedir("POST", "/api/sesion", {"proyecto": "Demo"})[0], 200)
+        (terminal,) = self.abiertas.lista()
+        return terminal["id"]
+
+    def espera(self):
+        """La sesión abierta pide permiso: lo apunta su gancho y el vigía lo ve."""
+        (apuntes,) = (self.configuracion.cache / "vivo").glob("*.jsonl")
+        with open(apuntes, "a", encoding="utf-8") as fichero:
+            fichero.write(json.dumps({"s": "espera", "t": 1}) + "\n")
+        self.panel.vigia.paso()
+
+    def test_una_sesion_que_espera_avisa_con_su_proyecto_y_su_titulo(self):
+        terminal = self.abierta()
+        self.espera()
+        fin = time.monotonic() + 5
+        while not self.puestos and time.monotonic() < fin:
+            time.sleep(0.02)  # el hilo del vigía pudo leerlo antes que este paso
+        ((clave, proyecto, texto, destino),) = self.puestos
+        self.assertEqual((clave, proyecto, destino), (f"terminal:{terminal}", "Demo", ("terminal", terminal)))
+        self.assertIn("Espera tu respuesta: «Demo · 2026-11-12", texto)
+
+    def test_la_que_se_esta_mirando_no_avisa(self):
+        terminal = self.abierta()
+        self.assertEqual(self.pedir("POST", "/api/mirando", {"quien": "web-1", "terminal": terminal}), (200, {"hecho": True}))
+        self.panel._avisar_de_sesion(terminal, "espera")
+        self.assertEqual(self.puestos, [])
+        self.pedir("POST", "/api/mirando", {"quien": "web-1", "terminal": None})
+        self.panel._avisar_de_sesion(terminal, "espera")
+        self.assertEqual(len(self.puestos), 1)
+
+    def test_una_terminal_que_ya_no_esta_no_avisa(self):
+        self.panel._avisar_de_sesion("no-existe", "turno")
+        self.assertEqual(self.puestos, [])
+
+    def test_mirando_exige_decir_quien_y_que(self):
+        for malo in ({}, {"quien": "x"}, {"terminal": None}, {"quien": 3, "terminal": None}, {"quien": "x", "terminal": 3}):
+            with self.subTest(malo):
+                self.assertEqual(self.pedir("POST", "/api/mirando", malo)[0], 400)
+
+    def test_se_apagan_y_se_encienden(self):
+        self.assertEqual(self.pedir("GET", "/api/avisos"), (200, {"activos": True, "disponible": True}))
+        self.assertEqual(self.pedir("POST", "/api/avisos", {"activos": False}), (200, {"activos": False, "disponible": True}))
+        self.assertEqual(self.pedir("GET", "/api/avisos")[1]["activos"], False)
+        self.assertEqual(self.pedir("POST", "/api/avisos", {"activos": "no"})[0], 400)
+        self.assertEqual(self.pedir("POST", "/api/avisos", {"activos": True}, token=None)[0], 403)
+
+    def test_si_no_se_puede_guardar_se_dice(self):
+        self.configuracion.datos.parent.joinpath("datos").write_text("un fichero donde iba la carpeta")
+        estado, datos = self.pedir("POST", "/api/avisos", {"activos": False})
+        self.assertEqual(estado, 500)
+        self.assertIn("No se pudo guardar", datos["error"])
+
+    def test_un_panel_sin_mas_no_avisa_a_nadie(self):
+        otro = servidor.Panel(self.configuracion, claude="claude")
+        self.assertEqual(otro.ver_avisos(), {"activos": True, "disponible": False})
+
+
 class Agentes(ConServidor):
     CORTO = "cb35fa6e"
     AUTO = "Tercera, para el agente #auto"
@@ -1760,6 +1828,32 @@ class Agentes(ConServidor):
             self.assertTrue(ruta.name.endswith(final), ruta.name)
             self.assertEqual(datos[clave], apunte[clave])
         self.assertTrue(Path(apunte["afirmaciones"]).name.startswith("Demo-"))
+
+    def test_se_avisa_del_lanzado_que_acaba_y_no_del_que_para_la_persona(self):
+        escritorio = mock.Mock(disponible=True)
+        self.panel.avisos = avisos.Avisos(self.configuracion.datos, escritorio, hilo=False)
+        self.lanzar()
+        self.panel.vigia_de_agentes.paso()
+        escritorio.mostrar.assert_not_called()
+        self.hay(self.sesion(state="done"))
+        self.panel.vigia_de_agentes.paso()
+        escritorio.mostrar.assert_called_once_with(
+            f"agente:{self.CORTO}", "Demo", "El agente ha terminado: «Tercera, para el agente»", ("proyecto", "Demo")
+        )
+        escritorio.reset_mock()
+        self.hay(self.sesion())
+        self.panel.vigia_de_agentes.primera_vuelta()
+        self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})
+        self.hay(self.sesion(state="stopped"))
+        self.panel.vigia_de_agentes.paso()
+        escritorio.mostrar.assert_not_called()
+
+    def test_si_no_se_pudo_parar_se_le_sigue(self):
+        self.panel.vigia_de_agentes.primera_vuelta()
+        self.maquina.responder(["claude", "stop"], servicios.Resultado(1, "", "no se deja"))
+        estado, _ = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})
+        self.assertEqual(estado, 500)
+        self.assertEqual(self.panel.vigia_de_agentes.olvidar(self.CORTO), ("Demo", "trabajando"))
 
     def test_parar_desde_el_panel_queda_apuntado(self):
         self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})

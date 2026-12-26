@@ -5,6 +5,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from managents import gancho, sesiones, vivo
 
@@ -53,7 +54,7 @@ class Ajustes(unittest.TestCase):
         ajustes = vivo.ajustes(Path("/cache/vivo/a b.jsonl"), python="/usr/bin/python3")
         self.assertEqual(
             set(ajustes["hooks"]),
-            {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"},
+            {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop", "Notification"},
         )
         for grupos in ajustes["hooks"].values():
             (grupo,) = grupos
@@ -64,12 +65,16 @@ class Ajustes(unittest.TestCase):
                 ["/usr/bin/python3", "-I", "-S", str(vivo.GANCHO), "/cache/vivo/a b.jsonl"],
             )
 
-    def test_solo_las_herramientas_de_ficheros_las_skills_y_la_terminal_lanzan_el_gancho(self):
+    def test_solo_las_herramientas_que_se_siguen_y_las_que_preguntan_lanzan_el_gancho(self):
         ajustes = vivo.ajustes(Path("/x.jsonl"))
         for suceso in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
-            self.assertEqual(ajustes["hooks"][suceso][0]["matcher"], "Read|Edit|Write|NotebookEdit|Skill|Bash")
+            self.assertEqual(ajustes["hooks"][suceso][0]["matcher"], "Read|Edit|Write|NotebookEdit|Skill|Bash|AskUserQuestion|ExitPlanMode")
         for suceso in ("SessionStart", "UserPromptSubmit", "Stop"):
             self.assertNotIn("matcher", ajustes["hooks"][suceso][0])
+
+    def test_de_los_avisos_de_claude_code_solo_los_que_el_gancho_apunta(self):
+        (grupo,) = vivo.ajustes(Path("/x.jsonl"))["hooks"]["Notification"]
+        self.assertEqual(set(grupo["matcher"].split("|")), gancho.ESPERAS)
 
     def test_preparar_escribe_los_ajustes_y_deja_listo_el_fichero_de_avisos(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -582,6 +587,41 @@ class SinTranscripcion(unittest.TestCase):
         self.assertIsNone(publicados[-1]["skills"])  # no es «ninguna»: esa herramienta no las cuenta
 
 
+class LoOcurrido(unittest.TestCase):
+    """De lo que apunta el gancho, lo que merece un aviso de escritorio."""
+
+    def ocurrido(self, *apuntes):
+        seguimiento = vivo.Seguimiento("/nada")
+        for apunte in apuntes:
+            seguimiento.apuntar(apunte)
+        sucesos = seguimiento.sucesos()
+        self.assertEqual(seguimiento.sucesos(), [])  # cada uno se dice una sola vez
+        return sucesos
+
+    def test_esperar_una_respuesta(self):
+        self.assertEqual(self.ocurrido({"s": "peticion", "t": 100}, {"s": "espera", "t": 110}), ["espera"])
+
+    def test_un_turno_de_mas_de_un_minuto(self):
+        self.assertEqual(self.ocurrido({"s": "peticion", "t": 100}, {"s": "fin", "t": 161}), ["turno"])
+
+    def test_uno_de_un_minuto_justo_no(self):
+        self.assertEqual(self.ocurrido({"s": "peticion", "t": 100}, {"s": "fin", "t": 160}), [])
+
+    def test_el_minuto_cuenta_desde_que_la_persona_contesta(self):
+        pregunta = [{"s": "peticion", "t": 100}, antes("AskUserQuestion", None, "p", 101), {"s": "espera", "t": 107}]
+        contesta = {**antes("AskUserQuestion", None, "p", 900), "s": "despues"}
+        self.assertEqual(self.ocurrido(*pregunta, contesta, {"s": "fin", "t": 905}), ["espera"])
+        self.assertEqual(self.ocurrido(*pregunta, contesta, {"s": "fin", "t": 961}), ["espera", "turno"])
+
+    def test_lo_que_pasa_sin_haber_esperado_no_reinicia_el_minuto(self):
+        self.assertEqual(self.ocurrido({"s": "peticion", "t": 100}, antes("Read", "/a", "1", 155), {"s": "fin", "t": 161}), ["turno"])
+
+    def test_un_fin_sin_peticion_no_se_sabe_cuanto_duro(self):
+        self.assertEqual(self.ocurrido({"s": "fin", "t": 5000}), [])
+        self.assertEqual(self.ocurrido({"s": "peticion", "t": 1}, {"s": "inicio", "t": 2}, {"s": "fin", "t": 5000}), [])
+        self.assertEqual(self.ocurrido({"s": "peticion", "t": 1}, {"s": "fin", "t": 2}, {"s": "fin", "t": 5000}), [])
+
+
 class ElVigia(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -608,6 +648,27 @@ class ElVigia(unittest.TestCase):
 
     def avisar(self, *apuntes):
         escribir(self.avisos, apuntes, "a")
+
+    def test_dice_lo_que_ha_ocurrido_y_de_que_terminal(self):
+        avisados = []
+        self.vigia = vivo.Vigia(self.publicar, reloj=lambda: self.ahora, pausa=0, avisar=lambda *que: avisados.append(que))
+        self.seguir()
+        self.avisar({"s": "peticion", "t": 1}, {"s": "espera", "t": 7})
+        self.vigia.paso()
+        self.vigia.paso()
+        self.assertEqual(avisados, [("T1", "espera")])
+
+    def test_que_no_se_pueda_avisar_no_estorba_a_lo_que_se_ve(self):
+        def roto(*que):
+            raise RuntimeError("sin escritorio")
+
+        self.vigia = vivo.Vigia(self.publicar, reloj=lambda: self.ahora, pausa=0, avisar=roto)
+        self.seguir()
+        self.avisar({"s": "peticion", "t": 1}, {"s": "espera", "t": 7})
+        with mock.patch("traceback.print_exc") as dicho:
+            self.vigia.paso()
+        dicho.assert_called_once()
+        self.assertTrue(self.publicados[-1][1]["trabajando"])
 
     def test_al_empezar_a_seguir_publica_la_primera_foto(self):
         self.seguir()

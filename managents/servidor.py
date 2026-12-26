@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from managents import agentes, alta, baja, boveda, config, demo, encuentro, guardian, idioma, informe, lanzador, reglas, servicios, sesiones, terminales, vivo
+from managents import agentes, alta, avisos, baja, boveda, config, demo, encuentro, guardian, idioma, informe, lanzador, reglas, servicios, sesiones, terminales, vivo
 from managents.cuota import a_json as cuota_a_json
 from managents.herramientas import FalloDeHerramienta, codex_cuota, detectar
 from managents.herramientas.claude_code import ClaudeCode
@@ -140,7 +140,13 @@ class Panel:
         self.otras = {d.nombre: ADAPTADORES[d.nombre](d, configuracion) for d in detectadas if d.disponible}
         self.no_disponibles = {d.nombre: d.motivo for d in detectadas if not d.disponible}
         self.abiertas = abiertas or terminales.Terminales()
-        self.vigia = vigia or vivo.Vigia(self._publicar_vivo)
+        self.vigia = vigia or vivo.Vigia(self._publicar_vivo, avisar=self._avisar_de_sesion)
+        self.avisos = avisos.Avisos(configuracion.datos)  # sin escritorio hasta `empezar_a_avisar`
+        self.vigia_de_agentes = avisos.VigiaDeAgentes(
+            lambda: [proyecto.nombre for proyecto in config.descubrir(configuracion)],
+            lambda nombre: self._agentes(self._buscar(nombre)),
+            lambda nombre, agente: self.avisos.de_agente(nombre, agente),
+        )
         self._usos = {}  # herramienta → (cuándo se calculó, uso de 5 horas)
         self._cierre_uso = threading.Lock()
         self._bitacora = threading.Lock()  # dos agentes que acaban a la vez no se pisan la entrada
@@ -155,6 +161,31 @@ class Panel:
             if orden and otra.capacidades.en_vivo:
                 self.precalentados[nombre] = Precalentado(orden(), ejecutar=ejecutar)
                 self.precalentados[nombre].empezar()
+
+    def empezar_a_avisar(self, escritorio):
+        """Desde ahora, avisos de escritorio: de las sesiones abiertas aquí y de los agentes de cualquier proyecto."""
+        self.avisos = avisos.Avisos(self.configuracion.datos, escritorio)
+        self.vigia_de_agentes.empezar()
+
+    def _avisar_de_sesion(self, identificador, suceso):
+        for terminal in self.abiertas.lista():
+            if terminal["id"] == identificador and terminal["viva"]:
+                self.avisos.de_sesion(terminal, suceso)
+
+    def ver_avisos(self):
+        return self.avisos.estado()
+
+    def poner_avisos(self, activos):
+        try:
+            self.avisos.poner(activos)
+        except OSError as error:
+            raise Fallo(500, t("No se pudo guardar: {error}", error=error.strerror or error)) from error
+        return self.avisos.estado()
+
+    def mirar(self, quien, terminal):
+        """Una ventana dice qué terminal tiene delante, si alguna: de esa no se avisa."""
+        self.avisos.mirar(quien, terminal)
+        return {"hecho": True}
 
     def _buscar(self, nombre):
         for proyecto in config.descubrir(self.configuracion):
@@ -733,8 +764,10 @@ class Panel:
 
     def parar(self):
         """Ninguna sesión sobrevive al panel (se recuperan con «Reanudar»), ni sus ganchos."""
+        self.vigia_de_agentes.parar()
         self.abiertas.cerrar_todas()
         self.vigia.parar()
+        self.avisos.parar()
 
     def parar_servicios(self):
         """Para los servicios de todos los proyectos. Solo lo usa la demostración: los de verdad siguen
@@ -884,6 +917,7 @@ class Panel:
             lanzado = herramienta.lanzar_agente(proyecto, self.configuracion, tarea, modelo=modelo)
         except FalloDeHerramienta as fallo:
             raise Fallo(500, t("No se pudo lanzar el agente: {fallo}", fallo=fallo)) from fallo
+        self.vigia_de_agentes.seguir(proyecto.nombre, lanzado["id"])
         # Qué ficheros son de este lanzamiento: con eso se encuentra después su informe.
         informe.apuntar(
             self.configuracion.datos,
@@ -911,6 +945,8 @@ class Panel:
         if accion == "borrar":
             return self._borrar_agente(proyecto, agente)
         herramienta = self._de_agentes(agente["herramienta"])
+        # El que para la persona no avisa. Antes de pararlo: el vigía puede estar preguntando a la vez.
+        seguido = self.vigia_de_agentes.olvidar(agente["id"]) if accion == "parar" else None
         try:
             if accion == "parar":
                 herramienta.parar_agente(proyecto, agente["id"])
@@ -919,6 +955,8 @@ class Panel:
                 return {"agentes": self._agentes(proyecto)}
             orden = herramienta.orden_de_adjuntar(agente["id"])
         except FalloDeHerramienta as fallo:
+            if seguido:
+                self.vigia_de_agentes.seguir(seguido[0], agente["id"], seguido[1])
             if accion == "parar":
                 raise Fallo(500, t("No se pudo parar la sesión: {fallo}", fallo=fallo)) from fallo
             raise Fallo(500, t("No se pudo adjuntar la sesión: {fallo}", fallo=fallo)) from fallo
@@ -1256,6 +1294,8 @@ class Manejador(BaseHTTPRequestHandler):
                 return panel.cuotas()
             if partes.path == "/api/coste":
                 return panel.costes()
+            if partes.path == "/api/avisos":
+                return panel.ver_avisos()
             if partes.path == "/api/textos":
                 return {nombre.lower(): valor for nombre, valor in _textos().items()}
             consulta = {clave: valores[0] for clave, valores in parse_qs(partes.query).items()}
@@ -1288,6 +1328,12 @@ class Manejador(BaseHTTPRequestHandler):
             return self._terminal(panel, datos)
         if partes.path == "/api/idioma":
             return panel.elegir_idioma(_campo(datos, "idioma", str))
+        if partes.path == "/api/avisos":
+            return panel.poner_avisos(_campo(datos, "activos", bool))
+        if partes.path == "/api/mirando":
+            # `terminal` es null cuando no mira ninguna; que falte es un error.
+            terminal = None if "terminal" in datos and datos["terminal"] is None else _campo(datos, "terminal", str)
+            return panel.mirar(_campo(datos, "quien", str), terminal)
         proyecto = _campo(datos, "proyecto", str)
         if partes.path == "/api/tarea":
             return panel.marcar_tarea(
@@ -1511,6 +1557,8 @@ def _servir(opciones, configuracion, claude, detectadas, al_salir=None):
         sys.exit(t("managents: ya hay uno en marcha para la aplicación de escritorio."))
     panel.volcar_todo()
     panel.precalentar()
+    if not opciones.demo:  # los agentes y las sesiones de la demostración son inventados
+        panel.empezar_a_avisar(avisos.Escritorio.del_sistema())
     direccion = f"http://127.0.0.1:{servidor.server_address[1]}/#t={token}"
     print(t("ManAgents en marcha. Ábrelo con este enlace (vale hasta que lo pares con Ctrl+C):\n\n  {direccion}\n", direccion=direccion), flush=True)
     if not (opciones.no_abrir or opciones.escritorio):

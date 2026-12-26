@@ -5,7 +5,8 @@ Tres piezas:
   de ficheros, cada orden de terminal, cada skill y cada fin de turno dejan una línea en un fichero
   de avisos (gancho.py);
 - `Seguimiento`, que convierte esos avisos en archivos y skills con su estado. De una orden de
-  terminal mira además qué ficheros cambiaron mientras corría;
+  terminal mira además qué ficheros cambiaron mientras corría. También dice lo que merece un aviso
+  de escritorio: que la sesión espera a la persona o que ha acabado un turno largo;
 - `Vigia`, que relee los avisos y la transcripción de cada sesión abierta y avisa cuando cambia
   lo que se ve.
 El contexto, el modelo y las skills cargadas salen de la transcripción, como en `sesiones`: los
@@ -26,11 +27,14 @@ import traceback
 from pathlib import Path
 
 from managents import sesiones
+from managents.gancho import ESPERAS
 from managents.idioma import t
 
 GANCHO = Path(__file__).with_name("gancho.py")
 LINEA_DE_ESTADO = Path(__file__).with_name("linea_de_estado.py")
-HERRAMIENTAS = "Read|Edit|Write|NotebookEdit|Skill|Bash"  # las únicas por las que se lanza el gancho
+# Las únicas por las que se lanza el gancho. Las dos últimas preguntan a la persona: su final dice cuándo contestó.
+HERRAMIENTAS = "Read|Edit|Write|NotebookEdit|Skill|Bash|AskUserQuestion|ExitPlanMode"
+TURNO_LARGO = 60  # segundos de trabajo sin la persona a partir de los que se avisa de que un turno ha acabado
 ACCIONES = {"Read": "leyendo", "Edit": "editando", "Write": "escribiendo", "NotebookEdit": "editando"}
 MINIMO_AHORA = 1.5  # segundos que un toque sigue «ahora», aunque una lectura dure milisegundos
 ARCHIVOS_A_LA_VISTA = 60
@@ -57,6 +61,7 @@ def ajustes(avisos, python=sys.executable, gancho=GANCHO, linea=None, cuota=None
             "PostToolUse": por_herramienta,
             "PostToolUseFailure": por_herramienta,
             "Stop": siempre,
+            "Notification": [{"matcher": "|".join(sorted(ESPERAS)), "hooks": siempre[0]["hooks"]}],
         }
     }
     if linea is not None and cuota is not None:
@@ -167,6 +172,9 @@ class Seguimiento:
         self.contexto = None
         self.modelo = ""
         self._al_empezar = None
+        self._desde = None  # cuándo hizo algo la persona por última vez en este turno
+        self._esperando = False  # a que la persona conteste
+        self._sucesos = []
 
     @property
     def aumento(self):
@@ -175,11 +183,28 @@ class Seguimiento:
             return None
         return self.contexto - self._al_empezar
 
+    def sucesos(self):
+        """Lo ocurrido desde la última vez que se preguntó: `espera` (a la persona) o `turno` (uno largo ha acabado)."""
+        ocurrido, self._sucesos = self._sucesos, []
+        return ocurrido
+
+    def _cronometrar(self, suceso, momento):
+        if suceso == "espera":
+            self._esperando = True
+            self._sucesos.append("espera")
+        elif suceso == "peticion" or (self._esperando and suceso in ("antes", "despues", "fallo")):
+            self._desde, self._esperando = momento, False
+        elif suceso in ("inicio", "fin"):
+            if suceso == "fin" and self._desde is not None and momento - self._desde > TURNO_LARGO:
+                self._sucesos.append("turno")
+            self._desde, self._esperando = None, False
+
     def apuntar(self, apunte):
         suceso = apunte.get("s")
         momento = apunte.get("t") if isinstance(apunte.get("t"), (int, float)) else 0
         if sesiones.es_id(apunte.get("sesion")) or sesiones.es_id_de_opencode(apunte.get("sesion")):
             self.sesion = apunte["sesion"]
+        self._cronometrar(suceso, momento)
         if suceso == "inicio":
             if apunte.get("origen") == "clear":  # conversación nueva: aún no ha tocado nada
                 self._archivos.clear()
@@ -522,11 +547,13 @@ class Vigia:
     """Sigue las sesiones abiertas en el panel y avisa cuando cambia lo que se ve de alguna.
 
     `publicar(identificador, resumen)` devuelve falso si esa terminal ya no está: se deja de seguir.
+    `avisar(identificador, suceso)` recibe lo que merece un aviso de escritorio (`Seguimiento.sucesos`).
     El hilo arranca con la primera sesión; `paso` hace lo mismo que el hilo, de una vez.
     """
 
-    def __init__(self, publicar, reloj=time.time, pausa=PAUSA):
+    def __init__(self, publicar, reloj=time.time, pausa=PAUSA, avisar=None):
         self._publicar = publicar
+        self._avisar = avisar or (lambda identificador, suceso: None)
         self._reloj = reloj
         self._pausa = pausa
         self._cerrojo = threading.Lock()  # el registro de seguidas
@@ -569,6 +596,11 @@ class Vigia:
         # Se publica sin soltar el turno: dos vistazos seguidos no pueden llegar cambiados de orden.
         with self._turno:
             seguida.leer()
+            for suceso in seguida.seguimiento.sucesos():
+                try:
+                    self._avisar(identificador, suceso)
+                except Exception:  # un aviso que no sale no deja sin «En vivo»
+                    traceback.print_exc()
             resumen = seguida.resumen(self._reloj())
             if resumen == seguida.publicado:
                 return

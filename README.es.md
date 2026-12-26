@@ -37,6 +37,32 @@ cero:
 El estado de cada proyecto se guarda en la **bóveda**, una carpeta de notas en Markdown que puedes abrir y
 editar con Obsidian. Las notas son tuyas y se leen sin ManAgents.
 
+## Cómo se hizo
+
+ManAgents empezó como una herramienta personal para gastar menos tokens, y lo he programado usando Claude Code
+como herramienta. De ese objetivo salieron las notas en Obsidian y la bitácora: cada sesión deja escrito lo que
+hizo y la siguiente arranca desde ahí. Usado en su propio desarrollo, ese sistema me permitió hacer el proyecto
+con una suscripción de 20 euros y pocas complicaciones.
+
+La idea de la pantalla era que cada agente fuera un planeta y poder seguirlo todo desde un solo sitio. A partir de
+ahí fui añadiendo funciones poco a poco, verificando los resultados y cuidando la calidad: hoy los cambios entran
+en `main` por PR y con las pruebas en verde.
+
+Las decisiones que más lo han marcado:
+
+- **Notas en Markdown, no una base de datos.** Las herramientas de agentes ya usan Markdown para sus instrucciones,
+  así que el agente lee el estado del proyecto sin intermediarios, y yo lo abro y edito con Obsidian. A cambio, no
+  hay consultas ni validación como en una base de datos.
+- **Cada proyecto, con lo suyo.** Cada uno tiene en la bóveda su ficha, sus tareas, su mapa y su bitácora, y sus
+  reglas se activan aparte. Así el agente trabaja de forma distinta según el proyecto, y cada sesión lo afina.
+- **Lo aprendido se queda, y lo comprobable se exige.** Al cerrar, `/bitacora` propone guardar en una skill cómo debe
+  usar el agente una herramienta o hacer algo. Si lo acepto y un programa puede comprobarlo, añade también una regla,
+  que aplican unos *hooks* deterministas: no depende de que el agente se acuerde.
+  [Qué cubren y qué no](#reglas-que-se-cumplen).
+- **Una aplicación nativa en Rust, además de la web.** Quien trabaja con modelos locales, por ejemplo desde
+  OpenCode, necesita para ellos la memoria del equipo, y dejársela libre me parece importante. Con GTK no hace falta
+  tener un navegador abierto.
+
 ## Qué hace
 
 - **Proyectos y tareas.** Enseña la ficha, las tareas y la bitácora de cada proyecto, y por dónde seguir.

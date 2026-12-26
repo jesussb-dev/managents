@@ -37,6 +37,33 @@ bei null anfangen:
 Der Stand jedes Projekts liegt im **Vault**, einem Ordner mit Markdown-Notizen, den du mit Obsidian öffnen
 und bearbeiten kannst. Die Notizen gehören dir und sind auch ohne ManAgents lesbar.
 
+## Wie es entstanden ist
+
+ManAgents begann als persönliches Werkzeug, um weniger Tokens zu verbrauchen, und ich habe es mit Claude Code als
+Programmierwerkzeug entwickelt. Aus diesem Ziel entstanden die Notizen in Obsidian und das Logbuch: Jede Sitzung
+hält fest, was sie erledigt hat, und die nächste setzt dort an. Auf die eigene Entwicklung angewendet, konnte ich
+das Projekt so mit einem Abo für 20 Euro und wenigen Komplikationen umsetzen.
+
+Die Idee für den Bildschirm war, dass jeder Agent ein Planet ist und sich alles von einem Ort aus verfolgen lässt.
+Von da an habe ich nach und nach Funktionen ergänzt, die Ergebnisse geprüft und auf die Qualität geachtet: Heute
+kommen Änderungen über einen PR und mit bestandenen Tests nach `main`.
+
+Die Entscheidungen, die es am stärksten geprägt haben:
+
+- **Markdown-Notizen statt einer Datenbank.** Agenten-Werkzeuge nutzen Markdown bereits für ihre Anweisungen. Der
+  Agent liest den Stand des Projekts also direkt, und ich öffne und bearbeite ihn mit Obsidian. Dafür gibt es keine
+  Abfragen und keine Validierung wie in einer Datenbank.
+- **Jedes Projekt hat sein Eigenes.** Im Vault hat jedes seine Übersicht, seine Aufgaben, seine Karte und sein
+  Logbuch, und seine Regeln werden getrennt aktiviert. So arbeitet der Agent je nach Projekt anders, und jede Sitzung
+  verfeinert das.
+- **Gelerntes bleibt, und Prüfbares wird durchgesetzt.** Beim Abschließen schlägt `/bitacora` vor, in einem Skill
+  festzuhalten, wie der Agent ein Werkzeug nutzen oder etwas tun soll. Nehme ich an und kann ein Programm es prüfen,
+  kommt auch eine Regel hinzu, die deterministische Hooks anwenden: Es hängt nicht davon ab, dass der Agent daran
+  denkt. [Was sie abdecken und was nicht](#durchgesetzte-regeln).
+- **Eine native App in Rust, zusätzlich zum Web.** Wer mit lokalen Modellen arbeitet, etwa über OpenCode, braucht
+  den Arbeitsspeicher des Rechners für sie, und ihn frei zu lassen ist mir wichtig. Mit GTK muss kein Browser
+  offen sein.
+
 ## Was es kann
 
 - **Projekte und Aufgaben.** Zeigt Übersicht, Aufgaben und Logbuch jedes Projekts und wo es weitergeht.

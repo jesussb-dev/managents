@@ -36,6 +36,32 @@ and resuming it sends all of them again. ManAgents suggests short sessions that 
 The state of each project is kept in the **vault**, a folder of Markdown notes that you can open and edit
 with Obsidian. The notes are yours and can be read without ManAgents.
 
+## How it was made
+
+ManAgents started as a personal tool to spend fewer tokens, and I built it using Claude Code as my coding tool.
+That goal is where the Obsidian notes and the journal come from: each session writes down what it did and the next
+one starts from there. Used on its own development, that system let me build the project on a 20-euro
+subscription, with few complications.
+
+The idea for the screen was that each agent would be a planet, so that everything could be followed from one
+place. From there I added features little by little, checking the results and looking after quality: today changes
+reach `main` through a PR, with the tests passing.
+
+The decisions that shaped it most:
+
+- **Markdown notes, not a database.** Agent tools already use Markdown for their instructions, so the agent reads
+  the state of the project directly, and I open and edit it with Obsidian. In exchange, there are no queries or
+  validation as in a database.
+- **Each project has its own.** In the vault each one has its overview, tasks, map and journal, and its rules are
+  enabled separately. So the agent works differently depending on the project, and each session refines it.
+- **What is learned stays, and what can be checked is enforced.** On closing, `/bitacora` suggests saving in a skill
+  how the agent should use a tool or do something. If I accept and a program can check it, it also adds a rule,
+  applied by deterministic hooks: it does not depend on the agent remembering.
+  [What they cover and what they do not](#enforced-rules).
+- **A native app in Rust, as well as the web panel.** Anyone working with local models, for instance from OpenCode,
+  needs the computer's memory for them, and I think leaving it free matters. With GTK there is no need to keep a
+  browser open.
+
 ## What it does
 
 - **Projects and tasks.** Shows each project's overview, tasks and journal, and where to pick up. Boxes

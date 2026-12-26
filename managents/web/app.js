@@ -2281,6 +2281,16 @@ function decirQueSeMira() {
   api('/api/mirando', { quien: VENTANA, terminal: ahora }).catch(() => {}); // si no llega, como mucho sobra un aviso
 }
 
+// Al cerrar o recargar la página: `keepalive` deja que llegue aunque ya no esté.
+function dejarDeMirar() {
+  if (mirada === null) return;
+  mirada = null;
+  fetch('/api/mirando', {
+    method: 'POST', keepalive: true, headers: { 'X-ManAgents-Token': estado.llave || '', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ quien: VENTANA, terminal: null }),
+  }).catch(() => {});
+}
+
 // ---------- Arranque ----------
 
 estado.llave = leerLlave();
@@ -2326,6 +2336,7 @@ else {
   api('/api/avisos').then(pintarAvisos).catch(() => {});
   setInterval(decirQueSeMira, 1000);
   for (const suceso of ['focus', 'blur']) window.addEventListener(suceso, decirQueSeMira);
+  window.addEventListener('pagehide', dejarDeMirar);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden && estado.modo === 'cabina') cargar().catch(fallo);
   });

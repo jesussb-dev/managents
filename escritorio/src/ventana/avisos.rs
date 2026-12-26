@@ -13,6 +13,10 @@ fn hay_que_decirlo(ahora: &Option<String>, dicha: &Option<String>, hace: Option<
     ahora != dicha || (ahora.is_some() && hace.is_none_or(|hace| hace >= REPETIR))
 }
 
+fn lo_que_mira(terminal: Option<String>) -> Value {
+    json!({ "quien": format!("escritorio-{}", std::process::id()), "terminal": terminal })
+}
+
 impl Panel {
     pub(super) fn poner_avisos(&self, avisos: datos::Avisos) {
         self.los_avisos.set(Some(avisos));
@@ -54,13 +58,19 @@ impl Panel {
             };
             if hay_que {
                 panel.mirada.replace((ahora.clone(), Some(Instant::now())));
-                let cuerpo = json!({ "quien": format!("escritorio-{}", std::process::id()), "terminal": ahora });
                 let cliente = panel.cliente.clone();
                 // Si no llega, como mucho sobra un aviso.
-                glib::spawn_future_local(async move { mandar::<Value>(&cliente, "/api/mirando", cuerpo).await.ok() });
+                glib::spawn_future_local(async move { mandar::<Value>(&cliente, "/api/mirando", lo_que_mira(ahora)).await.ok() });
             }
             glib::ControlFlow::Continue
         });
+    }
+
+    /// Al cerrarse, y esperando a que llegue: si no, durante unos segundos no se avisaría de la que se estaba viendo.
+    pub(super) fn dejar_de_mirar(&self) {
+        if self.mirada.take().0.is_some() {
+            let _ = self.cliente.mandar::<Value>("/api/mirando", &lo_que_mira(None));
+        }
     }
 }
 

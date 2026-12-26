@@ -634,7 +634,11 @@ pub fn montar(ventana: &adw::ApplicationWindow, cliente: Arc<Cliente>, opciones:
     glib::spawn_future_local(panel.empezar());
     // Al cerrarse la aplicación, y no al destruirse la ventana: el panel la sujeta, así que eso no llega mientras él viva.
     if let Some(aplicacion) = ventana.application().filter(|_| primero) {
-        aplicacion.connect_shutdown(|_| drop(PANEL.take()));
+        aplicacion.connect_shutdown(|_| {
+            if let Some(panel) = PANEL.take() {
+                panel.dejar_de_mirar();
+            }
+        });
     }
     acciones
 }

@@ -75,6 +75,8 @@ Las decisiones que más lo han marcado:
 - **En vivo.** Junto a la sesión, enseña el contexto, los archivos y las skills que está usando.
 - **Agentes autónomos.** Les encargas una tarea y trabajan solos, con límites y un informe de lo que
   hicieron.
+- **Avisos de escritorio.** Te avisa cuando un agente acaba o espera una respuesta, y cuando una sesión pide permiso,
+  pregunta o acaba un turno largo, también con la ventana cerrada. Se apagan con la campana.
 - **Reglas que se cumplen.** Lo que un programa puede comprobar se rechaza siempre igual, en vez de quedar en una
   instrucción que el agente puede pasar por alto.
 - **Servicios.** Arranca, para y enseña el registro de lo que el proyecto necesita: docker compose o
@@ -245,8 +247,8 @@ ManAgents se centra en otra cosa:
 - **Comprobar lo que dice el agente.** El informe contrasta sus afirmaciones con las órdenes que ejecutó y con git.
 - **Exigir lo que se puede comprobar.** Cada regla lleva un caso que debe saltar y otro que no, y se activa por proyecto.
 
-Para próximas versiones están previstos los avisos de escritorio cuando un agente acaba o necesita una decisión, ver los
-cambios de su rama junto al informe y abrir la PR desde la aplicación. Hoy esa rama se revisa fuera de ManAgents.
+Para próximas versiones está previsto ver los cambios de la rama de un agente junto a su informe y abrir la PR desde la
+aplicación. Hoy esa rama se revisa fuera de ManAgents.
 
 *Comparado en diciembre de 2026 con lo que cuentan sus README y su documentación, sin probarlas.*
 
@@ -261,6 +263,7 @@ cambios de su rama junto al informe y abrir la PR desde la aplicación. Hoy esa 
 | En vivo | Contexto, archivos y skills | Contexto y archivos | No |
 | Agentes autónomos | Sí, eligiendo modelo | Sí, con el modelo configurado | No |
 | Cuota | 5 horas y semanal (Pro o Max) | Uso de las últimas 5 horas | 5 horas y semanal ¹ |
+| Avisos de escritorio | Sí | De agentes y turnos largos, no de permisos | No |
 | Libro de coste | Sí | Sí | Solo tokens ¹ |
 | Última versión probada | 2.1.354 | 1.19.6 | Ninguna con cuenta |
 
@@ -283,6 +286,7 @@ funcionar.
 | systemd de usuario | Para agentes y servicios de tipo `proceso` | El tope de tiempo y los procesos en segundo plano |
 | Docker con Compose v2 | Opcional | Los servicios de tipo `compose` |
 | Konsole u otra terminal | Opcional | Abrir sesiones fuera de ManAgents y «Adjuntar» a un agente. Konsole es la de por defecto; se cambia con `terminal` en la configuración |
+| `notify-send` (libnotify) | Opcional | Los avisos de escritorio |
 | Obsidian | Opcional | Leer y editar la bóveda con comodidad; vale cualquier editor |
 
 ## Instalación

@@ -73,6 +73,8 @@ As decisões que mais o marcaram:
 - **Ao vivo.** Ao lado da sessão, mostra o contexto, os arquivos e as skills que ela está usando.
 - **Agentes autônomos.** Você passa uma tarefa e eles trabalham sozinhos, com limites e um relatório do que
   fizeram.
+- **Avisos na área de trabalho.** Avisa quando um agente termina ou espera uma resposta, e quando uma sessão pede
+  permissão, faz uma pergunta ou termina um turno longo, mesmo com a janela fechada. O sino os desliga.
 - **Regras que são cumpridas.** O que um programa consegue verificar é sempre recusado do mesmo jeito, em vez de
   ficar em uma instrução que o agente pode ignorar.
 - **Serviços.** Inicia, para e mostra o log do que o projeto precisa: docker compose, ou processos como um
@@ -247,9 +249,8 @@ O ManAgents se concentra em outra coisa:
 - **Verificar o que o agente diz.** O relatório confronta suas afirmações com os comandos que ele executou e com o git.
 - **Exigir o que dá para verificar.** Cada regra tem um caso que deve ser pego e outro que não, e é ativada por projeto.
 
-Para as próximas versões estão previstos avisos na área de trabalho quando um agente termina ou precisa de uma decisão,
-ver as mudanças da sua branch ao lado do relatório e abrir a PR pelo aplicativo. Hoje essa branch é revisada fora do
-ManAgents.
+Para as próximas versões está previsto ver as mudanças da branch de um agente ao lado do seu relatório e abrir a PR pelo
+aplicativo. Hoje essa branch é revisada fora do ManAgents.
 
 *Comparado em dezembro de 2026 com o que dizem seus README e sua documentação, sem testá-las.*
 
@@ -264,6 +265,7 @@ ManAgents.
 | Ao vivo | Contexto, arquivos e skills | Contexto e arquivos | Não |
 | Agentes autônomos | Sim, escolhendo o modelo | Sim, com o modelo configurado | Não |
 | Cota | 5 horas e semanal (Pro ou Max) | Uso das últimas 5 horas | 5 horas e semanal ¹ |
+| Avisos na área de trabalho | Sim | De agentes e turnos longos, não de permissões | Não |
 | Registro de custos | Sim | Sim | Só tokens ¹ |
 | Última versão testada | 2.1.354 | 1.19.6 | Nenhuma com conta |
 
@@ -285,6 +287,7 @@ opções e formatos que essas ferramentas mudam com frequência: com outra vers�
 | systemd de usuário | Para agentes e serviços `proceso` | O limite de tempo e os processos em segundo plano |
 | Docker com Compose v2 | Opcional | Os serviços `compose` |
 | Konsole ou outro terminal | Opcional | Abrir sessões fora do ManAgents e “Attach” em um agente. O Konsole é o padrão; muda-se com `terminal` na configuração |
+| `notify-send` (libnotify) | Opcional | Os avisos na área de trabalho |
 | Obsidian | Opcional | Ler e editar o cofre com conforto; serve qualquer editor |
 
 ## Instalação

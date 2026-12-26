@@ -63,6 +63,7 @@ Cambia a propósito:
 - [x] Servicios: estado, puerto, contenedores, arrancar, parar y registro que se sigue leyendo
 - [x] Agentes: elegir modelo y lanzar, estado, tope, parar, adjuntar, registro y borrar
 - [x] Informes: borrador, conservar, guardados con su registro, marcas ✓ ✗ —
+- [x] Avisos de escritorio: encenderlos y apagarlos, y no avisar de la sesión que se tiene delante; «Abrir» trae la aplicación a ella
 - [x] Vigilancia solo con la ventana a la vista, más deprisa si algo cambia
 - [x] Español e inglés, sin cerrar sesiones al cambiar
 

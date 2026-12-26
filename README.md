@@ -74,6 +74,8 @@ The decisions that shaped it most:
 - **Live.** Next to the session, it shows the context, the files and the skills it is using.
 - **Autonomous agents.** You give them a task and they work alone, with limits and a report of what they
   did.
+- **Desktop notifications.** Tells you when an agent finishes or is waiting for an answer, and when a session asks for
+  permission, asks a question or finishes a long turn, even with the window closed. The bell turns them off.
 - **Enforced rules.** Whatever a program can check is always rejected the same way, instead of staying as an
   instruction the agent may overlook.
 - **Services.** Starts, stops and shows the log of whatever the project needs: docker compose, or
@@ -249,8 +251,8 @@ ManAgents focuses on something else:
 - **Enforcing what can be checked.** Each rule has a case that must be caught and one that must not, and is enabled
   project by project.
 
-Planned for upcoming versions: desktop notifications when an agent finishes or needs a decision, seeing the changes in
-its branch next to the report, and opening the PR from the app. Today that branch is reviewed outside ManAgents.
+Planned for upcoming versions: seeing the changes in an agent's branch next to its report, and opening the PR from the
+app. Today that branch is reviewed outside ManAgents.
 
 *Compared in December 2026 with what their READMEs and documentation say, without trying them.*
 
@@ -265,6 +267,7 @@ its branch next to the report, and opening the PR from the app. Today that branc
 | Live | Context, files and skills | Context and files | No |
 | Autonomous agents | Yes, choosing the model | Yes, with the configured model | No |
 | Quota | 5 hours and weekly (Pro or Max) | Usage in the last 5 hours | 5 hours and weekly ¹ |
+| Desktop notifications | Yes | For agents and long turns, not permissions | No |
 | Cost ledger | Yes | Yes | Tokens only ¹ |
 | Latest version tested | 2.1.354 | 1.19.6 | None with an account |
 
@@ -286,6 +289,7 @@ formats that these tools change often: with another version, something may stop 
 | User-level systemd | For agents and `proceso` services | The time limit and the background processes |
 | Docker with Compose v2 | Optional | `compose` services |
 | Konsole or another terminal | Optional | Opening sessions outside ManAgents and “Attach” on an agent. Konsole is the default; change it with `terminal` in the configuration |
+| `notify-send` (libnotify) | Optional | Desktop notifications |
 | Obsidian | Optional | Reading and editing the vault comfortably; any editor will do |
 
 ## Installation

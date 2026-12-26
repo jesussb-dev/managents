@@ -68,6 +68,9 @@ Las sesiones de la terminal externa no lo llevan.
 | Fin de turno | `session.idle` |
 | Identificador de una sesión nueva | `session.created` |
 
+De ahí salen también los avisos de escritorio de un turno largo. De que pide permiso o pregunta no se avisa: no se ha
+podido comprobar qué suceso lo dice.
+
 El contexto, el modelo y el fin de turno de los subagentes no se apuntan, porque no son los de la
 conversación; los archivos que tocan, sí. Lo que se cambia con `bash` o `apply_patch` no sale.
 

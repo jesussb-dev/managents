@@ -76,6 +76,8 @@ Die Entscheidungen, die es am stärksten geprägt haben:
 - **Live.** Zeigt neben der Sitzung den Kontext, die Dateien und die Skills, die sie gerade nutzt.
 - **Autonome Agenten.** Du gibst ihnen eine Aufgabe, und sie arbeiten allein, mit Grenzen und einem Bericht
   über das Erledigte.
+- **Desktop-Benachrichtigungen.** Meldet, wenn ein Agent fertig ist oder auf eine Antwort wartet und wenn eine Sitzung um
+  Erlaubnis bittet, etwas fragt oder eine lange Runde beendet, auch bei geschlossenem Fenster. Die Glocke schaltet sie aus.
 - **Durchgesetzte Regeln.** Was ein Programm prüfen kann, wird immer gleich abgelehnt, statt eine Anweisung zu
   bleiben, die der Agent übersehen kann.
 - **Dienste.** Startet und stoppt, was das Projekt braucht, und zeigt das Protokoll: docker compose oder
@@ -258,9 +260,8 @@ ManAgents konzentriert sich auf etwas anderes:
 - **Durchsetzen, was sich prüfen lässt.** Jede Regel hat einen Fall, der erkannt werden muss, und einen, der es nicht
   darf, und wird pro Projekt aktiviert.
 
-Für kommende Versionen geplant: Desktop-Benachrichtigungen, wenn ein Agent fertig ist oder eine Entscheidung braucht, die
-Änderungen seines Branches neben dem Bericht und das Öffnen des PR aus der App. Heute wird dieser Branch außerhalb von
-ManAgents geprüft.
+Für kommende Versionen geplant: die Änderungen des Branches eines Agenten neben seinem Bericht und das Öffnen des PR aus
+der App. Heute wird dieser Branch außerhalb von ManAgents geprüft.
 
 *Verglichen im Dezember 2026 anhand ihrer READMEs und ihrer Dokumentation, ohne sie auszuprobieren.*
 
@@ -275,6 +276,7 @@ ManAgents geprüft.
 | Live | Kontext, Dateien und Skills | Kontext und Dateien | Nein |
 | Autonome Agenten | Ja, mit Modellwahl | Ja, mit dem konfigurierten Modell | Nein |
 | Kontingent | 5 Stunden und wöchentlich (Pro oder Max) | Nutzung der letzten 5 Stunden | 5 Stunden und wöchentlich ¹ |
+| Desktop-Benachrichtigungen | Ja | Für Agenten und lange Runden, nicht für Berechtigungen | Nein |
 | Kostenbuch | Ja | Ja | Nur Tokens ¹ |
 | Zuletzt getestete Version | 2.1.354 | 1.19.6 | Keine mit Konto |
 
@@ -297,6 +299,7 @@ funktionieren.
 | systemd auf Benutzerebene | Für Agenten und `proceso`-Dienste | Das Zeitlimit und die Hintergrundprozesse |
 | Docker mit Compose v2 | Optional | `compose`-Dienste |
 | Konsole oder ein anderes Terminal | Optional | Sitzungen außerhalb von ManAgents öffnen und „Attach“ bei einem Agenten. Standard ist Konsole; änderbar mit `terminal` in der Konfiguration |
+| `notify-send` (libnotify) | Optional | Die Desktop-Benachrichtigungen |
 | Obsidian | Optional | Den Vault bequem lesen und bearbeiten; jeder Editor geht |
 
 ## Installation

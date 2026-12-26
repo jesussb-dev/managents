@@ -886,27 +886,37 @@ function ponerInforme(datos) {
   cuerpoInforme.scrollTop = arriba;
 }
 
-// Los cambios de su rama. Solo se repintan si avanza o cambia lo que se dice de ella: lo abierto sigue abierto.
-function ponerCambios(datos) {
-  const { url, cambios } = estado.registro;
+// Los cambios de su rama. Solo se repintan si avanza o cambia lo que se dice de ella, con las líneas de lo abierto ya
+// leídas: lo abierto sigue abierto y lo que se está leyendo no se mueve.
+async function ponerCambios(datos) {
+  const registro = estado.registro;
+  const { url, cambios } = registro;
   const texto = JSON.stringify(datos);
   if (cuerpoInforme.dataset.texto === texto) return;
-  pieRegistro.textContent = resumenDeCambios(datos);
   cambios.abiertos ??= new Set(datos.ficheros.slice(0, 1).map(({ ruta }) => ruta));
-  const foco = cuerpoInforme.contains(document.activeElement) && document.activeElement.dataset.foco;
-  const arriba = cuerpoInforme.scrollTop;
   const leer = (ruta) => {
     const clave = JSON.stringify([datos.base, datos.punta, ruta]);
     if (!cambios.leidos.has(clave)) {
       cambios.leidos.set(clave, api(`${url}&${new URLSearchParams({ ruta, base: datos.base, punta: datos.punta })}`)
+        .then((leido) => { cambios.leidos.set(clave, leido); return leido; })
         .catch((error) => { cambios.leidos.delete(clave); throw error; }));
     }
     return cambios.leidos.get(clave);
   };
+  await Promise.allSettled(datos.ficheros.filter(({ ruta }) => cambios.abiertos.has(ruta)).map(({ ruta }) => leer(ruta)));
+  if (estado.registro !== registro) return;
+  pieRegistro.textContent = resumenDeCambios(datos);
+  const foco = cuerpoInforme.contains(document.activeElement) && document.activeElement.dataset.foco;
+  // Lo que se ve arriba del todo, y a qué altura: ahí tiene que seguir.
+  const alto = (nodo) => nodo.getBoundingClientRect();
+  const visto = cuerpoInforme.scrollTop > 0 && [...cuerpoInforme.querySelectorAll('.cambio')].find((fila) => alto(fila).bottom > alto(cuerpoInforme).top);
+  const [ruta, altura] = visto ? [visto.dataset.ruta, alto(visto).top] : [];
   cuerpoInforme.dataset.texto = texto;
   cuerpoInforme.replaceChildren(...pintarCambios(datos, { leer, abiertos: cambios.abiertos }));
   if (foco) cuerpoInforme.querySelector(`[data-foco="${foco}"]`)?.focus({ preventScroll: true });
-  cuerpoInforme.scrollTop = arriba;
+  const ahora = visto && [...cuerpoInforme.querySelectorAll('.cambio')].find((fila) => fila.dataset.ruta === ruta);
+  cuerpoInforme.scrollTop = 0;
+  if (ahora) cuerpoInforme.scrollTop = alto(ahora).top - altura;
 }
 
 // Lo medido son elementos «**Rótulo:** valor»: el rótulo va en su columna, y lo anidado, bajo el valor.
@@ -953,7 +963,7 @@ async function leerRegistro(primera = false) {
     return;
   }
   if (estado.registro.cambios) {
-    ponerCambios(datos);
+    await ponerCambios(datos);
     return;
   }
   const vacio = !datos.registro.trim();

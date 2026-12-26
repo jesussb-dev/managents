@@ -29,8 +29,8 @@ function lineas({ trozos, notas, recortado }) {
   const nota = (texto) => h('p', { clase: 'px-3 py-2 text-xs text-tinta-2' }, texto);
   return [
     ...notas.map(nota),
-    ...trozos.map((trozo) => h('div', { clase: 'trozo' },
-      h('p', { clase: 'cabecera' }, `@@ ${trozo.cabecera}`),
+    ...trozos.map((trozo, indice) => h('div', { clase: 'trozo' },
+      (indice > 0 || trozo.cabecera) && h('p', { clase: 'cabecera' }, `@@ ${trozo.cabecera}`),
       trozo.lineas.map(([tipo, antes, ahora, texto]) => h('div', { clase: `linea ${TIPOS[tipo].clase}` },
         h('span', { clase: 'numero' }, antes ?? ''), h('span', { clase: 'numero' }, ahora ?? ''),
         h('span', { clase: 'signo' }, TIPOS[tipo].signo), h('span', { clase: 'codigo' }, texto || '\n'))))),
@@ -40,7 +40,7 @@ function lineas({ trozos, notas, recortado }) {
 
 function filaDeFichero(fichero, indice, { leer, abiertos }) {
   const cuerpo = h('div', { clase: 'diff' });
-  const fila = h('details', { clase: 'cambio' },
+  const fila = h('details', { clase: 'cambio', 'data-ruta': fichero.ruta },
     h('summary', { 'data-foco': `cambio-${indice}` },
       h('span', { clase: 'min-w-0 flex-1 font-mono wrap-anywhere' }, fichero.nombre),
       h('span', { clase: 'flex-none text-xs font-semibold tabular-nums' },
@@ -50,9 +50,14 @@ function filaDeFichero(fichero, indice, { leer, abiertos }) {
   const cargar = async () => {
     if (pedido) return;
     pedido = true;
+    const leido = leer(fichero.ruta);
+    if (!(leido instanceof Promise)) { // ya se tenía: en su sitio desde el principio, sin que baile lo de debajo
+      cuerpo.replaceChildren(...lineas(leido));
+      return;
+    }
     cuerpo.replaceChildren(h('p', { clase: 'px-3 py-2 text-xs text-tinta-3' }, t('Leyendo…')));
     try {
-      cuerpo.replaceChildren(...lineas(await leer(fichero.ruta)));
+      cuerpo.replaceChildren(...lineas(await leido));
     } catch (error) {
       pedido = false; // al volver a abrirlo se pide otra vez
       cuerpo.replaceChildren(h('p', { clase: 'px-3 py-2 text-xs text-coral' }, error.message));
@@ -67,10 +72,11 @@ function filaDeFichero(fichero, indice, { leer, abiertos }) {
     cargar();
   });
   fila.open = abiertos.has(fichero.ruta);
+  if (fila.open) cargar();
   return fila;
 }
 
-// `leer(ruta)` trae las líneas de un fichero; `abiertos`, las rutas de los que se están leyendo.
+// `leer(ruta)` da las líneas de un fichero, o la promesa si hay que pedirlas; `abiertos`, las rutas de los que se están leyendo.
 export function pintarCambios(datos, opciones) {
   const nota = (texto) => h('p', { clase: 'mb-3 text-sm text-tinta-2' }, texto);
   const notas = [

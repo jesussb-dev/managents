@@ -295,6 +295,7 @@
   .cambio > summary::before { content: "▸"; flex: none; color: var(--color-tinta-3); }
   .cambio[open] > summary::before { content: "▾"; }
   .cambio > summary:hover { color: var(--color-oro); }
+  .cambio { font-variant-ligatures: none; } /* que «!=» o «</» se vean como están escritos */
   .diff { border-top: 1px solid rgb(168 184 255 / 0.16); background: rgb(3 5 16 / 0.65); }
   .trozo { padding-bottom: 0.4rem; font-family: var(--font-mono); font-size: 0.875rem; line-height: 1.45; tab-size: 4; }
   .trozo > .cabecera { padding: 0.35rem 0.75rem; color: var(--color-tinta-3); overflow-wrap: anywhere; }

@@ -51,10 +51,12 @@ arranque futuro.
    proyectos usos legítimos que rechazaría. Las que solo valen para este proyecto van a la memoria de Claude Code, no a la bóveda.
 
 7. **Historial de la bóveda.** Confirma lo escrito en el repo de la bóveda, nunca en el del
-   proyecto:
+   proyecto. Solo la carpeta de este proyecto y, si se aceptó una lección, las rutas donde se
+   escribió (en las dos órdenes): puede haber cambios de otra sesión, y esos no se tocan.
 
    ```bash
-   git -C ~/Boveda add -A && git -C ~/Boveda commit -q -m "Bitácora · <Nombre> · AAAA-MM-DD"
+   git -C ~/Boveda add -- "Proyectos/<Nombre>" &&
+     git -C ~/Boveda commit -q -m "Bitácora · <Nombre> · AAAA-MM-DD" -- "Proyectos/<Nombre>"
    ```
 
 8. **Responde** con un resumen breve de lo que has escrito y dónde.

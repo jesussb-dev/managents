@@ -143,11 +143,25 @@ impl Cabecera {
             .vscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_width(true)
             .build();
+        // Su barra va debajo de las fichas y se ve siempre que no caben: la de GTK ocuparía alto, o se escondería.
+        let barra = gtk::Scrollbar::new(gtk::Orientation::Horizontal, Some(&corrible.hadjustment()));
+        barra.set_valign(gtk::Align::End);
+        barra.add_css_class("de-fichas");
+        let suya = barra.downgrade();
+        let segun_quepan = move |corre: &gtk::Adjustment| {
+            if let Some(suya) = suya.upgrade() {
+                suya.set_visible(corre.upper() - corre.lower() > corre.page_size() + 1.0);
+            }
+        };
+        segun_quepan(&corrible.hadjustment());
+        corrible.hadjustment().connect_changed(segun_quepan);
+        let con_barra = gtk::Overlay::builder().child(&corrible).build();
+        con_barra.add_overlay(&barra);
         let (antes, despues) = (fila(0, &[]), fila(0, &[]));
         for lado in [&antes, &despues] {
             lado.set_valign(gtk::Align::Center);
         }
-        let barra_de_fichas = fila(6, &[antes.upcast_ref(), corrible.upcast_ref(), despues.upcast_ref()]);
+        let barra_de_fichas = fila(6, &[antes.upcast_ref(), con_barra.upcast_ref(), despues.upcast_ref()]);
         barra_de_fichas.set_hexpand(true);
         let (cuota, acceso) = (fila(11, &[]), fila(0, &[]));
         let buscador = gtk::SearchEntry::builder()
@@ -502,6 +516,21 @@ mod pruebas {
             cabecera.sacar_notas.set_visible(false);
             cabecera.de_la_cuota.set_visible(true);
         }
+        // En la misma prueba: GTK no se deja arrancar desde dos hilos.
+        la_barra_sale_solo_si_no_caben_y_no_cambia_el_alto(&cabecera);
+    }
+
+    fn la_barra_sale_solo_si_no_caben_y_no_cambia_el_alto(cabecera: &Cabecera) {
+        let alto = cabecera.nodo.measure(gtk::Orientation::Vertical, -1);
+        let barra = cabecera.corrible.next_sibling().and_downcast::<gtk::Scrollbar>().expect("la barra, encima de las fichas");
+        let corre = cabecera.corrible.hadjustment();
+        corre.configure(0.0, 0.0, 300.0, 10.0, 100.0, 300.0);
+        assert!(!barra.is_visible(), "caben");
+        corre.configure(0.0, 0.0, 900.0, 10.0, 100.0, 300.0);
+        assert!(barra.is_visible(), "no caben");
+        assert_eq!(cabecera.nodo.measure(gtk::Orientation::Vertical, -1), alto);
+        corre.set_page_size(900.0);
+        assert!(!barra.is_visible(), "ya caben");
     }
 
     /// Lo que ocupan los tres botones de la ventana, que sin ella no salen.

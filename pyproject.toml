@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "managents"
-version = "0.5.1"
+version = "0.6.0"
 description = "Desktop app and local web panel to manage your projects and their coding agents (Claude Code, OpenCode), with notes in a Markdown vault"
 readme = "README.md"
 license = "MIT"

@@ -145,7 +145,7 @@ export function crearModoSesion({
   function pintarVivo() {
     const actual = terminales.get(activa);
     const vivo = actual ? actual.vivo : null;
-    columna.pintar(vivo, actual && actual.datos.agente);
+    columna.pintar(vivo, Boolean(actual && actual.datos.de_agente));
     luzDeVivo.className = vivo && vivo.trabajando && actual.datos.viva ? LUZ_DE_CARA_VIVA : LUZ_DE_CARA;
     detalle.textContent = [vivo && vivo.modelo, vivo && vivo.rama && t('rama {rama}', { rama: vivo.rama })].filter(Boolean).join(' · ');
     if (!escena) return;
@@ -568,7 +568,7 @@ export function crearModoSesion({
   ensanchar(ancha);
   pintar();
   leerFlujo();
-  setInterval(() => { if (dentro && !document.hidden) columna.pintar(terminales.get(activa)?.vivo || null, terminales.get(activa)?.datos.agente); }, REFRESCO);
+  setInterval(() => { if (dentro && !document.hidden) columna.pintar(terminales.get(activa)?.vivo || null, Boolean(terminales.get(activa)?.datos.de_agente)); }, REFRESCO);
 
   return {
     vista,

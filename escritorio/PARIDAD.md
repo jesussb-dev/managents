@@ -63,7 +63,7 @@ Cambia a propósito:
 - [x] Cuota de la herramienta en uso: ventanas, reinicio, aviso al 85 %, y columnas por media hora en OpenCode
 - [x] Servicios: estado, puerto, contenedores, arrancar, parar y registro que se sigue leyendo
 - [x] Agentes: elegir modelo y lanzar, estado, tope, parar, registro y borrar
-- [x] «Adjuntar» a un agente en la barra, o en Konsole: se cierra sin confirmar, porque sigue sin ella
+- [x] «Adjuntar» a un agente en la barra, o en Konsole: se cierra sin confirmar, porque sigue sin ella (con OpenCode no sigue, y se confirma)
 - [x] Uno por tarea: «Lanzando…» y cómo va su agente en lugar del botón, hasta que se borra
 - [x] Informes: borrador, conservar, guardados con su registro, marcas ✓ ✗ —
 - [x] Los cambios de la rama de un agente, junto a su informe

@@ -44,6 +44,7 @@ CAMBIOS_MAXIMOS = 30  # de una orden de terminal: si cambia más sin nombrarlos 
 SALTO_DEL_RELOJ = 0.01  # segundos que la hora de un fichero puede ir por detrás de la del gancho
 SKILLS_SIN_USAR = 3  # nombres de skills cargadas y sin usar que se enseñan
 PAUSA = 0.4  # segundos entre dos vistazos del vigía
+CADA_RELECTURA = 5  # segundos entre dos lecturas de una conversación que no está en una transcripción
 CABEZA = 1_048_576  # bytes del principio de una transcripción: ahí está la lista de skills
 
 
@@ -559,7 +560,7 @@ class Transcripcion:
 class _Seguida:
     """Una sesión abierta: sus ficheros, lo leído de ellos y lo último que se publicó."""
 
-    def __init__(self, avisos, ajustes, raiz, transcripciones, sesion, aviso, antes=None):
+    def __init__(self, avisos, ajustes, raiz, transcripciones, sesion, aviso, antes=None, releer=None):
         self.avisos = Path(avisos)
         self.ajustes = Path(ajustes) if ajustes else None
         self.raiz = Path(raiz)
@@ -572,6 +573,8 @@ class _Seguida:
         elif antes:
             contexto, modelo, tocados = antes
             self.seguimiento.recordar(tocados, contexto, modelo)
+        self.releer = releer
+        self.releida = None  # cuándo, por última vez
         self.transcripcion = None
         self.leido = 0
         self.publicado = None
@@ -598,6 +601,20 @@ class _Seguida:
             self.transcripcion = Transcripcion(self.transcripciones / f"{sesion}.jsonl")
         if self.transcripcion:
             self.transcripcion.leer()
+
+    def poner_al_dia(self, ahora):
+        """El contexto y el modelo de una conversación que nadie avisa de cómo va, vueltos a leer cada tanto. Si no se
+        puede, se queda lo último que se supo."""
+        if self.releer is None:
+            return
+        if self.releida is None:  # recién abierta: `antes` es de ahora mismo
+            self.releida = ahora
+        if ahora - self.releida < CADA_RELECTURA:
+            return
+        self.releida = ahora
+        contexto, modelo, _ = self.releer() or (None, "", [])
+        if contexto is not None:
+            self.seguimiento.contexto, self.seguimiento.modelo = contexto, modelo
 
     def resumen(self, ahora):
         seguimiento = self.seguimiento
@@ -654,10 +671,11 @@ class Vigia:
         self._hilo = None
         self._fin = threading.Event()
 
-    def seguir(self, identificador, avisos, raiz, transcripciones, ajustes=None, sesion=None, aviso=150_000, antes=None):
+    def seguir(self, identificador, avisos, raiz, transcripciones, ajustes=None, sesion=None, aviso=150_000, antes=None, releer=None):
         """Empieza a seguir una terminal recién abierta y publica ya su primera foto. `antes`: lo que ya había en la
-        conversación, (contexto, modelo, tocados), si la herramienta no deja transcripciones de las que leerlo."""
-        seguida = _Seguida(avisos, ajustes, raiz, transcripciones, sesion, aviso, antes)
+        conversación, (contexto, modelo, tocados), si la herramienta no deja transcripciones de las que leerlo; `releer`,
+        lo que lo da otra vez (o None), si tampoco va a haber avisos."""
+        seguida = _Seguida(avisos, ajustes, raiz, transcripciones, sesion, aviso, antes, releer)
         with self._cerrojo:
             self._seguidas[identificador] = seguida
             if self._hilo is None and self._pausa:
@@ -689,6 +707,7 @@ class Vigia:
         # Se publica sin soltar el turno: dos vistazos seguidos no pueden llegar cambiados de orden.
         with self._turno:
             seguida.leer()
+            seguida.poner_al_dia(self._reloj())
             for suceso in seguida.seguimiento.sucesos():
                 try:
                     self._avisar(identificador, suceso)

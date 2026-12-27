@@ -390,6 +390,8 @@ const DE_IDENTIDAD: f64 = 378.0;
 const DE_NOTAS: f64 = 454.0;
 /// Por debajo de este alto de ventana, las sesiones importan más que el cielo.
 const ALTO_CON_CIELO: i32 = 640;
+/// Letras por línea de un aviso; el que no cabe en una se parte y dura el doble.
+const ANCHO_DEL_AVISO: i32 = 90;
 
 fn partida(
     contenido: &impl IsA<gtk::Widget>,
@@ -869,7 +871,14 @@ impl Panel {
     }
 
     fn avisar(&self, texto: &str) {
-        let aviso = adw::Toast::builder().title(glib::markup_escape_text(texto)).timeout(5).build();
+        // El título de libadwaita va en una sola línea y corta lo que no cabe, que suele ser qué hacer.
+        // Su alto lo calcula para el ancho que pide el texto: si pide más del que hay, las líneas de más se salen.
+        let caben = ((self.avisos.width() - 100) / 12).clamp(20, ANCHO_DEL_AVISO);
+        let dicho = gtk::Label::builder().label(texto).wrap(true).max_width_chars(caben).xalign(0.0).build();
+        dicho.set_wrap_mode(gtk::pango::WrapMode::WordChar); // una ruta larga no tiene dónde partirse
+        dicho.add_css_class("heading");
+        let segundos = if texto.chars().count() > caben as usize { 10 } else { 5 };
+        let aviso = adw::Toast::builder().custom_title(&dicho).timeout(segundos).build();
         // Uno cada vez: los de antes ya no dicen nada nuevo, y harían cola.
         if let Some(anterior) = self.ultimo_aviso.replace(Some(aviso.clone())) {
             anterior.dismiss();
@@ -1757,7 +1766,7 @@ impl Panel {
         vaciar(&self.luz_de_vivo);
         self.luz_de_vivo.append(&luz(6, if trabaja { VERDE } else { TINTA_3 }, trabaja));
         let otra = self.vivo_de.replace(datos.id.clone()) != datos.id;
-        self.columna_viva.poner(vivo.as_ref(), datos.agente.is_some(), otra);
+        self.columna_viva.poner(vivo.as_ref(), datos.es_de_agente(), otra);
     }
 
     /// El botón de cerrar de la cabecera de la terminal: un aspa o, al pulsarla en una viva, «¿Cerrar?».

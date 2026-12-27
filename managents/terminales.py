@@ -59,13 +59,14 @@ class Terminada(Exception):
 
 
 class _Terminal:
-    def __init__(self, proyecto, titulo, sesion, proceso, maestro, filas, columnas, herramienta=None, agente=None):
+    def __init__(self, proyecto, titulo, sesion, proceso, maestro, filas, columnas, herramienta=None, agente=None, de_agente=False):
         self.id = secrets.token_urlsafe(12)
         self.proyecto = proyecto
         self.titulo = titulo
         self.sesion = sesion
         self.herramienta = herramienta  # de qué herramienta es la sesión: la franja de cuota la sigue
         self.agente = agente  # el que hay dentro, si sigue por su cuenta al cerrarla (`claude attach`)
+        self.de_agente = de_agente or agente is not None  # la sesión es la de un agente, siga o no sin ella
         self.proceso = proceso
         self.maestro = maestro  # None cuando ya se ha cerrado
         self.uso = threading.Lock()  # quien escribe en el maestro, lo redimensiona o lo cierra
@@ -99,6 +100,7 @@ class _Terminal:
             "titulo": self.titulo,
             "herramienta": self.herramienta,
             "agente": self.agente,
+            "de_agente": self.de_agente,
             "viva": self.viva,
             "codigo": self.codigo,
             "filas": self.filas,
@@ -152,7 +154,8 @@ class Terminales:
         with self._cerrojo:
             return len(self._colas)
 
-    def abrir(self, proyecto, titulo, directorio, orden, sesion=None, filas=None, columnas=None, entorno=None, herramienta=None, agente=None):
+    def abrir(self, proyecto, titulo, directorio, orden, sesion=None, filas=None, columnas=None, entorno=None, herramienta=None, agente=None,
+              de_agente=False):
         """Abre la orden en una pseudoterminal. Sin `entorno`, hereda el de ManAgents.
 
         Sin `filas` ni `columnas`, nace con el último tamaño recordado del hueco de la página.
@@ -177,7 +180,7 @@ class Terminales:
             raise
         finally:
             os.close(esclavo)
-        terminal = _Terminal(proyecto, titulo, sesion, proceso, maestro, filas, columnas, herramienta, agente)
+        terminal = _Terminal(proyecto, titulo, sesion, proceso, maestro, filas, columnas, herramienta, agente, de_agente)
         with self._cerrojo:
             self._abiertas[terminal.id] = terminal
             descripcion = terminal.descripcion()

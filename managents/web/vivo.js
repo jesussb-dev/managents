@@ -47,8 +47,8 @@ function detalleDeArchivo(archivo) {
 }
 
 // con3d: hay escena, y el hueco de arriba es suyo. Devuelve el nodo de esta cara, el hueco
-// (`ancla`) con la capa de sus rótulos, y `pintar(vivo, agente)` con lo último que se sabe
-// de la sesión y, si es la de un agente adjuntado, cuál: de esos no llegan los archivos que tocan.
+// (`ancla`) con la capa de sus rótulos, y `pintar(vivo, deAgente)` con lo último que se sabe
+// de la sesión y si es la de un agente adjuntado: de esos no llegan los archivos que tocan.
 export function crearColumnaVivo({ con3d }) {
   const luz = h('span', { clase: 'size-2 rounded-full bg-tinta-3' });
   const estado = h('span', { clase: 'text-tinta-2' }, t('En vivo'));
@@ -114,14 +114,14 @@ export function crearColumnaVivo({ con3d }) {
     ].filter(Boolean));
   }
 
-  function pintarArchivos(datos, agente) {
+  function pintarArchivos(datos, deAgente) {
     const lista = datos ? datos.lista : [];
     cuentaDeArchivos.textContent = datos && (datos.editados || datos.leidos)
       ? `${plural(datos.editados, t('editado'), t('editados'))} · ${plural(datos.leidos, t('leído'), t('leídos'))}`
       : '';
     if (!lista.length) {
       archivos.replaceChildren(h('li', { clase: 'text-sm text-tinta-3' },
-        agente ? t('Los archivos que toca un agente están en «Cambios», dentro de su informe.')
+        deAgente ? t('Los archivos que toca un agente están en «Cambios», dentro de su informe.')
           : t('Aún no ha tocado ningún archivo. Aparecen aquí cuando la sesión los lee o los edita (cuenta desde que se abrió en el panel).')));
       return;
     }
@@ -136,7 +136,7 @@ export function crearColumnaVivo({ con3d }) {
     if (oculto > 0) archivos.append(h('li', { clase: 'px-2 pt-1 text-xs text-tinta-3' }, t('y {oculto} más', { oculto })));
   }
 
-  function pintar(vivo, agente = null) {
+  function pintar(vivo, deAgente = false) {
     const trabajando = Boolean(vivo && vivo.trabajando);
     luz.className = trabajando
       ? 'size-2 animate-pulse rounded-full bg-verde shadow-[0_0_9px_rgba(92,200,184,0.95)]'
@@ -160,7 +160,7 @@ export function crearColumnaVivo({ con3d }) {
       tope.textContent = enMiles(maximo);
     }
     pintarSkills(vivo && vivo.skills);
-    pintarArchivos(vivo && vivo.archivos, agente);
+    pintarArchivos(vivo && vivo.archivos, deAgente);
   }
 
   pintar(null);

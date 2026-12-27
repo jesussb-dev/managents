@@ -13,7 +13,7 @@ from managents import terminales
 
 PY = sys.executable
 ID = "11111111-1111-4111-8111-111111111111"
-CLAVES = {"id", "proyecto", "sesion", "titulo", "herramienta", "agente", "viva", "codigo", "filas", "columnas"}
+CLAVES = {"id", "proyecto", "sesion", "titulo", "herramienta", "agente", "de_agente", "viva", "codigo", "filas", "columnas"}
 
 
 class Base(unittest.TestCase):

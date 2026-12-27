@@ -3,7 +3,7 @@
 Comprobado con 1.19.6 (`docs/herramientas/opencode.md` · «Sesiones, contexto y coste»). `session list` solo da las del
 proyecto de la carpeta desde la que se lanza y arranca Node en cada llamada; la base tiene lo mismo
 para todas las carpetas y se lee en milisegundos. Solo se consultan las tablas `session`, `message` y
-`part` (lo que hizo cada sesión, para el informe de los agentes): la base guarda también cuentas y
+`part` (lo que hizo cada sesión, para el informe de los agentes y para reanudarla): la base guarda también cuentas y
 credenciales, que ManAgents no mira.
 """
 
@@ -141,6 +141,51 @@ def uso_desde(datos, desde, hasta, tramos):
         if dolares is not None:
             coste += dolares
     return {"desde": desde, "tramo": ancho, "tramos": reparto, "tokens": sum(reparto), "coste": coste}
+
+
+# ---------- Lo que había en una conversación que se reanuda ----------
+
+# Su contexto y su modelo: los de la misma respuesta que da el contexto en la lista (`_CONTEXTOS`).
+_ULTIMO_USO = """
+SELECT json_extract(data, '$.tokens.total'), json_extract(data, '$.modelID') FROM message
+WHERE session_id = ? AND CASE WHEN json_valid(data) THEN
+  json_extract(data, '$.role') = 'assistant' AND json_extract(data, '$.time.completed') IS NOT NULL
+  AND json_type(data, '$.tokens.total') IN ('integer', 'real') AND json_extract(data, '$.tokens.total') > 0
+END
+ORDER BY time_created DESC, id DESC LIMIT 1
+"""
+
+# Los ficheros que tocó y salieron bien, también sus subagentes, como los cuenta el plugin de «En vivo». Se saca solo
+# lo que hace falta: cada parte guarda además el contenido entero de lo leído.
+_TOCADOS = """
+WITH RECURSIVE familia(id) AS (
+  SELECT ?
+  UNION
+  SELECT h.id FROM familia f JOIN session h ON h.parent_id = f.id
+)
+SELECT json_extract(data, '$.tool'), json_extract(data, '$.state.input.filePath'),
+  json_extract(data, '$.state.time.start'), time_created, json_type(data, '$.state.metadata.exists')
+FROM part WHERE session_id IN (SELECT id FROM familia) AND CASE WHEN json_valid(data) THEN
+  json_extract(data, '$.type') = 'tool' AND json_extract(data, '$.tool') IN ('read', 'edit', 'write')
+  AND json_extract(data, '$.state.status') = 'completed'
+END
+"""
+
+_HERRAMIENTAS = {"read": "Read", "edit": "Edit", "write": "Write"}  # con el nombre que entiende `managents/vivo.py`
+
+
+def antes_de(datos, sesion):
+    """(contexto, modelo, tocados) de una conversación ya empezada, para enseñarla al reanudarla; `tocados`, como
+    los de `vivo.tocados_en`. (None, "", []) si no hay base o no está."""
+    usos, usadas = _consultar(datos, t("lo que hizo la sesión"), (_ULTIMO_USO, (sesion,)), (_TOCADOS, (sesion,))) or ([], [])
+    contexto, modelo = usos[0] if usos else (None, "")
+    tocados = []
+    for herramienta, ruta, empezo, creada, habia in usadas:
+        cuando = _numero(empezo) if _numero(empezo) is not None else _numero(creada)
+        if isinstance(ruta, str) and ruta and cuando is not None:
+            tocados.append((_HERRAMIENTAS[herramienta], ruta, cuando / 1000, herramienta == "write" and habia == "false"))
+    tocados.sort(key=lambda tocado: tocado[2])
+    return None if contexto is None else int(contexto), modelo if isinstance(modelo, str) else "", tocados
 
 
 # ---------- Lo que necesita el agente autónomo ----------

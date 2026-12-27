@@ -224,8 +224,10 @@ class Seguimiento:
             return None
         return self.contexto - self._al_empezar
 
-    def recordar(self, tocados):
-        """Lo que la conversación tocó antes de reanudarla (`tocados_en`)."""
+    def recordar(self, tocados, contexto=None, modelo=""):
+        """Lo que la conversación tocó antes de reanudarla (`tocados_en`) y, si no hay transcripción de la que leerlos,
+        el contexto y el modelo con los que se quedó."""
+        self.contexto, self.modelo = contexto, modelo
         for herramienta, ruta, cuando, creado in tocados:
             archivo = self._archivo(ruta)
             archivo.update(accion=ACCIONES[herramienta], ultimo=max(archivo["ultimo"], cuando), antes=True)
@@ -276,12 +278,14 @@ class Seguimiento:
         herramienta, error = (apunte.get(clave) if isinstance(apunte.get(clave), str) else None for clave in ("h", "error"))
         self._cronometrar(suceso, momento, herramienta, error)
         if suceso == "inicio":
-            if apunte.get("origen") == "clear":  # conversación nueva: aún no ha tocado nada
+            # Conversación nueva: aún no ha tocado nada. OpenCode no dice «clear» (es un `/new`), pero solo avisa de las que nacen.
+            if apunte.get("origen") == "clear" or sesiones.es_id_de_opencode(apunte.get("sesion")):
                 self._archivos.clear()
                 self._en_marcha.clear()
                 self._skills.clear()
                 self._ordenes.clear()
                 self._skill_del_turno = None
+                self.contexto = self._al_empezar = None
             self.trabajando = False
         elif suceso == "uso":
             if isinstance(apunte.get("contexto"), int) and apunte["contexto"] > 0:
@@ -555,7 +559,7 @@ class Transcripcion:
 class _Seguida:
     """Una sesión abierta: sus ficheros, lo leído de ellos y lo último que se publicó."""
 
-    def __init__(self, avisos, ajustes, raiz, transcripciones, sesion, aviso):
+    def __init__(self, avisos, ajustes, raiz, transcripciones, sesion, aviso, antes=None):
         self.avisos = Path(avisos)
         self.ajustes = Path(ajustes) if ajustes else None
         self.raiz = Path(raiz)
@@ -565,6 +569,9 @@ class _Seguida:
         self.seguimiento = Seguimiento(raiz)
         if self.transcripciones is not None and sesion:
             self.seguimiento.recordar(tocados_en(self.transcripciones / f"{sesion}.jsonl"))
+        elif antes:
+            contexto, modelo, tocados = antes
+            self.seguimiento.recordar(tocados, contexto, modelo)
         self.transcripcion = None
         self.leido = 0
         self.publicado = None
@@ -647,9 +654,10 @@ class Vigia:
         self._hilo = None
         self._fin = threading.Event()
 
-    def seguir(self, identificador, avisos, raiz, transcripciones, ajustes=None, sesion=None, aviso=150_000):
-        """Empieza a seguir una terminal recién abierta y publica ya su primera foto."""
-        seguida = _Seguida(avisos, ajustes, raiz, transcripciones, sesion, aviso)
+    def seguir(self, identificador, avisos, raiz, transcripciones, ajustes=None, sesion=None, aviso=150_000, antes=None):
+        """Empieza a seguir una terminal recién abierta y publica ya su primera foto. `antes`: lo que ya había en la
+        conversación, (contexto, modelo, tocados), si la herramienta no deja transcripciones de las que leerlo."""
+        seguida = _Seguida(avisos, ajustes, raiz, transcripciones, sesion, aviso, antes)
         with self._cerrojo:
             self._seguidas[identificador] = seguida
             if self._hilo is None and self._pausa:

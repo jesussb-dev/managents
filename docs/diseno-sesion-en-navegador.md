@@ -190,6 +190,9 @@ archivos que la conversación leyó, editó o creó con sus herramientas de fich
 lista, bajo «Antes de reanudar», y uno que se vuelve a tocar sube con los demás. Lo que tocó con órdenes de terminal no
 está: la transcripción no dice qué ficheros cambiaron.
 
+OpenCode no deja transcripción: lo mismo, con el contexto y el modelo de la última respuesta, sale de su base al abrir la
+terminal (`OpenCode.antes_de_reanudar`).
+
 ### Recién compactada
 
 Al compactar, el contexto del último turno deja de valer, y el de verdad no se sabe hasta la siguiente respuesta. Claude
@@ -246,7 +249,7 @@ tecla `/` enfoca el buscador solo fuera de la terminal, donde pertenece a la her
   como editado por la sesión.
 - Con OpenCode, las órdenes de terminal no cuentan: solo sus herramientas de lectura y edición.
 - En una sesión reanudada, las skills cuentan desde que se abre en el panel, y de los archivos de antes faltan los que
-  tocó con órdenes de terminal. Con OpenCode, los archivos también cuentan desde que se abre.
+  tocó con órdenes de terminal.
 - Las sesiones abiertas en la terminal externa no tienen «En vivo».
 - El navegador se reserva algunos atajos, como Ctrl+W, Ctrl+T y Ctrl+N, que no llegan a la terminal.
 - Pegar imágenes en la terminal del panel no está comprobado.

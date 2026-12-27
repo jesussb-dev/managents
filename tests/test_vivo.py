@@ -631,6 +631,26 @@ class SinTranscripcion(unittest.TestCase):
         seguimiento.apuntar({"s": "uso", "t": 5, "contexto": 9500, "modelo": "m"})
         self.assertEqual((seguimiento.contexto, seguimiento.modelo, seguimiento.aumento), (9500, "m", 1500))
 
+    def test_lo_que_crece_el_primer_turno_tras_reanudar_cuenta_desde_lo_que_habia(self):
+        seguimiento = vivo.Seguimiento("/p")
+        seguimiento.recordar([("Read", "/p/a.py", 5, False)], contexto=8000, modelo="m")
+        self.assertEqual((seguimiento.contexto, seguimiento.modelo, seguimiento.aumento), (8000, "m", None))
+        seguimiento.apuntar({"s": "peticion", "t": 10})
+        seguimiento.apuntar({"s": "uso", "t": 11, "contexto": 9500})
+        self.assertEqual(seguimiento.aumento, 1500)
+
+    def test_una_conversacion_nueva_de_opencode_no_arrastra_la_anterior(self):
+        # `/new` en su interfaz: el plugin lo apunta como cualquier sesión que nace, con «startup».
+        seguimiento = vivo.Seguimiento("/p")
+        seguimiento.recordar([("Read", "/p/de-antes.py", 5, False)], contexto=8000, modelo="m")
+        seguimiento.apuntar(antes("Edit", "/p/a.py", "1", 10))
+        seguimiento.apuntar(despues("Edit", "/p/a.py", "1", 11))
+        seguimiento.apuntar({"s": "inicio", "origen": "startup", "sesion": "ses_d73bbef65ffeq3bCG7sgHzEyMd", "t": 20})
+        self.assertEqual((seguimiento.archivos(30), seguimiento.contexto), ([], None))
+        seguimiento.apuntar({"s": "peticion", "t": 21})
+        seguimiento.apuntar({"s": "uso", "t": 22, "contexto": 9000, "modelo": "m"})
+        self.assertIsNone(seguimiento.aumento)  # no son 1000 más: es otra conversación
+
     def test_un_uso_sin_numero_no_borra_lo_sabido(self):
         seguimiento = vivo.Seguimiento("/p")
         seguimiento.apuntar({"s": "uso", "contexto": 800, "modelo": "m"})

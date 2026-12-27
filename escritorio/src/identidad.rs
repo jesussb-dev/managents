@@ -42,7 +42,7 @@ fn abrir_con(d: &Detalle, elegida: &Herramienta, acciones: &Acciones) -> gtk::Bo
 /// ese botón ya no está (el de arrancar, al arrancar), en el registro de lo mismo.
 pub fn pintar(todo: &gtk::Box, contenido: &Contenido, acciones: &Acciones) {
     let Some(perdido) = sin_perder_el_teclado(todo, || poner(todo, contenido, acciones)) else { return };
-    let de_que = ["pedir-borrar-", "no-borrar-", "borrar-", "arrancar-", "parar-", "conservar-", "adjuntar-"];
+    let de_que = ["pedir-borrar-", "no-borrar-", "borrar-", "arrancar-", "parar-", "conservar-", "adjuntar-", "reintentar-"];
     if let Some(suyo) = de_que.iter().find_map(|que| perdido.strip_prefix(que)) {
         dar_el_teclado(todo, &format!("registro-{suyo}"));
     }

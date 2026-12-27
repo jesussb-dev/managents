@@ -9,7 +9,8 @@ use std::time::Duration;
 use gtk::prelude::*;
 
 use crate::cabecera::nombre_de_herramienta;
-use crate::datos::{Agente, Modelo, Servicio, Tarea};
+use crate::datos::{Agente, Fusion, Modelo, Servicio, Tarea};
+use crate::fusion::como_va;
 use crate::idioma::{t, t_con};
 use crate::piezas::{
     bajado, boton, boton_con, boton_de_icono, columna, dar_el_teclado, etiqueta, fila, icono, luz, muelle, parrafo, trazos,
@@ -60,6 +61,11 @@ impl Marcha {
         self.servicios.iter().flatten().any(de_paso) || self.agentes.iter().flatten().any(Agente::trabaja)
     }
 
+    /// Puede cambiar algo de sus agentes: hay uno vivo o un trabajo aprobado que se está fusionando.
+    pub fn hay_que_preguntar_por_agentes(&self) -> bool {
+        self.agentes.as_ref().is_none_or(|agentes| agentes.iter().any(|agente| agente.vivo || agente.fusionandose()))
+    }
+
     /// El agente de una tarea, si lo tiene: trabaja en la rama que lleva su nombre.
     fn agente_de(&self, rama: Option<&str>) -> Option<&Agente> {
         let rama = rama?;
@@ -71,10 +77,12 @@ impl Marcha {
     pub fn hay_que_releer(&self, antes: Option<&[Agente]>, tareas: &[Tarea]) -> bool {
         let ahora = self.agentes.as_deref().unwrap_or_default();
         match antes {
-            Some(antes) => antes
-                .iter()
-                .filter(|a| a.sin_acabar())
-                .any(|a| ahora.iter().any(|b| b.id == a.id && b.estado != a.estado && !b.trabaja())),
+            Some(antes) => antes.iter().any(|a| {
+                let Some(b) = ahora.iter().find(|b| b.id == a.id) else { return false };
+                let acabo = a.sin_acabar() && b.estado != a.estado && !b.trabaja();
+                // Al fusionarse se marca su tarea y se conserva su informe.
+                acabo || (a.fusionandose() && b.fusion.as_ref().is_some_and(|fusion| fusion.paso == "fusionada"))
+            }),
             None => {
                 tareas.iter().any(|tarea| tarea.revisar && tarea.informe.is_none() && tarea.borrador.is_none())
                     && ahora.iter().any(|agente| agente.auto && !agente.trabaja())
@@ -90,6 +98,10 @@ pub fn clave(proyecto: &str, de: &str, id: &str) -> String {
 impl Agente {
     pub fn trabaja(&self) -> bool {
         self.estado == "trabajando"
+    }
+
+    fn fusionandose(&self) -> bool {
+        self.fusion.as_ref().is_some_and(Fusion::en_curso)
     }
 
     fn sin_acabar(&self) -> bool {
@@ -204,7 +216,23 @@ fn un_agente(proyecto: &str, agente: &Agente, marcha: &Marcha, acciones: &Accion
         arriba.append(&pedir);
     }
 
-    let hecho = columna(11, &[arriba.upcast_ref(), botones(agente, ocupado, acciones).upcast_ref()]);
+    let hecho = columna(11, &[arriba.upcast_ref()]);
+    if let Some(fusion) = &agente.fusion {
+        let suya = como_va(fusion, acciones);
+        if fusion.fallida() {
+            let (suyas, id) = (acciones.clone(), agente.id.clone());
+            let otra_vez = boton(None, &t("Volver a intentarlo"), &["boton"], move || {
+                suyas(Accion::MandarAlAgente { id: id.clone(), que: "fusionar" })
+            });
+            otra_vez.set_widget_name(&format!("reintentar-{}", agente.id));
+            otra_vez.set_halign(gtk::Align::Start);
+            otra_vez.set_sensitive(!ocupado);
+            suya.append(&bajado(5, otra_vez));
+        }
+        suya.add_css_class("recuadro");
+        hecho.append(&suya);
+    }
+    hecho.append(&botones(agente, ocupado, acciones));
     if marcha.borrando.as_ref() == Some(&agente.id) {
         hecho.append(&pregunta(agente, acciones));
     }
@@ -508,7 +536,33 @@ mod pruebas {
             herramienta: "claude-code".into(),
             adjuntable: true,
             conservado: false,
+            fusion: None,
         }
+    }
+
+    fn fusion(paso: &str) -> Option<Fusion> {
+        let de = |paso: &str| Fusion {
+            paso: paso.into(),
+            commit: "1a".into(),
+            pr: None,
+            motivo: None,
+            aviso: None,
+            esperando: vec![],
+        };
+        Some(de(paso))
+    }
+
+    #[test]
+    fn al_fusionarse_se_relee_el_proyecto_y_mientras_tanto_se_sigue_preguntando() {
+        let con = |paso: &str| Agente { fusion: fusion(paso), ..uno("a", "terminado", false) };
+        let marcha = |agente| Marcha { agentes: Some(vec![agente]), ..Marcha::default() };
+        for (antes, ahora, releer) in
+            [("pruebas", "fusionada", true), ("pruebas", "fallida", false), ("fusionada", "fusionada", false)]
+        {
+            assert_eq!(marcha(con(ahora)).hay_que_releer(Some(&[con(antes)]), &[]), releer, "{antes} → {ahora}");
+        }
+        assert!(marcha(con("pruebas")).hay_que_preguntar_por_agentes());
+        assert!(!marcha(con("fusionada")).hay_que_preguntar_por_agentes());
     }
 
     #[test]

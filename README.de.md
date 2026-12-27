@@ -154,7 +154,8 @@ So geht es:
 2. **Klicke auf „Launch agent“** bei dieser Aufgabe und wähle das Modell.
 3. **Lies seinen Bericht**, wenn er fertig ist. Die Aufgabe ist dann von `#auto` zu `#revisar` (zu prüfen)
    gewechselt.
-4. **Prüfe seinen Branch** unter „Changes“, neben dem Bericht, und führe ihn selbst zusammen, wenn er dich überzeugt.
+4. **Prüfe seinen Branch** unter „Changes“, neben dem Bericht, und klicke auf „Approve and merge“, wenn er dich überzeugt:
+   Er wird von selbst zusammengeführt, sobald die CI durchläuft; wenn nicht, wirst du benachrichtigt.
 
 Öffne bei Claude Code vorher `claude` einmal im Ordner des Projekts und einmal in dem des Vaults und bestätige
 die Vertrauensabfrage: Sonst weigert es sich, den Agenten zu starten.

@@ -1,0 +1,423 @@
+"""Fusionar la rama de un agente cuando la persona la aprueba: una sola aprobación, y nada entra hasta que pasa la CI.
+
+Con GitHub: sube el commit aprobado, abre su PR, espera a que pasen todas sus comprobaciones y fusiona ese commit. Si la
+rama principal avanza, pide a GitHub que la ponga al día y vuelve a esperar. Si algo no pasa, no fusiona: lo dice y para.
+Sin GitHub: una mezcla en la carpeta del proyecto, que tiene que estar en su rama principal y limpia.
+
+Cada fusión es un fichero (`<datos>/fusiones/<agente>.json`), así que al volver a abrir el panel sigue por donde iba.
+`Fusiones.paso` hace lo que toque ahora y vuelve, sin esperar a nada; un hilo lo repite.
+"""
+
+import json
+import re
+import threading
+import time
+import traceback
+from pathlib import Path
+
+from managents import boveda, guardian, puerta, servicios
+from managents.idioma import t
+
+SUBIENDO, PRUEBAS, FUSIONANDO, FUSIONADA, FALLIDA = "subiendo", "pruebas", "fusionando", "fusionada", "fallida"
+EN_CURSO = (SUBIENDO, PRUEBAS, FUSIONANDO)
+CADA = 15  # segundos entre dos consultas a GitHub
+ESPERA = 60  # segundos para cada orden; subir una rama grande tarda
+PLAZO = 60 * 60  # sin que la CI de un commit acabe
+HASTA_VER_ALGUNA = 180  # segundos para que aparezca la primera comprobación
+BLOQUEADA = 300  # con la CI en verde y GitHub sin dejar fusionar
+OTRA_PUESTA_AL_DIA = 120  # antes de volver a pedírsela a GitHub para el mismo commit
+INTENTOS = 3  # de fusionar
+PRINCIPALES = ("main", "master")  # sin GitHub no hay a quién preguntar cuál es
+
+_DE_RED = re.compile(
+    r"could not resolve host|error connecting|connection (?:refused|reset|timed out)|proxyconnect|i/o timeout|TLS handshake|"
+    r"network is unreachable|no such host|unable to access|HTTP 5\d\d|unexpected EOF|context deadline exceeded", re.IGNORECASE)
+_RECHAZADA = re.compile(r"non-fast-forward|fetch first|\[rejected\]")
+_NUMERO = re.compile(r"/pull/(\d+)\s*$")
+_ID = re.compile(r"[0-9A-Za-z_-]{1,64}")
+_CAMPOS = "number,state,url,headRefOid,mergeable,mergeStateStatus,statusCheckRollup"
+
+
+class NoSePuede(Exception):
+    """La fusión se para aquí, con el motivo para la persona."""
+
+
+class YaEnMarcha(Exception):
+    pass
+
+
+class _MasTarde(Exception):
+    """No ha contestado, o aún no toca: se repite en la vuelta siguiente."""
+
+
+def veredicto(comprobaciones):
+    """(«bien», «mal», «pendiente» o «nada», las que lo deciden). «nada»: ninguna ha llegado a correr."""
+    malas, pendientes, bien = [], [], False
+    for una in comprobaciones:
+        # Una `CheckRun` tiene estado y conclusión; un `StatusContext`, solo su estado.
+        suelta = "context" in una
+        nombre = str(una.get("context") if suelta else una.get("name"))
+        dicho = str(una.get("state") if suelta else una.get("conclusion") or "").upper()
+        if dicho in ("PENDING", "EXPECTED") or (not suelta and una.get("status") != "COMPLETED"):
+            pendientes.append(nombre)
+        elif dicho not in guardian._BUENAS:
+            malas.append(nombre)
+        else:
+            bien = bien or dicho == "SUCCESS"
+    if malas:
+        return "mal", malas
+    if pendientes:
+        return "pendiente", pendientes
+    return ("bien" if bien else "nada"), []
+
+
+class Fusiones:
+    """`puerta_de(estado)` da la puerta local del proyecto (`guardian.Puerta`), si la tiene puesta. `al_acabar(estado)`
+    recibe cada una que acaba, bien o mal, una sola vez, y devuelve lo que haya quedado por hacer, si queda algo."""
+
+    def __init__(self, datos, ejecutar=servicios.ejecutar, puerta_de=lambda estado: None, al_acabar=lambda estado: None, reloj=time.time):
+        self._carpeta = Path(datos) / "fusiones"
+        self._ejecutar = ejecutar
+        self._puerta_de = puerta_de
+        self._al_acabar = al_acabar
+        self._reloj = reloj
+        self._cerrojo = threading.Lock()
+        self._novedad = threading.Event()
+        self._hilo = None
+        self._fin = False
+
+    # ---------- Lo apuntado ----------
+
+    def _fichero(self, agente):
+        return self._carpeta / f"{agente}.json"
+
+    def leer(self, agente):
+        if not (isinstance(agente, str) and _ID.fullmatch(agente)):
+            return None
+        try:
+            estado = json.loads(self._fichero(agente).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return estado if isinstance(estado, dict) and estado.get("paso") else None
+
+    def _guardar(self, estado):
+        self._carpeta.mkdir(parents=True, exist_ok=True)
+        boveda._escribir(self._fichero(estado["agente"]), json.dumps(estado, ensure_ascii=False, indent=1))
+
+    def para_la_pagina(self, agente):
+        estado = self.leer(agente)
+        return estado and {clave: estado.get(clave) for clave in ("paso", "commit", "pr", "motivo", "aviso", "esperando")}
+
+    def en_curso(self, agente):
+        return (self.leer(agente) or {}).get("paso") in EN_CURSO
+
+    def olvidar(self, agente):
+        if self.leer(agente):
+            self._fichero(agente).unlink(missing_ok=True)
+
+    def activas(self):
+        ids = [ruta.stem for ruta in sorted(self._carpeta.glob("*.json"))] if self._carpeta.is_dir() else []
+        return [agente for agente in ids if self.en_curso(agente)]
+
+    # ---------- Empezar ----------
+
+    def empezar(self, agente, proyecto, ruta, rama, base, commit, situacion):
+        """Apunta la aprobación de ese commit. Repetida tras un fallo, sigue con la misma PR."""
+        with self._cerrojo:
+            antes = self.leer(agente) or {}
+            if antes.get("paso") in (*EN_CURSO, FUSIONADA):
+                raise YaEnMarcha()
+            mismo = antes.get("commit") == commit
+            self._guardar({
+                "agente": agente, "proyecto": proyecto, "ruta": str(ruta), "rama": rama, "base": base, "commit": commit,
+                # El que debe tener la PR: el aprobado o, si GitHub la puso al día, la mezcla con la principal.
+                "punta": antes.get("punta", commit) if mismo else commit,
+                "caso": situacion.caso, "repo": situacion.repo, "principal": situacion.principal,
+                "paso": SUBIENDO, "pr": antes.get("pr") if mismo else None, "motivo": None, "aviso": None,
+                "esperando": [], "desde": self._reloj(),
+            })
+        self.arrancar()
+
+    # ---------- Órdenes ----------
+
+    def _orden(self, estado, *orden):
+        """Lo que contesta. Si es la red, se repite más tarde; si no, falla con lo que diga la orden."""
+        try:
+            hecho = self._ejecutar(list(orden), directorio=estado["ruta"], espera=ESPERA)
+        except OSError as error:
+            raise NoSePuede(t("No se pudo ejecutar «{orden}»: {error}.", orden=orden[0], error=error.strerror or error)) from error
+        dicho = f"{hecho.error or ''}\n{hecho.salida or ''}"
+        if hecho.codigo is None or (hecho.codigo != 0 and _DE_RED.search(dicho)):
+            raise _MasTarde(t("GitHub no contesta: se vuelve a intentar."))
+        return hecho
+
+    def _git(self, estado, *orden):
+        # Sin terminal donde preguntar una contraseña: si hace falta, que falle y se diga.
+        return self._orden(estado, "env", "GIT_TERMINAL_PROMPT=0", "git", *orden)
+
+    def _gh(self, estado, *orden):
+        return self._orden(estado, "gh", *orden, "-R", estado["repo"])
+
+    def _json(self, estado, *orden):
+        hecho = self._gh(estado, *orden)
+        if hecho.codigo != 0:
+            raise NoSePuede(t("GitHub no lo admite: {motivo}", motivo=servicios.motivo(hecho)))
+        try:
+            return json.loads(hecho.salida)
+        except ValueError:
+            raise _MasTarde(t("GitHub no contesta: se vuelve a intentar.")) from None
+
+    # ---------- Pasos ----------
+
+    def paso(self, agente):
+        """Avanza lo que se pueda sin esperar. Devuelve si sigue en curso."""
+        while True:
+            estado = self.leer(agente)
+            if not estado or estado["paso"] not in EN_CURSO:
+                return False
+            antes = estado["paso"]
+            try:
+                estado["aviso"] = None
+                if estado["caso"] == puerta.SIN_GITHUB:
+                    self._mezclar_aqui(estado)
+                else:
+                    {SUBIENDO: self._subir, PRUEBAS: self._esperar, FUSIONANDO: self._confirmar}[antes](estado)
+            except _MasTarde as tarde:
+                estado["aviso"] = str(tarde) or None
+            except NoSePuede as fallo:
+                estado.update(paso=FALLIDA, motivo=str(fallo), esperando=[])
+            if estado["paso"] in EN_CURSO:
+                self._guardar(estado)
+                if estado["paso"] == antes:
+                    return True
+            else:
+                self._acabar(estado)
+                return False
+
+    def _acabar(self, estado):
+        estado["aviso"] = None
+        self._guardar(estado)
+        if estado["paso"] == FUSIONADA and estado["caso"] != puerta.SIN_GITHUB:
+            try:  # que git sepa que esos commits ya están en la principal; la carpeta de la persona no se toca
+                self._git(estado, "fetch", "-q", "origin", estado["principal"])
+            except (NoSePuede, _MasTarde):
+                pass
+        try:
+            queda = self._al_acabar(estado)
+            if queda:
+                self._guardar({**estado, "aviso": queda})
+        except Exception:  # fusionada está: que falle lo de después no lo cambia
+            traceback.print_exc()
+
+    def _exigir_la_aprobada(self, estado):
+        cabeza = self._git(estado, "rev-parse", "--verify", "-q", f"refs/heads/{estado['rama']}").salida.strip()
+        if cabeza != estado["commit"]:
+            raise NoSePuede(t("Su rama ya no está en el commit que aprobaste. Mira sus cambios y vuelve a aprobarlos."))
+
+    def _subir(self, estado):
+        self._exigir_la_aprobada(estado)
+        rama, commit = estado["rama"], estado["commit"]
+        suyas = self._json(estado, "pr", "list", "--head", rama, "--state", "all", "--json", "number,state,headRefOid,url")
+        hecha = next((una for una in suyas if una["state"] == "MERGED" and una["headRefOid"] in (commit, estado["punta"])), None)
+        if hecha:
+            estado.update(paso=FUSIONADA, pr={"numero": hecha["number"], "url": hecha["url"]})
+            return
+        self._git(estado, "fetch", "-q", "origin", f"+refs/heads/{estado['principal']}:refs/remotes/origin/{estado['principal']}")
+        # Lo que la persona ha visto empieza en `base`: si eso no está en GitHub, la PR llevaría más de lo que aprobó.
+        if self._git(estado, "merge-base", "--is-ancestor", estado["base"], f"refs/remotes/origin/{estado['principal']}").codigo != 0:
+            raise NoSePuede(t("La rama sale de commits que aún no están en «{principal}» en GitHub: súbelos antes, o irían en la PR sin que los hayas visto aquí.", principal=estado["principal"]))
+        abierta = next((una for una in suyas if una["state"] == "OPEN"), None)
+        if not abierta or abierta["headRefOid"] not in (commit, estado["punta"]):
+            subida = self._git(estado, "push", "origin", f"{commit}:refs/heads/{rama}")
+            # Si la PR ya va por delante, lo que lleve de más se mira en `_esperar`.
+            if subida.codigo != 0 and not (abierta and _RECHAZADA.search(subida.error)):
+                raise NoSePuede(t("No se pudo subir la rama: {motivo}", motivo=servicios.motivo(subida)))
+        if abierta:
+            estado["pr"] = {"numero": abierta["number"], "url": abierta["url"]}
+        else:
+            estado["pr"] = self._abrir(estado)
+        estado.update(paso=PRUEBAS, desde=self._reloj(), bien_desde=None, al_dia=None, intentos=0)
+
+    def _abrir(self, estado):
+        # Solo lo que ya dicen los commits: la bóveda es privada y la PR puede ser pública.
+        asuntos = self._git(estado, "log", "--reverse", "--format=%s", f"{estado['base']}..{estado['commit']}").salida.splitlines()
+        titulo = asuntos[-1] if asuntos else estado["rama"]
+        cuerpo = "\n".join(f"- {asunto}" for asunto in asuntos)
+        hecha = self._gh(estado, "pr", "create", "--head", estado["rama"], "--base", estado["principal"], "--title", titulo, "--body", cuerpo)
+        numero = _NUMERO.search(hecha.salida.strip())
+        if hecha.codigo != 0 or not numero:
+            if "already exists" in hecha.error:
+                raise _MasTarde()
+            raise NoSePuede(t("La rama está subida, pero no se pudo abrir su PR: {motivo}", motivo=servicios.motivo(hecha)))
+        return {"numero": int(numero.group(1)), "url": hecha.salida.strip().splitlines()[-1]}
+
+    def _mirar(self, estado):
+        """La PR ahora, si sigue abierta y con lo aprobado. Si ya está fusionada, lo apunta y devuelve None."""
+        pr = self._json(estado, "pr", "view", str(estado["pr"]["numero"]), "--json", _CAMPOS)
+        if pr["headRefOid"] != estado["punta"]:
+            self._aceptar(estado, pr["headRefOid"])
+        if pr["state"] == "MERGED":
+            estado.update(paso=FUSIONADA, esperando=[])
+            return None
+        if pr["state"] != "OPEN":
+            raise NoSePuede(t("Alguien ha cerrado la PR sin fusionarla."))
+        return pr
+
+    def _aceptar(self, estado, cabeza):
+        """Un commit que no se aprobó solo vale si lo hizo GitHub al poner la PR al día con la rama principal."""
+        if self._git(estado, "merge-base", "--is-ancestor", cabeza, estado["punta"]).codigo == 0:
+            if self._reloj() - estado["desde"] <= BLOQUEADA:
+                raise _MasTarde()  # GitHub aún enseña el de antes de subir
+            raise NoSePuede(t("La PR no tiene el commit que aprobaste, sino uno anterior ({commit}).", commit=cabeza[:8]))
+        commit = self._api(estado, f"commits/{cabeza}")
+        padres = [padre["sha"] for padre in commit.get("parents") or []]
+        de_github = (commit.get("committer") or {}).get("login") == "web-flow" and (
+            ((commit.get("commit") or {}).get("verification") or {}).get("verified") is True)
+        if not (de_github and len(padres) == 2 and padres[0] == estado["punta"] and self._en_la_principal(estado, padres[1])):
+            raise NoSePuede(t("La PR tiene commits que no aprobaste ({commit}): no se fusiona.", commit=cabeza[:8]))
+        estado.update(punta=cabeza, desde=self._reloj(), bien_desde=None, al_dia=None, intentos=0)
+
+    def _en_la_principal(self, estado, commit):
+        return self._api(estado, f"compare/{commit}...{estado['principal']}").get("status") in ("ahead", "identical")
+
+    def _api(self, estado, que):
+        hecho = self._orden(estado, "gh", "api", f"repos/{estado['repo']}/{que}")
+        if hecho.codigo != 0:
+            raise NoSePuede(t("GitHub no lo admite: {motivo}", motivo=servicios.motivo(hecho)))
+        return json.loads(hecho.salida)
+
+    def _esperar(self, estado):
+        pr = self._mirar(estado)
+        if pr is None:
+            return
+        if pr["mergeable"] == "CONFLICTING" or pr["mergeStateStatus"] == "DIRTY":
+            raise NoSePuede(t("Hay conflictos con «{principal}»: hay que resolverlos a mano en la PR.", principal=estado["principal"]))
+        ahora = self._reloj()
+        lleva = ahora - estado["desde"]
+        que, cuales = self._pruebas(estado, pr["statusCheckRollup"] or [], lleva)
+        if que == "mal":
+            raise NoSePuede(t("La CI no ha pasado: {cuales}.", cuales=", ".join(cuales[:5])))
+        estado["esperando"] = cuales
+        if pr["mergeStateStatus"] == "BEHIND":  # con la rama atrasada lo que diga su CI ya no vale
+            if not estado.get("al_dia") or ahora - estado["al_dia"] > OTRA_PUESTA_AL_DIA:
+                hecha = self._gh(estado, "pr", "update-branch", str(estado["pr"]["numero"]))
+                if hecha.codigo != 0:
+                    raise NoSePuede(t("No se pudo poner la PR al día con «{principal}»: {motivo}", principal=estado["principal"], motivo=servicios.motivo(hecha)))
+                estado["al_dia"] = ahora
+            return
+        if que != "bien":
+            if lleva > PLAZO:
+                raise NoSePuede(t("La CI lleva más de una hora sin acabar: {cuales}.", cuales=", ".join(cuales[:5])))
+            return
+        if pr["mergeStateStatus"] in ("BLOCKED", "UNKNOWN"):  # recién acabada la CI, GitHub tarda en enterarse
+            estado["bien_desde"] = estado.get("bien_desde") or ahora
+            if ahora - estado["bien_desde"] > BLOQUEADA:
+                raise NoSePuede(t("La CI ha pasado, pero GitHub no deja fusionar la PR: puede que falte una revisión."))
+            return
+        estado["con_ci"] = bool(pr["statusCheckRollup"])
+        self._fusionar(estado)
+
+    def _pruebas(self, estado, comprobaciones, lleva):
+        """`veredicto` de lo que cuenta en este proyecto: su puerta local, si la tiene; si no, todas las de la PR."""
+        exigida = self._puerta_de(estado) if estado["caso"] == puerta.LOCAL else None
+        if exigida:
+            if not exigida.ci and not exigida.ordenes:
+                raise NoSePuede(t("Falta decir qué pruebas valen para fusionar: managents reglas pruebas --help"))
+            faltan = exigida.faltan(estado["punta"])
+            if exigida.ordenes and not faltan:  # han pasado aquí, con `managents reglas probar`
+                return "bien", []
+            if not exigida.ci:
+                raise NoSePuede(t("Faltan {n} órdenes de prueba de {commit}: con ese commit puesto, managents reglas probar", n=len(faltan), commit=estado["punta"][:8]))
+            suyas = [veredicto([una for una in comprobaciones if una.get("workflowName") == flujo]) for flujo in exigida.ci]
+        else:
+            suyas = [veredicto(comprobaciones)]
+        for clase in ("mal", "pendiente", "nada"):
+            if any(que == clase for que, _ in suyas):
+                que, cuales = clase, [una for suya, las in suyas if suya == clase for una in las]
+                break
+        else:
+            que, cuales = "bien", []
+        if que in ("bien", "nada"):
+            # Un trabajo que depende de otro no sale en la PR hasta que el otro acaba, y entre medias todo parece en verde.
+            abiertas = [una["workflowName"] for una in self._json(
+                estado, "run", "list", "--commit", estado["punta"], "--limit", "50", "--json", "status,workflowName")
+                if una["status"] != "completed" and (not exigida or una["workflowName"] in exigida.ci)]
+            if abiertas:
+                return "pendiente", abiertas
+        if que == "nada":
+            if lleva <= HASTA_VER_ALGUNA:
+                return "pendiente", []
+            if exigida or self.hay_flujos(estado["ruta"], estado["commit"]):
+                raise NoSePuede(t("Ninguna comprobación de la CI ha llegado a correr en esta PR."))
+            return "bien", []
+        return que, cuales
+
+    def hay_flujos(self, ruta, commit):
+        hecho = self._ejecutar(["git", "ls-tree", "--name-only", commit, ".github/workflows/"], directorio=str(ruta), espera=ESPERA)
+        return hecho.codigo == 0 and any(linea.endswith((".yml", ".yaml")) for linea in hecho.salida.splitlines())
+
+    def _fusionar(self, estado):
+        formas = self._json_del_repo(estado)
+        forma = next((opcion for clave, opcion in formas if clave), "--merge")
+        hecha = self._gh(estado, "pr", "merge", str(estado["pr"]["numero"]), forma, "--match-head-commit", estado["punta"])
+        if hecha.codigo != 0:
+            estado["intentos"] = estado.get("intentos", 0) + 1
+            if estado["intentos"] >= INTENTOS:
+                raise NoSePuede(t("La CI ha pasado, pero GitHub no ha fusionado la PR: {motivo}", motivo=servicios.motivo(hecha)))
+            raise _MasTarde()
+        # Con una cola de fusión, `gh` acaba bien sin haberla fusionado aún: se confirma mirando la PR.
+        estado.update(paso=FUSIONANDO, desde=self._reloj(), esperando=[])
+
+    def _json_del_repo(self, estado):
+        hecho = self._orden(estado, "gh", "repo", "view", estado["repo"], "--json", "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed")
+        admite = json.loads(hecho.salida) if hecho.codigo == 0 else {}
+        return [(admite.get("mergeCommitAllowed"), "--merge"), (admite.get("squashMergeAllowed"), "--squash"), (admite.get("rebaseMergeAllowed"), "--rebase")]
+
+    def _confirmar(self, estado):
+        if self._mirar(estado) is not None and self._reloj() - estado["desde"] > PLAZO:
+            raise NoSePuede(t("GitHub aceptó fusionar la PR hace más de una hora, pero sigue abierta."))
+
+    def _mezclar_aqui(self, estado):
+        self._exigir_la_aprobada(estado)
+        rama = self._git(estado, "symbolic-ref", "--short", "-q", "HEAD").salida.strip()
+        if self._git(estado, "merge-base", "--is-ancestor", estado["commit"], "HEAD").codigo == 0 and rama in PRINCIPALES:
+            estado["paso"] = FUSIONADA
+            return
+        if rama not in PRINCIPALES:
+            raise NoSePuede(t("La carpeta del proyecto está en la rama «{rama}»: ponla en la principal y vuelve a intentarlo.", rama=rama or "?"))
+        if self._git(estado, "status", "--porcelain", "--untracked-files=no").salida.strip():
+            raise NoSePuede(t("La carpeta del proyecto tiene cambios sin commit: guárdalos o descártalos y vuelve a intentarlo."))
+        hecha = self._git(estado, "merge", "--no-ff", "-m", f"Merge branch '{estado['rama']}'", estado["commit"])
+        if hecha.codigo != 0:
+            motivo = servicios.motivo(hecha)
+            self._git(estado, "merge", "--abort")
+            raise NoSePuede(t("No se pudo mezclar y la carpeta se ha dejado como estaba: {motivo}", motivo=motivo))
+        estado["paso"] = FUSIONADA
+
+    # ---------- El hilo ----------
+
+    def arrancar(self):
+        """Sigue con las que haya a medias. Se puede llamar las veces que haga falta."""
+        with self._cerrojo:
+            if self._fin or not self.activas():
+                return
+            self._novedad.set()
+            if self._hilo is None:
+                self._hilo = threading.Thread(target=self._vigilar, name="fusiones", daemon=True)
+                self._hilo.start()
+
+    def _vigilar(self):
+        while not self._fin:
+            self._novedad.clear()
+            siguen = False
+            for agente in self.activas():
+                try:
+                    siguen = self.paso(agente) or siguen
+                except Exception:  # que una falle no deja sin seguir a las demás
+                    traceback.print_exc()
+                    siguen = True
+            self._novedad.wait(CADA if siguen else None)
+
+    def parar(self):
+        self._fin = True
+        self._novedad.set()

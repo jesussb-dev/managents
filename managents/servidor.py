@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from managents import agentes, alta, avisos, baja, boveda, cambios, config, demo, encuentro, guardian, idioma, informe, lanzador, reglas, servicios, sesiones, terminales, vivo
+from managents import agentes, alta, avisos, baja, boveda, cambios, config, demo, encuentro, fusion, guardian, idioma, informe, lanzador, puerta, reglas, servicios, sesiones, terminales, vivo
 from managents.cuota import a_json as cuota_a_json
 from managents.herramientas import FalloDeHerramienta, codex_cuota, detectar
 from managents.herramientas.claude_code import ClaudeCode
@@ -147,6 +147,8 @@ class Panel:
             lambda nombre: self._agentes(self._buscar(nombre)),
             lambda nombre, agente: self.avisos.de_agente(nombre, agente),
         )
+        self.fusiones = fusion.Fusiones(
+            configuracion.datos, lambda *orden, **mas: self.operador.ejecutar(*orden, **mas), puerta_de=self._puerta_de, al_acabar=self._al_acabar_de_fusionar)
         self._usos = {}  # herramienta → (cuándo se calculó, uso de 5 horas)
         self._cierre_uso = threading.Lock()
         self._bitacora = threading.Lock()  # dos agentes que acaban a la vez no se pisan la entrada
@@ -766,7 +768,9 @@ class Panel:
         return hecho
 
     def parar(self):
-        """Ninguna sesión sobrevive al panel (se recuperan con «Reanudar»), ni sus ganchos."""
+        """Ninguna sesión sobrevive al panel (se recuperan con «Reanudar»), ni sus ganchos. Una fusión a medias
+        sigue por donde iba al volver a abrirlo."""
+        self.fusiones.parar()
         self.vigia_de_agentes.parar()
         self.abiertas.cerrar_todas()
         self.vigia.parar()
@@ -876,6 +880,7 @@ class Panel:
         lista = self._agentes(proyecto)
         for agente in lista:
             agente["conservado"] = self._conservado(proyecto, agente) if agente["auto"] else False
+            agente["fusion"] = self.fusiones.para_la_pagina(agente["id"])
             if agente["auto"] and agente["estado"] != "trabajando" and not agente["conservado"]:
                 transcripcion = self._transcripcion(agente)
                 clave = (self._estado_del_informe(agente), transcripcion.fin if transcripcion else None)
@@ -957,15 +962,17 @@ class Panel:
         except Fallo:
             return None
 
-    def actuar_sobre_agente(self, nombre, identificador, accion):
-        if accion not in ("parar", "adjuntar", "conservar", "borrar"):
-            raise Fallo(400, t("La acción debe ser «lanzar», «parar», «adjuntar», «conservar» o «borrar»."))
+    def actuar_sobre_agente(self, nombre, identificador, accion, commit=None):
+        if accion not in ("parar", "adjuntar", "conservar", "borrar", "fusionar"):
+            raise Fallo(400, t("La acción debe ser «lanzar», «parar», «adjuntar», «conservar», «fusionar» o «borrar»."))
         proyecto = self._buscar(nombre)
         agente = self._agente(proyecto, identificador)
         if accion == "conservar":
             return self._conservar(proyecto, agente)
         if accion == "borrar":
             return self._borrar_agente(proyecto, agente)
+        if accion == "fusionar":
+            return self._aprobar(proyecto, agente, commit)
         herramienta = self._de_agentes(agente["herramienta"])
         # El que para la persona no avisa. Antes de pararlo: el vigía puede estar preguntando a la vez.
         seguido = self.vigia_de_agentes.olvidar(agente["id"]) if accion == "parar" else None
@@ -990,6 +997,8 @@ class Panel:
         se para antes; uno que trabaja, no se toca."""
         if agente["estado"] == "trabajando":
             raise Fallo(409, t("El agente sigue trabajando: páralo antes de borrarlo."))
+        if self.fusiones.en_curso(agente["id"]):
+            raise Fallo(409, t("Su trabajo se está fusionando: espera a que acabe para borrarlo."))
         herramienta = self._de_agentes(agente["herramienta"])
         de_agentes = getattr(herramienta, "sesiones_de_agentes", None)
         if de_agentes:  # que su coste quede en el libro antes de que desaparezca su conversación
@@ -1010,6 +1019,7 @@ class Panel:
         except (OSError, FalloDeHerramienta) as error:
             raise Fallo(500, t("Se quitó el agente, pero no su conversación: {error}", error=getattr(error, 'strerror', None) or error)) from error
         self._informes.pop(agente["id"], None)
+        self.fusiones.olvidar(agente["id"])
         return {"agentes": self._como_quedan(proyecto)}
 
     def _estado_del_informe(self, agente):
@@ -1195,13 +1205,102 @@ class Panel:
             raise Fallo(404, t("Ese agente no dejó informe."))
         return borrador, "borrador"
 
+    # ---- Aprobar y fusionar su rama ----
+
+    def _por_que_no_se_aprueba(self, agente, rama):
+        """Por qué no se puede fusionar ahora lo que hizo un agente, o None si se puede."""
+        if (self.fusiones.leer(agente["id"]) or {}).get("paso") in (*fusion.EN_CURSO, fusion.FUSIONADA):
+            return t("Su trabajo ya está aprobado.")
+        if not agente["auto"]:
+            return t("Solo se fusiona el trabajo de los agentes que lanza ManAgents.")
+        if agente["estado"] != "terminado":
+            return t("El agente no ha terminado su trabajo.")
+        if not rama.existe or not rama.base or not rama.punta:
+            return t("Su rama ya no está, o no se sabe de dónde salió.")
+        if rama.base == rama.punta:
+            return t("El agente no ha dejado ningún commit.")
+        if rama.sin_commit:
+            return t("Hay cambios sin commit en su worktree: haz commit o descártalos.")
+        if rama.posteriores:
+            return t("Su rama tiene commits de después de su sesión, que aquí no se ven: fusiónala a mano.")
+        return None
+
+    def _aprobar(self, proyecto, agente, commit):
+        """La persona da por bueno ese commit, el que ha visto en «Cambios». Lo demás lo hace `fusion.Fusiones`."""
+        if not (isinstance(commit, str) and commit):
+            raise Fallo(400, t("Falta decir qué commit se aprueba."))
+        rama = self._que_comparar(proyecto, agente["id"], None)
+        motivo = self._por_que_no_se_aprueba(agente, rama)
+        if motivo:
+            raise Fallo(409, motivo)
+        if commit != rama.punta:
+            raise Fallo(409, t("La rama del agente ha cambiado: vuelve a abrir sus cambios."))
+        situacion = puerta.situacion(proyecto.ruta, self.operador.ejecutar)
+        if situacion.caso == puerta.NO_SE_SABE:
+            raise Fallo(409, t("No se pudo preguntar a GitHub qué exige para fusionar: {motivo}", motivo=situacion.motivo))
+        try:
+            self.fusiones.empezar(agente["id"], proyecto.nombre, proyecto.ruta, rama.nombre, rama.base, commit, situacion)
+        except fusion.YaEnMarcha:
+            raise Fallo(409, t("Su trabajo ya está aprobado.")) from None
+        except OSError as error:
+            raise Fallo(500, t("No se pudo guardar: {error}", error=error.strerror or error)) from error
+        return {"agentes": self._como_quedan(proyecto)}
+
+    def _puerta_de(self, estado):
+        suya = reglas.Controles(self._buscar(estado["proyecto"]), self.configuracion, claude=self.herramienta.claude).puerta(estado["repo"])
+        return suya if suya.activa else None
+
+    def _al_acabar_de_fusionar(self, estado):
+        """Avisa y, si ha entrado, deja hecho lo que la persona haría después: conservar el informe y marcar la tarea."""
+        proyecto = self._buscar(estado["proyecto"])
+        titulo = (informe.leer_apunte(self.configuracion.datos, estado["agente"]) or {}).get("tarea") or estado["rama"]
+        self.avisos.de_fusion(estado, titulo)
+        if estado["paso"] != fusion.FUSIONADA:
+            return None
+        try:
+            self._conservar(proyecto, self._agente(proyecto, estado["agente"]))
+        except Fallo as fallo:
+            print(t("managents: fusionado, pero sin conservar el informe del agente {id}: {error}", id=estado["agente"], error=fallo), file=sys.stderr)
+        suyas = [tarea for tarea in self._tareas(proyecto) if agentes.rama_de_tarea(tarea.texto) == estado["rama"]]
+        if any(tarea.hecha for tarea in suyas):
+            return None
+        try:  # si se cambió o se quitó mientras tanto, no se adivina cuál era
+            (suya,) = suyas
+            boveda.marcar_tarea(proyecto.notas / "Tareas.md", suya.linea, suya.texto, True)
+        except (ValueError, OSError, boveda.TareaNoEncontrada):
+            return t("No se ha podido marcar su tarea en la bóveda: márcala tú.")
+        return None
+
+    def _para_aprobar(self, proyecto, identificador, rama):
+        """Lo que necesita el botón de «Cambios»: si se puede, por qué no, y qué va a pasar."""
+        agente = next((uno for uno in self._agentes(proyecto) if uno["id"] == identificador), None)
+        if agente is None:
+            return None
+        motivo = self._por_que_no_se_aprueba(agente, rama)
+        remoto = self.operador.ejecutar(["git", "remote", "get-url", "origin"], directorio=proyecto.ruta)
+        return {
+            "proyecto": proyecto.nombre,
+            "id": identificador,
+            "puede": motivo is None,
+            "porque": motivo,
+            "github": remoto.codigo == 0 and "github.com" in remoto.salida,
+            "ci": bool(rama.punta) and self.fusiones.hay_flujos(proyecto.ruta, rama.punta),
+            "estado": self.fusiones.para_la_pagina(identificador),
+        }
+
     # ---- Los cambios de su rama ----
 
     def cambios(self, nombre, identificador=None, fichero=None):
         """Los ficheros que cambió un agente en su rama, por su id o por su informe guardado. Sin comparación posible,
-        `base` y `punta` son None y `aviso` dice por qué."""
+        `base` y `punta` son None y `aviso` dice por qué. De un agente de la lista, además, si se puede aprobar."""
         proyecto = self._buscar(nombre)
         rama = self._que_comparar(proyecto, identificador, fichero)
+        leidos = self._leer_cambios(proyecto, rama)
+        se_puede = None if identificador is None or leidos["aviso"] else self._para_aprobar(proyecto, identificador, rama)
+        return {**leidos, "aprobar": se_puede}
+
+    @staticmethod
+    def _leer_cambios(proyecto, rama):
         de_git, total, aviso = [], 0, None
         if not rama.punta:
             aviso = rama.fallo or t(
@@ -1234,14 +1333,15 @@ class Panel:
     def cambios_de_fichero(self, nombre, ruta, base, punta, identificador=None, fichero=None):
         """Las líneas de uno de esos ficheros. A git solo van la ruta y los commits que salen de `cambios`: los que
         llegan de fuera se comparan con ellos."""
-        todos = self.cambios(nombre, identificador, fichero)
+        proyecto = self._buscar(nombre)
+        todos = self._leer_cambios(proyecto, self._que_comparar(proyecto, identificador, fichero))
         if not todos["punta"] or (todos["base"], todos["punta"]) != (base, punta):
             raise Fallo(409, t("La rama del agente ha cambiado: vuelve a abrir sus cambios."))
         de_este = next((uno for uno in todos["ficheros"] if uno["ruta"] == ruta), None)
         if de_este is None:
             raise Fallo(404, t("El agente no cambió ese fichero."))
         try:
-            cambio = cambios.de_fichero(self._buscar(nombre).ruta, todos["base"], todos["punta"], ruta, de_este["antes"])
+            cambio = cambios.de_fichero(proyecto.ruta, todos["base"], todos["punta"], ruta, de_este["antes"])
         except cambios.Fallo as fallo:
             raise Fallo(500, t("No se pudo preguntar a git: {fallo}.", fallo=fallo)) from fallo
         return {
@@ -1515,7 +1615,7 @@ class Manejador(BaseHTTPRequestHandler):
                 return panel.lanzar_agente(
                     proyecto, _campo(datos, "linea", int), _campo(datos, "texto", str), modelo=modelo, herramienta=herramienta
                 )
-            return panel.actuar_sobre_agente(proyecto, _campo(datos, "id", str), datos["accion"])
+            return panel.actuar_sobre_agente(proyecto, _campo(datos, "id", str), datos["accion"], datos.get("commit"))
         raise Fallo(404, t("No existe."))
 
     @staticmethod
@@ -1702,6 +1802,7 @@ def _servir(opciones, configuracion, claude, detectadas, al_salir=None):
     panel.precalentar()
     if not opciones.demo:  # los agentes y las sesiones de la demostración son inventados
         panel.empezar_a_avisar(avisos.Escritorio.del_sistema())
+    panel.fusiones.arrancar()  # las que quedaron a medias; después, para que su final se avise
     direccion = f"http://127.0.0.1:{servidor.server_address[1]}/#t={token}"
     print(t("ManAgents en marcha. Ábrelo con este enlace (vale hasta que lo pares con Ctrl+C):\n\n  {direccion}\n", direccion=direccion), flush=True)
     if not (opciones.no_abrir or opciones.escritorio):

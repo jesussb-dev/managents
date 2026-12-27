@@ -176,6 +176,8 @@ terminal, donde B se los rechaza al agente. La ventana da las órdenes de desact
 - El agente usa la misma cuenta del sistema y de GitHub que la persona. B vigila los caminos conocidos
   para apagar los controles, no todos los posibles. Cerrarlo del todo pide otro usuario del sistema y un
   token sin permisos de administración, que queda fuera de este diseño.
+- Por lo mismo, no se puede asegurar que «Aprobar y fusionar» lo haya pulsado la persona: un agente que consiguiera la
+  llave del panel podría pedirlo. Las pruebas se le exigirían igual.
 - Un patrón ve la forma que busca, no la intención: el mismo error escrito de otro modo pasa.
 - El guardián mira cada línea de terminal por separado y no sigue valores: no ve lo que un shell ejecuta desde una
   variable (`x='…'; bash -c "$x"`) ni desde un fichero (`echo '…' > f; bash f`). Es a propósito: en 12 415 órdenes

@@ -6,7 +6,7 @@
 
 import { h, svg, icono, enLinea, markdown, elementosDeLista, separarTitulo, entradasDeRegistro } from './md.js';
 import { IDIOMA, IDIOMAS, REGION, CAMPOS_DE_BITACORA, ENCARGOS, t, enTrozos, plural, cifra as conMiles, enMiles, elContexto, dichoDelContexto, enDolares, aLaHora } from './idioma.js';
-import { pintarCambios, resumenDeCambios } from './cambios.js';
+import { fusionEnCurso, pintarCambios, pintarFusion, resumenDeCambios } from './cambios.js';
 import { crearEscena, colorDeProyecto } from './escena.js';
 import { crearModoSesion } from './sesion.js';
 import { tamanoDelHueco } from './terminal.js';
@@ -797,7 +797,7 @@ async function vigilar() {
   if (!d || document.hidden) return;
   const nombre = encodeURIComponent(d.nombre);
   const tocaAgentes = d.existe && (estado.agentes === null || dialogo.open || turnosSinAgentes >= 4
-    || estado.agentes.some((agente) => agente.vivo));
+    || estado.agentes.some((agente) => agente.vivo || fusionEnCurso(agente.fusion)));
   turnosSinAgentes = tocaAgentes ? 0 : turnosSinAgentes + 1;
   try {
     const [servicios, agentes] = await Promise.all([
@@ -850,7 +850,7 @@ async function accionar(servicio, accion) {
 // El registro de un servicio o de una sesión en segundo plano, en la misma ventana.
 function abrirRegistro({ titulo, pie, url, informe = false, agente = false, cambios = false, nav = null }) {
   // De los cambios se recuerda lo abierto y lo ya leído, que entre los mismos commits no cambia.
-  estado.registro = { url, informe, agente, pie, cambios: cambios && { abiertos: null, leidos: new Map() } };
+  estado.registro = { url, informe, agente, pie, cambios: cambios && { abiertos: null, leidos: new Map(), confirmando: null, ocupado: false, fallo: null } };
   const desdeNav = navRegistro.contains(document.activeElement);
   tituloRegistro.textContent = titulo;
   pieRegistro.textContent = pie;
@@ -891,7 +891,9 @@ function ponerInforme(datos) {
 async function ponerCambios(datos) {
   const registro = estado.registro;
   const { url, cambios } = registro;
-  const texto = JSON.stringify(datos);
+  // Lo que se confirma es el commit que se está viendo: si la rama cambia, se vuelve a preguntar.
+  const confirmando = cambios.confirmando !== null && cambios.confirmando === datos.punta;
+  const texto = JSON.stringify([datos, confirmando, cambios.ocupado, cambios.fallo]);
   if (cuerpoInforme.dataset.texto === texto) return;
   cambios.abiertos ??= new Set(datos.ficheros.slice(0, 1).map(({ ruta }) => ruta));
   const leer = (ruta) => {
@@ -906,13 +908,35 @@ async function ponerCambios(datos) {
   await Promise.allSettled(datos.ficheros.filter(({ ruta }) => cambios.abiertos.has(ruta)).map(({ ruta }) => leer(ruta)));
   if (estado.registro !== registro) return;
   pieRegistro.textContent = resumenDeCambios(datos);
+  const alPreguntar = async (si) => {
+    cambios.confirmando = si ? datos.punta : null;
+    cambios.fallo = null;
+    await ponerCambios(datos);
+    cuerpoInforme.querySelector(`[data-foco="${si ? 'si-aprobar' : 'aprobar'}"]`)?.focus();
+  };
+  const alAprobar = async () => {
+    if (cambios.ocupado) return;
+    cambios.ocupado = true;
+    await ponerCambios(datos);
+    try {
+      await aprobarTrabajo(datos.aprobar, datos.punta);
+    } catch (error) {
+      if (error instanceof SinLlave) fallo(error);
+      cambios.fallo = error.message; // el aviso de abajo queda detrás de esta ventana
+    }
+    cambios.ocupado = false;
+    cambios.confirmando = null;
+    vigilar();
+  };
   const foco = cuerpoInforme.contains(document.activeElement) && document.activeElement.dataset.foco;
   // Lo que se ve arriba del todo, y a qué altura: ahí tiene que seguir.
   const alto = (nodo) => nodo.getBoundingClientRect();
   const visto = cuerpoInforme.scrollTop > 0 && [...cuerpoInforme.querySelectorAll('.cambio')].find((fila) => alto(fila).bottom > alto(cuerpoInforme).top);
   const [ruta, altura] = visto ? [visto.dataset.ruta, alto(visto).top] : [];
   cuerpoInforme.dataset.texto = texto;
-  cuerpoInforme.replaceChildren(...pintarCambios(datos, { leer, abiertos: cambios.abiertos }));
+  cuerpoInforme.replaceChildren(...pintarCambios(datos, {
+    leer, abiertos: cambios.abiertos, confirmando, ocupado: cambios.ocupado, fallo: cambios.fallo, alPreguntar, alAprobar,
+  }));
   if (foco) cuerpoInforme.querySelector(`[data-foco="${foco}"]`)?.focus({ preventScroll: true });
   const ahora = visto && [...cuerpoInforme.querySelectorAll('.cambio')].find((fila) => fila.dataset.ruta === ruta);
   cuerpoInforme.scrollTop = 0;
@@ -1062,6 +1086,13 @@ function filaDeAgente(agente) {
         'data-foco': `pedir-borrar-${agente.id}`,
         on: { click: () => pedirBorrarAgente(agente) },
       }, icono(PAPELERA, 14))),
+    agente.fusion && h('div', { clase: 'mt-2.5 grid gap-1.5 rounded-lg border border-niebla/20 px-3 py-2' },
+      pintarFusion(agente.fusion),
+      agente.fusion.paso === 'fallida' && h('button', {
+        clase: `${BOTON} justify-self-start disabled:cursor-wait disabled:opacity-50`, type: 'button', disabled: ocupado,
+        'data-foco': `reintentar-${agente.id}`,
+        on: { click: () => reintentarFusion(agente) },
+      }, t('Volver a intentarlo'))),
     h('div', { clase: 'mt-3 grid grid-cols-2 gap-2' }, acciones),
     estado.borrandoAgente === agente.id && confirmarBorrado({
       clase: 'mt-3',
@@ -1246,7 +1277,29 @@ function ponerAgentes(datos) {
   const sinSuInforme = antes === null
     && (estado.detalle?.tareas || []).some((tarea) => tarea.revisar && !tarea.informe && !tarea.borrador)
     && datos.agentes.some((agente) => agente.auto && agente.estado !== 'trabajando');
-  if (acabo || sinSuInforme) cargar().catch(fallo);
+  // Al fusionarse un trabajo se marca su tarea y se conserva su informe.
+  const fusiono = (antes || []).some((previo) => fusionEnCurso(previo.fusion)
+    && datos.agentes.some((agente) => agente.id === previo.id && agente.fusion?.paso === 'fusionada'));
+  if (acabo || fusiono || sinSuInforme) cargar().catch(fallo);
+}
+
+// La persona da por bueno ese commit. Lo que tarda (la CI) lo lleva el servidor, que avisa al acabar.
+async function aprobarTrabajo({ proyecto, id }, commit) {
+  const datos = await api('/api/agente', { proyecto, accion: 'fusionar', id, commit });
+  if (estado.elegido === proyecto) ponerAgentes({ agentes: datos.agentes, tope: estado.tope });
+  avisar(t('Aprobado. Te aviso cuando se fusione, o si no se puede.'));
+}
+
+async function reintentarFusion(agente) {
+  const proyecto = estado.elegido;
+  const clave = `${proyecto}/agente/${agente.id}`;
+  if (estado.ocupados.has(clave)) return;
+  estado.ocupados.add(clave);
+  pintarAgentes();
+  await aprobarTrabajo({ proyecto, id: agente.id }, agente.fusion.commit).catch(fallo);
+  estado.ocupados.delete(clave);
+  if (estado.elegido === proyecto) pintarAgentes();
+  vigilar();
 }
 
 async function accionarAgente(agente, accion) {

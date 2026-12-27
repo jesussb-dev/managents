@@ -151,7 +151,8 @@ Pour en utiliser un :
 
 2. **Appuyez sur « Launch agent »** sur cette tâche et choisissez le modèle.
 3. **Lisez son rapport** quand il a fini. La tâche sera passée de `#auto` à `#revisar` (à relire).
-4. **Relisez sa branche** dans « Changes », à côté du rapport, et fusionnez-la vous-même, si elle vous convainc.
+4. **Relisez sa branche** dans « Changes », à côté du rapport, et appuyez sur « Approve and merge », si elle vous convainc :
+   elle fusionne d'elle-même quand la CI passe, et vous êtes prévenu si elle ne passe pas.
 
 Avec Claude Code, ouvrez d'abord `claude` une fois dans le dossier du projet et une fois dans celui du
 coffre, et acceptez l'avis de confiance : sans cela, il refuse de lancer l'agent.

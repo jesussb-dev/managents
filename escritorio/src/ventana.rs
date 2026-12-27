@@ -96,7 +96,7 @@ pub enum Accion {
         que: &'static str,
     },
     LeerServicio(String),
-    /// Adjuntar, parar, conservar o borrar un agente.
+    /// Adjuntar, parar, conservar, borrar un agente o volver a intentar su fusión.
     MandarAlAgente {
         id: String,
         que: &'static str,
@@ -119,6 +119,8 @@ pub enum Accion {
     /// El informe de la tarea por revisar de esa línea.
     LeerInformeDe(u32),
     InformesGuardados,
+    /// Algo acaba de cambiar en los agentes: se pregunta ya.
+    Vigilar,
     /// Una dirección, en el navegador.
     AbrirEnlace(String),
     Idioma(String),
@@ -953,6 +955,7 @@ impl Panel {
             Accion::MandarAlAgente { id, que } => self.mandar_al_agente(id, que),
             Accion::LeerAgente { id, que } => self.leer_agente(&id, que),
             Accion::PreguntarPorAgente(id) => self.preguntar_por_agente(id),
+            Accion::Vigilar => self.vigilar(),
             Accion::VerAnteriores => {
                 let todos = self.marcha.borrow().anteriores;
                 self.marcha.borrow_mut().anteriores = !todos;

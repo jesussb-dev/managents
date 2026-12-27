@@ -66,6 +66,7 @@ Cambia a propósito:
 - [x] Uno por tarea: «Lanzando…» y cómo va su agente en lugar del botón, hasta que se borra
 - [x] Informes: borrador, conservar, guardados con su registro, marcas ✓ ✗ —
 - [x] Los cambios de la rama de un agente, junto a su informe
+- [x] Aprobar y fusionar su trabajo: confirmarlo, cómo va, su PR, por qué se paró y volver a intentarlo
 - [x] Avisos de escritorio: encenderlos y apagarlos, y no avisar de la sesión que se tiene delante; «Abrir» trae la aplicación a ella
 - [x] Vigilancia solo con la ventana a la vista, más deprisa si algo cambia
 - [x] Español e inglés, sin cerrar sesiones al cambiar

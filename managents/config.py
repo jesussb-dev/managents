@@ -4,7 +4,7 @@ import json
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-from managents import servicios
+from managents import editor, servicios
 from managents.boveda import TOPE_RESUMEN, leer, leer_cabecera
 from managents.idioma import t
 
@@ -28,6 +28,9 @@ class Configuracion:
     papelera: Path = Path.home() / ".local" / "share" / "Trash"  # la del sistema: ahí van los proyectos borrados
     # Orden que abre la terminal; detrás se añade la orden de `claude`. `{dir}` es el proyecto.
     terminal: list = field(default_factory=lambda: ["konsole", "--separate", "--workdir", "{dir}", "-e"])
+    # Con qué se abren las notas: un enlace ("vscode://file{ruta}") o una orden (["kate", "{ruta}"]). None: Obsidian, si
+    # está cuando se arranca (`editor.detectar`).
+    editor: str | list | None = None
     aviso_contexto: int = 150_000
     tope_resumen: int = TOPE_RESUMEN
     # Qué se puede arrancar en cada proyecto: nombre → lista de `servicios.Servicio`.
@@ -97,6 +100,11 @@ def cargar(ruta=RUTA):
         try:
             datos["servicios"] = servicios.definir(datos["servicios"])
         except servicios.DefinicionInvalida as error:
+            raise ConfiguracionInvalida(f"{ruta}: {error}") from error
+    if "editor" in datos:
+        try:
+            datos["editor"] = editor.definir(datos["editor"])
+        except editor.Invalido as error:
             raise ConfiguracionInvalida(f"{ruta}: {error}") from error
     return Configuracion(**datos)
 

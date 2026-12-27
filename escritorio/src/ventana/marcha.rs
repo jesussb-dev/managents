@@ -198,6 +198,9 @@ impl Panel {
         let panel = self.clone();
         glib::spawn_future_local(async move {
             let mut cuerpo = json!({ "proyecto": proyecto, "accion": que, "id": id });
+            if que == "adjuntar" {
+                cuerpo["fuera"] = json!(true); // aquí, todavía en la terminal externa
+            }
             if que == "fusionar" {
                 cuerpo["commit"] = json!(aprobado); // el mismo: no hay que volver a aprobarlo
             }

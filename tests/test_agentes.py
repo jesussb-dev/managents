@@ -383,6 +383,40 @@ class Tope(unittest.TestCase):
         self.assertEqual(orden[corte + 1 :], ["/bin/claude", "stop", ID])
 
 
+class RenovarElTope(Base):
+    RENOVAR = ["systemctl", "--user", "restart", f"managents-tope-{ID}.timer"]
+
+    def ordenes(self):
+        return [paso["orden"] for paso in self.maquina.ordenes]
+
+    def test_poner_el_tope_a_quien_ya_lo_tiene_lo_empieza_de_nuevo(self):
+        self.agentes.poner_tope(ID, 30)
+        self.assertEqual(self.ordenes(), [self.RENOVAR])
+
+    def test_a_quien_ya_no_lo_tiene_se_le_pone_uno(self):
+        self.maquina.responder(["systemctl"], servicios.Resultado(5, "", "Unit not found.\n"))
+        self.agentes.poner_tope(ID, 5)
+        self.assertEqual(self.ordenes(), [self.RENOVAR, agentes.orden_de_tope(ID, 5, "claude", "/usr/bin")])
+
+    def test_si_no_se_puede_poner_se_dice_por_que(self):
+        self.maquina.responder(["systemctl"], servicios.Resultado(1, "", "sin systemd\n"))
+        self.maquina.responder(["systemd-run"], servicios.Resultado(1, "", "Failed to connect to bus\n"))
+        with self.assertRaises(agentes.Fallo) as error:
+            self.agentes.poner_tope(ID, 30)
+        self.assertIn("Failed to connect to bus", str(error.exception))
+
+    def test_renovar_no_crea_el_que_ya_no_existe(self):
+        self.maquina.responder(["systemctl"], servicios.Resultado(5, "", "Unit not found.\n"))
+        self.agentes.renovar_tope(ID)
+        self.assertEqual(self.ordenes(), [self.RENOVAR])
+
+    def test_un_identificador_que_no_lo_parece_no_llega_a_systemd(self):
+        for hacer in (lambda: self.agentes.poner_tope("--all", 30), lambda: self.agentes.renovar_tope("--all")):
+            with self.assertRaises(agentes.Fallo):
+                hacer()
+        self.assertEqual(self.ordenes(), [])
+
+
 class Lista(Base):
     def listar(self, *sesiones):
         # Las carpetas de ejemplo («/repo/…») pasan a ser las del repo de la prueba.
@@ -425,6 +459,7 @@ class Lista(Base):
                 "desde": "2026-11-12T21:58:57.284Z",
                 "rama": "worktree-auto-anadir-prueba-de-la-cola",
                 "sesion": SESION,
+                "quieto": False,
             },
         )
         self.assertEqual(
@@ -447,6 +482,10 @@ class Lista(Base):
         # Durante el primer segundo claude la da por «working» sin haber apuntado aún su proceso.
         (nueva,) = self.listar(sesion(state="working", status=None, pid=None))
         self.assertEqual((nueva["estado"], nueva["vivo"]), ("trabajando", True))
+
+    def test_dice_si_esta_quieta_aunque_claude_la_de_por_trabajando(self):
+        (despertada,) = self.listar(sesion(state="working", status="idle"))
+        self.assertEqual((despertada["estado"], despertada["quieto"]), ("trabajando", True))
 
     def test_las_mas_recientes_van_primero(self):
         vieja = sesion(id="aaaaaaaa", startedAt=1794000000000)

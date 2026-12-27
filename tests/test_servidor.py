@@ -74,6 +74,7 @@ class Espia(terminales.Terminales):
                 "orden": orden,
                 "sesion": sesion,
                 "entorno": mas.get("entorno"),
+                "agente": mas.get("agente"),
             }
         )
         time.sleep(self.pausa)
@@ -1811,10 +1812,130 @@ class Agentes(ConServidor):
         self.assertEqual(self.maquina.lanzadas(["claude", "stop"]), [])
         self.assertEqual(self.lanzamientos, [])
 
-    def test_adjuntar_abre_la_sesion_en_una_terminal(self):
-        estado, _ = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "adjuntar", "id": self.CORTO})
+    # ---- Adjuntar ----
+
+    RENOVAR = ["systemctl", "--user", "restart", "managents-tope-cb35fa6e.timer"]
+
+    def adjuntar(self, **mas):
+        return self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "adjuntar", "id": self.CORTO, **mas})
+
+    def renovaciones(self):
+        return len(self.maquina.lanzadas(self.RENOVAR))
+
+    def test_adjuntar_abre_la_sesion_en_una_pestana_con_el_nombre_de_la_tarea(self):
+        estado, datos = self.adjuntar()
         self.assertEqual(estado, 200)
+        (pedida,) = self.abiertas.pedidas
+        self.assertEqual(
+            (pedida["proyecto"], pedida["titulo"], pedida["orden"], pedida["sesion"], pedida["agente"]),
+            ("Demo", "Tercera, para el agente", ["claude", "attach", self.CORTO], ID, self.CORTO),
+        )
+        self.assertNotIn("CLAUDECODE", pedida["entorno"])
+        self.assertEqual((datos["terminal"]["agente"], datos["terminal"]["viva"]), (self.CORTO, True))
+        self.assertEqual(self.lanzamientos, [])
+
+    def test_adjuntar_fuera_la_abre_en_la_terminal_externa(self):
+        self.assertEqual(self.adjuntar(fuera=True), (200, {"abierta": True}))
         self.assertEqual(self.lanzamientos, [(self.repo, ["claude", "attach", self.CORTO])])
+        self.assertEqual((self.abiertas.pedidas, self.renovaciones()), ([], 1))
+
+    def test_adjuntar_dos_veces_a_la_vez_abre_una_sola_pestana(self):
+        self.abiertas.pausa = 0.2
+        respuestas = []
+        hilos = [threading.Thread(target=lambda: respuestas.append(self.adjuntar())) for _ in range(2)]
+        for hilo in hilos:
+            hilo.start()
+        for hilo in hilos:
+            hilo.join(10)
+        (una, otra) = respuestas
+        self.assertEqual((una[0], otra[0], una[1]["terminal"]["id"]), (200, 200, otra[1]["terminal"]["id"]))
+        self.assertEqual(len(self.abiertas.pedidas), 1)
+
+    def test_con_la_pestana_abierta_se_renueva_el_tope_y_al_cerrarla_una_ultima_vez(self):
+        terminal = self.adjuntar()[1]["terminal"]["id"]
+        self.assertEqual(self.renovaciones(), 1)
+        self.panel.adjuntados.paso()
+        self.assertEqual(self.renovaciones(), 2)
+        self.assertEqual(self.pedir("POST", "/api/terminal", {"id": terminal, "accion": "cerrar"})[0], 200)
+        self.assertEqual(self.renovaciones(), 3)
+        self.panel.adjuntados.paso()
+        self.assertEqual(self.renovaciones(), 3)
+        self.assertEqual(self.maquina.lanzadas(["claude", "stop"]), [])
+        self.assertEqual(self.maquina.lanzadas(["systemd-run"]), [])
+
+    def test_sin_poder_poner_el_tope_no_se_abre_y_se_dice_por_que(self):
+        self.maquina.responder(["systemctl"], servicios.Resultado(5, "", "Unit not found.\n"))
+        self.maquina.responder(["systemd-run"], servicios.Resultado(1, "", "sin bus\n"))
+        for fuera in (False, True):
+            estado, datos = self.adjuntar(fuera=fuera)
+            self.assertEqual(estado, 500)
+            self.assertIn("sin bus", datos["error"])
+        self.assertEqual((self.abiertas.pedidas, self.lanzamientos), ([], []))
+
+    def test_si_la_terminal_no_se_abre_se_dice(self):
+        with mock.patch.object(self.abiertas, "abrir", side_effect=OSError(24, "Too many open files")):
+            estado, datos = self.adjuntar()
+        self.assertEqual(estado, 500)
+        self.assertIn("No se pudo abrir la terminal", datos["error"])
+
+    def test_una_sesion_de_la_persona_se_adjunta_sin_ponerle_tope(self):
+        self.hay(self.sesion(name="Errores backend", cwd=str(self.repo)))
+        estado, datos = self.adjuntar()
+        self.assertEqual((estado, datos["terminal"]["titulo"]), (200, "Errores backend"))
+        self.panel.adjuntados.paso()
+        self.panel.cerrar_terminal(datos["terminal"]["id"])
+        self.assertEqual(self.maquina.lanzadas(["systemctl"]) + self.maquina.lanzadas(["systemd-run"]), [])
+
+    def test_tras_pararlo_cerrar_su_pestana_no_le_vuelve_a_poner_tope(self):
+        terminal = self.adjuntar()[1]["terminal"]["id"]
+        self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})
+        self.maquina.responder(["systemctl"], servicios.Resultado(5, "", "Unit not found.\n"))
+        self.panel.adjuntados.paso()
+        self.assertEqual(self.pedir("POST", "/api/terminal", {"id": terminal, "accion": "cerrar"})[0], 200)
+        self.assertEqual(self.maquina.lanzadas(["systemd-run"]), [])
+
+    def test_no_se_borra_con_su_pestana_abierta(self):
+        self.hay(self.sesion(state="done", status="idle"))
+        terminal = self.adjuntar()[1]["terminal"]["id"]
+        borrar = {"proyecto": "Demo", "accion": "borrar", "id": self.CORTO}
+        estado, datos = self.pedir("POST", "/api/agente", borrar)
+        self.assertEqual(estado, 409)
+        self.assertIn("pestaña", datos["error"])
+        self.assertEqual(self.maquina.lanzadas(["claude", "rm"]), [])
+        self.panel.cerrar_terminal(terminal)
+        self.assertEqual(self.pedir("POST", "/api/agente", borrar)[0], 200)
+
+    def test_su_pestana_ensena_el_contexto_de_su_transcripcion(self):
+        turno = {"type": "assistant", "isSidechain": False, "gitBranch": "worktree-auto-x",
+                 "message": {"model": "claude-haiku-5-5", "usage": {"input_tokens": 1000, "cache_read_input_tokens": 41000}}}
+        self.acabado(turno)
+        terminal = self.adjuntar()[1]["terminal"]["id"]
+        resumen = self.abiertas._abiertas[terminal].vivo
+        self.assertEqual((resumen["contexto"], resumen["modelo"], resumen["sesion"]), (42000, "Haiku 5.5", OTRO_ID))
+
+    def test_no_avisa_de_un_agente_si_se_esta_mirando_su_pestana(self):
+        puestos = []
+        self.panel.avisos = mock.Mock(wraps=self.panel.avisos)
+        self.panel.avisos.de_agente = lambda proyecto, agente, terminal=None: puestos.append(terminal)
+        avisar = self.panel.vigia_de_agentes._avisar
+        avisar("Demo", {"id": self.CORTO, "sesion": ID})
+        terminal = self.adjuntar()[1]["terminal"]["id"]
+        avisar("Demo", {"id": self.CORTO, "sesion": ID})
+        self.assertEqual(puestos, [None, terminal])
+
+    def test_uno_despertado_que_sigue_quieto_espera_una_respuesta(self):
+        # Parado cuando esperaba y vuelto a abrir: Claude Code 2.1.358 lo da por «working» hasta que se le contesta.
+        def estado(**cambios):
+            self.hay(self.sesion(sessionId=OTRO_ID, **cambios))
+            (agente,) = self.pedir("GET", "/api/agentes?nombre=Demo")[1]["agentes"]
+            self.assertNotIn("quieto", agente)
+            return agente["estado"]
+
+        self.acabado(*self.PRUEBAS, self.FIN, estado="working")
+        self.assertEqual(estado(status="idle"), "esperando")
+        self.assertEqual(estado(status="busy"), "trabajando")
+        self.transcripcion.write_text("".join(json.dumps(e) + "\n" for e in self.PRUEBAS), encoding="utf-8")
+        self.assertEqual(estado(status="idle"), "trabajando")  # quieto a medio turno: una orden en segundo plano
 
     def test_una_accion_desconocida_da_400(self):
         estado, datos = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "mezclar", "id": self.CORTO})

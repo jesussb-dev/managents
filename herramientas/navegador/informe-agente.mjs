@@ -84,8 +84,8 @@ if (verInforme) {
   await c.evaluar(`document.querySelector('dialog[open]').close()`);
 }
 
-// 6. «Adjuntar» abre `claude attach <id>` (con APUNTAR_TERMINAL, se apunta en fuera.log)
-await c.clic('[data-foco^="adjuntar-"]');
+// 6. El botón de Konsole junto a «Adjuntar» abre `claude attach <id>` (con APUNTAR_TERMINAL, se apunta en fuera.log)
+await c.clic('[data-foco^="adjuntar-fuera-"]');
 await c.dormir(2500);
 paso(`fuera.log: ${(() => { try { return readFileSync(`${P}/datos/fuera.log`, 'utf8').trim(); } catch { return '(vacío)'; } })()}`);
 paso(`consola: ${c.consola.filter((l) => !l.includes('[verbose')).join(' ¦ ') || '(nada)'}`);

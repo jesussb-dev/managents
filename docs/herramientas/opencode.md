@@ -145,7 +145,7 @@ y la rama en el mismo sitio que los de Claude Code. Las reglas, el informe y el 
   pone `journal_mode` antes que `busy_timeout` y no espera. La unidad lo vuelve a intentar, hasta cinco veces y
   solo si la sesión no había empezado (`CON_REINTENTO`). Se vio una vez al lanzar dos agentes seguidos.
 - No existe el estado «esperando respuesta»: con `--auto` no pregunta nada.
-- «Adjuntar» abre su sesión solo cuando ha terminado.
+- «Adjuntar» abre su sesión solo cuando ha terminado, en una pestaña del panel y sin «En vivo».
 
 ### Qué puede tocar
 

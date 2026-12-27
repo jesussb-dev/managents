@@ -90,6 +90,12 @@ class ClaudeCode:
     def orden_de_adjuntar(self, identificador):
         return agentes.orden_de_adjuntar(identificador, claude=self.claude)
 
+    def poner_tope(self, identificador, minutos):
+        self.encargado.poner_tope(identificador, minutos)
+
+    def renovar_tope(self, identificador):
+        self.encargado.renovar_tope(identificador)
+
     def opciones_de_modelo(self, configuracion):
         return agentes.opciones_de_modelo(configuracion)
 

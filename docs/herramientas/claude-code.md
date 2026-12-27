@@ -104,6 +104,10 @@ systemd ejecuta `claude stop <id>` al cumplirse el tope.
   ManAgents los descarta solo si están también en otra rama y no quedan cambios sin commit.
 - **Servicio de fondo.** `stop` y `rm` pueden necesitarlo y no lo arrancan. Si falta, lo arranca ManAgents.
 
+- **Adjuntar.** Cerrar la terminal de `claude attach`, o pulsar Ctrl+Z, deja la sesión en marcha. `claude stop` desde fuera
+  la acaba con código 0. Una que se paró esperando una respuesta (`blocked`) sale como `working` con `status: idle` al
+  adjuntarla, hasta que se le contesta; una acabada sigue en `done` (visto en la 2.1.358).
+
 ## Sin comprobar
 
 - Que el porcentaje de cuota que llega al acabar un turno incluya ya ese turno.

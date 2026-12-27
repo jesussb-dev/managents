@@ -59,12 +59,13 @@ class Terminada(Exception):
 
 
 class _Terminal:
-    def __init__(self, proyecto, titulo, sesion, proceso, maestro, filas, columnas, herramienta=None):
+    def __init__(self, proyecto, titulo, sesion, proceso, maestro, filas, columnas, herramienta=None, agente=None):
         self.id = secrets.token_urlsafe(12)
         self.proyecto = proyecto
         self.titulo = titulo
         self.sesion = sesion
         self.herramienta = herramienta  # de qué herramienta es la sesión: la franja de cuota la sigue
+        self.agente = agente  # el que hay dentro, si sigue por su cuenta al cerrarla (`claude attach`)
         self.proceso = proceso
         self.maestro = maestro  # None cuando ya se ha cerrado
         self.uso = threading.Lock()  # quien escribe en el maestro, lo redimensiona o lo cierra
@@ -97,6 +98,7 @@ class _Terminal:
             "sesion": self.sesion,
             "titulo": self.titulo,
             "herramienta": self.herramienta,
+            "agente": self.agente,
             "viva": self.viva,
             "codigo": self.codigo,
             "filas": self.filas,
@@ -150,7 +152,7 @@ class Terminales:
         with self._cerrojo:
             return len(self._colas)
 
-    def abrir(self, proyecto, titulo, directorio, orden, sesion=None, filas=None, columnas=None, entorno=None, herramienta=None):
+    def abrir(self, proyecto, titulo, directorio, orden, sesion=None, filas=None, columnas=None, entorno=None, herramienta=None, agente=None):
         """Abre la orden en una pseudoterminal. Sin `entorno`, hereda el de ManAgents.
 
         Sin `filas` ni `columnas`, nace con el último tamaño recordado del hueco de la página.
@@ -175,7 +177,7 @@ class Terminales:
             raise
         finally:
             os.close(esclavo)
-        terminal = _Terminal(proyecto, titulo, sesion, proceso, maestro, filas, columnas, herramienta)
+        terminal = _Terminal(proyecto, titulo, sesion, proceso, maestro, filas, columnas, herramienta, agente)
         with self._cerrojo:
             self._abiertas[terminal.id] = terminal
             descripcion = terminal.descripcion()
@@ -233,6 +235,14 @@ class Terminales:
         with self._cerrojo:
             for terminal in self._abiertas.values():
                 if terminal.viva and terminal.sesion == sesion:
+                    return terminal.descripcion()
+        return None
+
+    def de_agente(self, agente):
+        """La terminal viva en la que está adjuntado ese agente, si la hay."""
+        with self._cerrojo:
+            for terminal in self._abiertas.values():
+                if terminal.viva and agente is not None and terminal.agente == agente:
                     return terminal.descripcion()
         return None
 

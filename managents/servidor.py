@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from managents import agentes, alta, avisos, baja, boveda, cambios, config, demo, encuentro, fusion, guardian, idioma, informe, lanzador, puerta, reglas, servicios, sesiones, terminales, vivo
+from managents import adjuntados, agentes, alta, avisos, baja, boveda, cambios, config, demo, encuentro, fusion, guardian, idioma, informe, lanzador, puerta, reglas, servicios, sesiones, terminales, vivo
 from managents.cuota import a_json as cuota_a_json
 from managents.herramientas import FalloDeHerramienta, codex_cuota, detectar
 from managents.herramientas.claude_code import ClaudeCode
@@ -145,8 +145,9 @@ class Panel:
         self.vigia_de_agentes = avisos.VigiaDeAgentes(
             lambda: [proyecto.nombre for proyecto in config.descubrir(configuracion)],
             lambda nombre: self._agentes(self._buscar(nombre)),
-            lambda nombre, agente: self.avisos.de_agente(nombre, agente),
+            lambda nombre, agente: self.avisos.de_agente(nombre, agente, (self._pestana_de(agente) or {}).get("id")),
         )
+        self.adjuntados = adjuntados.Adjuntados(lambda id: any(una["id"] == id and una["viva"] for una in self.abiertas.lista()))
         self.fusiones = fusion.Fusiones(
             configuracion.datos, lambda *orden, **mas: self.operador.ejecutar(*orden, **mas), puerta_de=self._puerta_de, al_acabar=self._al_acabar_de_fusionar)
         self._usos = {}  # herramienta → (cuándo se calculó, uso de 5 horas)
@@ -770,6 +771,7 @@ class Panel:
     def cerrar_terminal(self, identificador):
         hecho = self._con_terminal(self.abiertas.cerrar, identificador)
         self.vigia.soltar(identificador)
+        self.adjuntados.soltar(identificador)
         return hecho
 
     def parar(self):
@@ -777,6 +779,7 @@ class Panel:
         sigue por donde iba al volver a abrirlo."""
         self.fusiones.parar()
         self.vigia_de_agentes.parar()
+        self.adjuntados.parar()
         self.abiertas.cerrar_todas()
         self.vigia.parar()
         self.avisos.parar()
@@ -856,12 +859,18 @@ class Panel:
             lista.extend(suyos)
         lista.sort(key=lambda agente: agente["desde"], reverse=True)
         for agente in lista:
+            quieto = agente.pop("quieto", False)
             # Una sesión que ya había acabado su turno y se paró después (el tope llega aunque no
             # trabaje) no está «parada sin acabar»: Claude Code la da por parada igual.
             if agente["estado"] == "parado":
                 transcripcion = self._transcripcion(agente)
                 if transcripcion and transcripcion.turno_acabado:
                     agente.update(estado="terminado", sesion_parada=True)
+            # Despertada al adjuntarla: Claude Code dice que trabaja, pero está esperando a que se le conteste.
+            elif agente["estado"] == "trabajando" and quieto:
+                transcripcion = self._transcripcion(agente)
+                if transcripcion and transcripcion.turno_acabado:
+                    agente["estado"] = "esperando"
         return lista
 
     def _transcripcion(self, agente):
@@ -967,7 +976,7 @@ class Panel:
         except Fallo:
             return None
 
-    def actuar_sobre_agente(self, nombre, identificador, accion, commit=None):
+    def actuar_sobre_agente(self, nombre, identificador, accion, commit=None, fuera=False):
         if accion not in ("parar", "adjuntar", "conservar", "borrar", "fusionar"):
             raise Fallo(400, t("La acción debe ser «lanzar», «parar», «adjuntar», «conservar», «fusionar» o «borrar»."))
         proyecto = self._buscar(nombre)
@@ -987,14 +996,64 @@ class Panel:
                 momento = datetime.now().astimezone().isoformat(timespec="seconds")
                 informe.anotar_parada(self.configuracion.datos, agente["id"], momento)
                 return {"agentes": self._como_quedan(proyecto)}
-            orden = herramienta.orden_de_adjuntar(agente["id"])
+            return self._adjuntar(proyecto, agente, herramienta, fuera)
         except FalloDeHerramienta as fallo:
             if seguido:
                 self.vigia_de_agentes.seguir(seguido[0], agente["id"], seguido[1])
             if accion == "parar":
                 raise Fallo(500, t("No se pudo parar la sesión: {fallo}", fallo=fallo)) from fallo
             raise Fallo(500, t("No se pudo adjuntar la sesión: {fallo}", fallo=fallo)) from fallo
-        return self._abrir(proyecto, orden)
+
+    def _pestana_de(self, agente):
+        """La pestaña viva con ese agente dentro, si la hay. Las de OpenCode se conocen por su sesión."""
+        return self.abiertas.de_agente(agente["id"]) or (self.abiertas.de_sesion(agente["sesion"]) if agente.get("sesion") else None)
+
+    def _adjuntar(self, proyecto, agente, herramienta, fuera):
+        """Su sesión, en una pestaña del panel o, con `fuera`, en Konsole. Si ya está en una pestaña, esa.
+
+        A los que lanza ManAgents se les pone antes el tope entero: uno parado despierta sin ninguno. Con la
+        pestaña abierta se va renovando (`Adjuntados`)."""
+        orden = herramienta.orden_de_adjuntar(agente["id"])
+        sigue = hasattr(herramienta, "renovar_tope")  # el agente, al cerrar la pestaña
+        if not proyecto.existe:
+            raise Fallo(409, t("La carpeta {ruta} no existe. Corrige «ruta» en la ficha.", ruta=proyecto.ruta))
+        if sigue and agente["auto"]:
+            herramienta.poner_tope(agente["id"], self.configuracion.tope_agente)
+        if fuera:
+            return self._abrir(proyecto, orden)
+        with self._apertura:
+            abierta = self._pestana_de(agente)
+            if abierta:
+                return {"terminal": abierta}
+            try:
+                terminal = self.abiertas.abrir(
+                    proyecto.nombre,
+                    agente["tarea"] or t("Sesión en segundo plano"),
+                    proyecto.ruta,
+                    orden,
+                    sesion=agente.get("sesion"),
+                    entorno=self.herramienta.entorno_de_sesion(),
+                    herramienta=herramienta.nombre,
+                    agente=agente["id"] if sigue else None,
+                )
+            except OSError as error:
+                raise Fallo(500, t("No se pudo abrir la terminal: {error}", error=error)) from error
+        if sigue and agente["auto"]:
+            self.adjuntados.seguir(terminal["id"], lambda: herramienta.renovar_tope(agente["id"]))
+        if herramienta is self.herramienta and agente.get("sesion"):
+            # No lleva los ganchos de «En vivo»: lo que se sabe de ella sale de su transcripción.
+            raiz = Path(proyecto.ruta)
+            if agente["rama"]:
+                raiz = raiz / ".claude" / "worktrees" / agente["rama"].removeprefix("worktree-")
+            self.vigia.seguir(
+                terminal["id"],
+                self.configuracion.cache / "vivo" / f"{terminal['id']}.sin-ganchos",
+                raiz,
+                sesiones.carpeta_de_sesiones(raiz, self.configuracion.sesiones),
+                sesion=agente["sesion"],
+                aviso=self.configuracion.aviso_contexto,
+            )
+        return {"terminal": terminal}
 
     def _borrar_agente(self, proyecto, agente):
         """Quita la sesión en segundo plano, su worktree (con `claude rm`) y su conversación. Lo conservado
@@ -1004,6 +1063,8 @@ class Panel:
             raise Fallo(409, t("El agente sigue trabajando: páralo antes de borrarlo."))
         if self.fusiones.en_curso(agente["id"]):
             raise Fallo(409, t("Su trabajo se está fusionando: espera a que acabe para borrarlo."))
+        if self._pestana_de(agente):
+            raise Fallo(409, t("Su sesión está abierta en una pestaña: ciérrala antes de borrarlo."))
         herramienta = self._de_agentes(agente["herramienta"])
         de_agentes = getattr(herramienta, "sesiones_de_agentes", None)
         if de_agentes:  # que su coste quede en el libro antes de que desaparezca su conversación
@@ -1620,7 +1681,7 @@ class Manejador(BaseHTTPRequestHandler):
                 return panel.lanzar_agente(
                     proyecto, _campo(datos, "linea", int), _campo(datos, "texto", str), modelo=modelo, herramienta=herramienta
                 )
-            return panel.actuar_sobre_agente(proyecto, _campo(datos, "id", str), datos["accion"], datos.get("commit"))
+            return panel.actuar_sobre_agente(proyecto, _campo(datos, "id", str), datos["accion"], datos.get("commit"), fuera=datos.get("fuera") is True)
         raise Fallo(404, t("No existe."))
 
     @staticmethod

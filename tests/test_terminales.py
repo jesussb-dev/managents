@@ -13,7 +13,7 @@ from managents import terminales
 
 PY = sys.executable
 ID = "11111111-1111-4111-8111-111111111111"
-CLAVES = {"id", "proyecto", "sesion", "titulo", "herramienta", "viva", "codigo", "filas", "columnas"}
+CLAVES = {"id", "proyecto", "sesion", "titulo", "herramienta", "agente", "viva", "codigo", "filas", "columnas"}
 
 
 class Base(unittest.TestCase):
@@ -70,6 +70,17 @@ class Base(unittest.TestCase):
 
 
 class AbrirYRepartir(Base):
+    def test_la_de_un_agente_se_encuentra_mientras_siga_viva(self):
+        self.assertIsNone(self.abrir(["cat"])["agente"])
+        suya = self.abrir(["cat"], agente="cb35fa6e")
+        self.assertEqual((suya["agente"], self.t.de_agente("cb35fa6e")["id"]), ("cb35fa6e", suya["id"]))
+        self.assertIsNone(self.t.de_agente("dddddddd"))
+        self.assertIsNone(self.t.de_agente(None))
+        cola = self.t.suscribir()
+        self.t.escribir(suya["id"], b"\x04")
+        self.hasta_el_fin(cola)
+        self.assertIsNone(self.t.de_agente("cb35fa6e"))
+
     def test_abrir_devuelve_la_descripcion(self):
         descripcion = self.abrir(["cat"], sesion=ID, herramienta="opencode")
         self.assertEqual(set(descripcion), CLAVES)

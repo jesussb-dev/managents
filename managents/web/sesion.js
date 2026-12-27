@@ -128,7 +128,8 @@ export function crearModoSesion({
     botonCierre.hidden = !actual;
     botonCierre.className = confirmando ? CIERRE_DE_CABECERA : DE_CABECERA;
     botonCierre.replaceChildren(confirmando ? t('¿Cerrar?') : icono(ASPA, 15));
-    const rotulo = confirmando ? t('Confirmar el cierre de la sesión') : t('Cerrar la sesión');
+    const rotulo = actual && actual.datos.viva && actual.datos.agente ? t('Cerrar la pestaña: el agente sigue')
+      : confirmando ? t('Confirmar el cierre de la sesión') : t('Cerrar la sesión');
     botonCierre.title = rotulo;
     botonCierre.setAttribute('aria-label', rotulo);
   }
@@ -144,7 +145,7 @@ export function crearModoSesion({
   function pintarVivo() {
     const actual = terminales.get(activa);
     const vivo = actual ? actual.vivo : null;
-    columna.pintar(vivo);
+    columna.pintar(vivo, actual && actual.datos.agente);
     luzDeVivo.className = vivo && vivo.trabajando && actual.datos.viva ? LUZ_DE_CARA_VIVA : LUZ_DE_CARA;
     detalle.textContent = [vivo && vivo.modelo, vivo && vivo.rama && t('rama {rama}', { rama: vivo.rama })].filter(Boolean).join(' · ');
     if (!escena) return;
@@ -233,6 +234,7 @@ export function crearModoSesion({
         h('button', {
           clase: entrada.confirmando ? CIERRE_SEGURO : CIERRE, type: 'button', 'data-foco': `cerrar-${entrada.id}`,
           'aria-label': entrada.confirmando ? t('Confirmar el cierre de {titulo}', { titulo: datos.titulo }) : t('Cerrar {titulo}', { titulo: datos.titulo }),
+          title: datos.viva && datos.agente ? t('Cerrar la pestaña: el agente sigue') : null,
           on: { click: () => pedirCierre(entrada) },
         }, entrada.confirmando ? t('¿Cerrar?') : icono(ASPA, 12)));
     });
@@ -403,9 +405,10 @@ export function crearModoSesion({
     }
   }
 
-  // Cerrar una sesión viva pide dos pulsaciones: la primera cambia el aspa por «¿Cerrar?».
+  // Cerrar una sesión viva pide dos pulsaciones: la primera cambia el aspa por «¿Cerrar?». La de un agente
+  // adjuntado no: sigue por su cuenta y no se pierde nada.
   function pedirCierre(entrada) {
-    if (entrada.datos.viva && !entrada.confirmando) {
+    if (entrada.datos.viva && !entrada.datos.agente && !entrada.confirmando) {
       entrada.confirmando = setTimeout(() => { entrada.confirmando = null; pintarPestanas(); }, CONFIRMAR);
       pintarPestanas();
       return;
@@ -565,7 +568,7 @@ export function crearModoSesion({
   ensanchar(ancha);
   pintar();
   leerFlujo();
-  setInterval(() => { if (dentro && !document.hidden) columna.pintar(terminales.get(activa)?.vivo || null); }, REFRESCO);
+  setInterval(() => { if (dentro && !document.hidden) columna.pintar(terminales.get(activa)?.vivo || null, terminales.get(activa)?.datos.agente); }, REFRESCO);
 
   return {
     vista,

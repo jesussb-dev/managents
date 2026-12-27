@@ -273,7 +273,8 @@ ella. El botón de al lado la abre en la terminal externa.
 - **Parado mientras esperaba una respuesta**, al abrirlo Claude Code lo da por trabajando hasta que se le contesta. Si está
   quieto y su transcripción dice que el turno acabó, ManAgents lo enseña como «Espera una respuesta».
 - **«En vivo»** enseña lo que hay en su transcripción: contexto, modelo y skills. El agente no lleva los ganchos, así que no
-  salen los archivos que toque desde entonces: están en sus cambios.
+  salen los archivos que toque desde entonces: están en sus cambios. Con OpenCode, el contexto, el modelo y los archivos salen
+  de su base, y los dos primeros se vuelven a leer cada 5 segundos.
 - **No se borra** con su pestaña abierta.
 
 ### El informe

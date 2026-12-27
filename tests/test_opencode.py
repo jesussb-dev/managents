@@ -736,6 +736,82 @@ class ConOpenCode(ConServidor):
             [("viejo.py", "editado", 1, 8, True), ("nuevo.py", "creado", 2, 7, True), ("LEEME.md", "leido", 1, 5, True)],
         )
 
+    # ---- Adjuntar su agente ----
+
+    AGENTE, SES_DEL_AGENTE = "0a1b2c3d", "ses_delagente0000000001"
+
+    def adjuntar(self):
+        """La pestaña de un agente ya acabado, con su conversación en la base, y lo que se sigue de ella."""
+        worktree = self.repo / ".claude" / "worktrees" / "auto-la-cola"
+        worktree.mkdir(parents=True)
+        suya = self.configuracion.datos / "opencode-agentes" / self.AGENTE
+        suya.mkdir(parents=True)
+        (suya / "agente.json").write_text(json.dumps({
+            "id": self.AGENTE, "ruta": str(self.repo), "worktree": str(worktree), "rama": "worktree-auto-la-cola",
+            "nombre": "auto · Demo · La cola", "tarea": "La cola", "modelo": MODELO, "desde": 1_796_000_000,
+        }), encoding="utf-8")
+        (suya / "fin").write_text("success exited 0\n", encoding="utf-8")
+        self.maquina.responder(["systemctl", "--user", "is-active"], servicios.Resultado(3, "inactive\n", ""))
+        self.en_la_base(
+            "INSERT INTO session (id, project_id, slug, title, version, directory, time_created, time_updated) VALUES (?, 'p', 's', '', '1.19.6', ?, 1, 1)",
+            self.SES_DEL_AGENTE, str(worktree),
+        )
+        self.responde(10_100, 1)
+        with mock.patch.object(self.panel.herramienta, "listar_agentes", return_value=[]):
+            return self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "adjuntar", "id": self.AGENTE})
+
+    def en_la_base(self, orden, *valores):
+        with contextlib.closing(sqlite3.connect(self.datos_opencode / "opencode.db")) as base, base:
+            base.execute(orden, valores)
+
+    def responde(self, contexto, creado):
+        """Un turno acabado de la conversación del agente."""
+        self.en_la_base(
+            "INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)",
+            f"msg_agente{creado}", self.SES_DEL_AGENTE, creado, creado, json.dumps({**respuesta(contexto), "modelID": "big-pickle"}),
+        )
+
+    def seguida_de(self, datos):
+        return self.panel.vigia._seguidas[datos["terminal"]["id"]]
+
+    def test_la_pestana_de_su_agente_ensena_lo_que_hay_en_su_conversacion(self):
+        ruta = str(self.repo / ".claude" / "worktrees" / "auto-la-cola" / "cola.py")
+        poner_herramientas(self.datos_opencode, (self.SES_DEL_AGENTE, "edit", usada(ruta, 5_000), 5_001))
+        estado, datos = self.adjuntar()
+        self.assertEqual(estado, 200)
+        vivo = self.seguida_de(datos).publicado
+        self.assertEqual((vivo["sesion"], vivo["contexto"], vivo["modelo"], vivo["skills"]), (self.SES_DEL_AGENTE, 10_100, "big-pickle", None))
+        self.assertEqual([(a["ruta"], a["estado"], a["antes"]) for a in vivo["archivos"]["lista"]], [("cola.py", "editado", True)])
+
+    def test_su_pestana_dice_que_es_de_un_agente_pero_cerrarla_acaba_su_sesion(self):
+        # `agente` es el que sigue sin la pestaña, y con él se cierra sin preguntar: la de OpenCode es la propia sesión.
+        terminal = self.adjuntar()[1]["terminal"]
+        self.assertEqual((terminal["de_agente"], terminal["agente"]), (True, None))
+        de_siempre = self.pedir("POST", "/api/sesion", {"proyecto": "Demo", "reanudar": SES})[1]["terminal"]
+        self.assertEqual((de_siempre["de_agente"], de_siempre["agente"]), (False, None))
+
+    def test_su_contexto_se_pone_al_dia_cada_tanto(self):
+        poner_herramientas(self.datos_opencode)
+        ahora = [1000.0]
+        self.panel.vigia._reloj = lambda: ahora[0]
+        seguida = self.seguida_de(self.adjuntar()[1])
+        self.responde(12_300, 2)
+        ahora[0] += vivo.CADA_RELECTURA - 0.1
+        self.panel.vigia.paso()
+        self.assertEqual(seguida.publicado["contexto"], 10_100)
+        ahora[0] += 0.2
+        self.panel.vigia.paso()
+        self.assertEqual(seguida.publicado["contexto"], 12_300)
+        (self.datos_opencode / "opencode.db").unlink()
+        ahora[0] += vivo.CADA_RELECTURA
+        self.panel.vigia.paso()
+        self.assertEqual((seguida.publicado["contexto"], seguida.publicado["modelo"]), (12_300, "big-pickle"))
+
+    def test_sin_poder_leer_su_conversacion_su_pestana_se_abre_igual(self):
+        # La base de `setUp` no tiene la tabla `part`.
+        estado, datos = self.adjuntar()
+        self.assertEqual((estado, self.seguida_de(datos).publicado["contexto"]), (200, None))
+
     def test_una_nueva_no_hereda_nada(self):
         poner_herramientas(self.datos_opencode, (SES, "read", usada("/a", 5_000), 5_001))
         self.pedir("POST", "/api/sesion", {"proyecto": "Demo", "herramienta": "opencode"})

@@ -1831,7 +1831,7 @@ class Agentes(ConServidor):
             ("Demo", "Tercera, para el agente", ["claude", "attach", self.CORTO], ID, self.CORTO),
         )
         self.assertNotIn("CLAUDECODE", pedida["entorno"])
-        self.assertEqual((datos["terminal"]["agente"], datos["terminal"]["viva"]), (self.CORTO, True))
+        self.assertEqual([datos["terminal"][clave] for clave in ("agente", "de_agente", "viva")], [self.CORTO, True, True])
         self.assertEqual(self.lanzamientos, [])
 
     def test_adjuntar_fuera_la_abre_en_la_terminal_externa(self):

@@ -51,7 +51,7 @@ impl Panel {
         let sesiones = self.sesiones.borrow();
         let Some(sesion) = sesiones.iter().find(|sesion| sesion.datos.id == *id) else { return };
         if sesion.vivo.is_some() && self.con_lado.shows_sidebar() && self.lado.se_ve("vivo") {
-            self.columna_viva.refrescar(sesion.vivo.as_ref(), sesion.datos.agente.is_some());
+            self.columna_viva.refrescar(sesion.vivo.as_ref(), sesion.datos.es_de_agente());
         }
     }
 

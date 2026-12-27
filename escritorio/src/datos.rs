@@ -511,6 +511,9 @@ pub struct Terminal {
     pub herramienta: Option<String>,
     /// El agente que hay dentro, si sigue por su cuenta al cerrarla.
     pub agente: Option<String>,
+    /// La sesión es la de un agente, siga o no sin ella. Un ManAgents de antes no lo dice: `es_de_agente`.
+    #[serde(default)]
+    pub de_agente: bool,
     pub viva: bool,
     pub codigo: Option<i32>,
     pub filas: i64,
@@ -521,6 +524,11 @@ impl Terminal {
     /// Si al cerrarla se acaba algo: una terminada ya no tiene nada, y un agente sigue sin ella.
     pub fn se_pierde(&self) -> bool {
         self.viva && self.agente.is_none()
+    }
+
+    /// Si lo que toca está en «Cambios» y no en «En vivo».
+    pub fn es_de_agente(&self) -> bool {
+        self.de_agente || self.agente.is_some()
     }
 }
 
@@ -595,18 +603,24 @@ mod pruebas {
     use super::*;
 
     #[test]
-    fn cerrar_la_terminal_de_un_agente_no_pierde_nada() {
-        let una = |mas: &str| {
+    fn cerrar_la_terminal_de_un_agente_solo_pierde_algo_si_no_sigue_sin_ella() {
+        let terminal = |mas: &str| {
             let crudo = format!(
                 r#"{{"id": "T", "proyecto": "Faro", "sesion": null, "titulo": "x", "herramienta": "claude-code", "codigo": null,
                     "filas": 30, "columnas": 120, {mas}}}"#
             );
-            serde_json::from_str::<Terminal>(&crudo).unwrap().se_pierde()
+            serde_json::from_str::<Terminal>(&crudo).unwrap()
         };
+        let una = |mas: &str| terminal(mas).se_pierde();
         assert!(una(r#""viva": true, "agente": null"#));
         assert!(una(r#""viva": true"#), "un ManAgents de antes no dice de qué agente es");
         assert!(!una(r#""viva": true, "agente": "cb35fa6e""#));
         assert!(!una(r#""viva": false, "agente": null"#), "terminada");
+        assert!(una(r#""viva": true, "agente": null, "de_agente": true"#), "la de OpenCode es la propia sesión");
+        let de_agente = |mas: &str| terminal(mas).es_de_agente();
+        assert!(de_agente(r#""viva": true, "agente": null, "de_agente": true"#));
+        assert!(de_agente(r#""viva": true, "agente": "cb35fa6e""#), "un ManAgents de antes no dice `de_agente`");
+        assert!(!de_agente(r#""viva": true, "agente": null, "de_agente": false"#));
     }
 
     #[test]

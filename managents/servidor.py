@@ -547,13 +547,19 @@ class Panel:
                 return {"terminal": abierta}
             return self._dentro_con_otra(proyecto, otra, resumen, hoy, titulo or t("Sin título"), False, reanudar)
 
+    @staticmethod
+    def _lo_de_antes(otra, sesion):
+        """Lo que ya había en esa conversación, para «En vivo». Si no se puede leer empieza vacío, pero la sesión se abre."""
+        try:
+            return otra.antes_de_reanudar(sesion)
+        except FalloDeHerramienta as error:
+            print(f"managents: {error}", file=sys.stderr)
+            return None
+
     def _dentro_con_otra(self, proyecto, otra, resumen, hoy, titulo, continuar, reanudar=None):
         avisos = antes = None
         if reanudar is not None and otra.capacidades.en_vivo:
-            try:
-                antes = otra.antes_de_reanudar(reanudar)
-            except FalloDeHerramienta as error:  # «En vivo» empieza vacío, pero la sesión se abre
-                print(f"managents: {error}", file=sys.stderr)
+            antes = self._lo_de_antes(otra, reanudar)
         try:
             if otra.capacidades.en_vivo:
                 _, avisos = otra.preparar_ganchos(self.configuracion)
@@ -1035,25 +1041,40 @@ class Panel:
                     entorno=self.herramienta.entorno_de_sesion(),
                     herramienta=herramienta.nombre,
                     agente=agente["id"] if sigue else None,
+                    de_agente=True,
                 )
             except OSError as error:
                 raise Fallo(500, t("No se pudo abrir la terminal: {error}", error=error)) from error
         if sigue and agente["auto"]:
             self.adjuntados.seguir(terminal["id"], lambda: herramienta.renovar_tope(agente["id"]))
-        if herramienta is self.herramienta and agente.get("sesion"):
-            # No lleva los ganchos de «En vivo»: lo que se sabe de ella sale de su transcripción.
-            raiz = Path(proyecto.ruta)
-            if agente["rama"]:
-                raiz = raiz / ".claude" / "worktrees" / agente["rama"].removeprefix("worktree-")
-            self.vigia.seguir(
-                terminal["id"],
-                self.configuracion.cache / "vivo" / f"{terminal['id']}.sin-ganchos",
-                raiz,
-                sesiones.carpeta_de_sesiones(raiz, self.configuracion.sesiones),
-                sesion=agente["sesion"],
-                aviso=self.configuracion.aviso_contexto,
-            )
+        if agente.get("sesion"):
+            self._seguir_adjuntada(terminal["id"], proyecto, agente, herramienta)
         return {"terminal": terminal}
+
+    def _seguir_adjuntada(self, terminal, proyecto, agente, herramienta):
+        """«En vivo» de la pestaña de un agente. No lleva los ganchos: lo que se sabe sale de su transcripción o, con
+        OpenCode, de su base, que se vuelve a mirar cada tanto."""
+        raiz = Path(proyecto.ruta)
+        if agente["rama"]:
+            raiz = raiz / ".claude" / "worktrees" / agente["rama"].removeprefix("worktree-")
+        transcripciones = antes = releer = None
+        if herramienta is self.herramienta:
+            transcripciones = sesiones.carpeta_de_sesiones(raiz, self.configuracion.sesiones)
+        else:
+            antes = self._lo_de_antes(herramienta, agente["sesion"])
+            if antes:  # si ya no se pudo, no se insiste
+                def releer():
+                    return self._lo_de_antes(herramienta, agente["sesion"])
+        self.vigia.seguir(
+            terminal,
+            self.configuracion.cache / "vivo" / f"{terminal}.sin-ganchos",
+            raiz,
+            transcripciones,
+            sesion=agente["sesion"],
+            aviso=self.configuracion.aviso_contexto,
+            antes=antes,
+            releer=releer,
+        )
 
     def _borrar_agente(self, proyecto, agente):
         """Quita la sesión en segundo plano, su worktree (con `claude rm`) y su conversación. Lo conservado

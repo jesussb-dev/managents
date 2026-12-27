@@ -154,6 +154,9 @@ Pour en utiliser un :
 4. **Relisez sa branche** dans « Changes », à côté du rapport, et appuyez sur « Approve and merge », si elle vous convainc :
    elle fusionne d'elle-même quand la CI passe, et vous êtes prévenu si elle ne passe pas.
 
+« Attach » ouvre la session de l'agent dans un onglet, pour lui répondre ou lui demander autre chose. Fermer l'onglet ne
+l'arrête pas, et sa limite de temps repart de zéro.
+
 Avec Claude Code, ouvrez d'abord `claude` une fois dans le dossier du projet et une fois dans celui du
 coffre, et acceptez l'avis de confiance : sans cela, il refuse de lancer l'agent.
 
@@ -258,9 +261,6 @@ ManAgents se concentre sur autre chose :
 - **Imposer ce qui est vérifiable.** Chaque règle a un cas qui doit être détecté et un autre qui ne doit pas l'être, et
   s'active projet par projet.
 
-Prévu pour les prochaines versions : ouvrir la PR d'un agent depuis l'application. Aujourd'hui, elle s'ouvre en dehors de
-ManAgents.
-
 *Comparé en décembre 2026 avec ce que disent leurs README et leur documentation, sans les essayer.*
 
 ## Compatibilité
@@ -296,7 +296,7 @@ de fonctionner.
 | git | Pour les agents | Leurs worktrees et branches ; `/bitacora` l'utilise aussi |
 | systemd utilisateur | Pour les agents et les services `proceso` | La limite de temps et les processus en arrière-plan |
 | Docker avec Compose v2 | Facultatif | Les services `compose` |
-| Konsole ou un autre terminal | Facultatif | Ouvrir des sessions hors de ManAgents et « Attach » sur un agent. Konsole par défaut ; se change avec `terminal` dans la configuration |
+| Konsole ou un autre terminal | Facultatif | Ouvrir des sessions et des agents hors de ManAgents. Konsole par défaut ; se change avec `terminal` dans la configuration |
 | `notify-send` (libnotify) | Facultatif | Les notifications de bureau |
 | Obsidian | Facultatif | Lire et modifier le coffre confortablement ; tout éditeur convient |
 

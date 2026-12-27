@@ -152,6 +152,9 @@ Para usar um:
 4. **Revise a branch dele** em “Changes”, ao lado do relatório, e clique em “Approve and merge”, se ela convencer você: o
    merge é feito sozinho quando a CI passar, e você é avisado se não passar.
 
+“Attach” abre a sessão do agente em uma aba, para responder a ele ou pedir algo mais. Fechar a aba não o interrompe, e o
+limite de tempo dele recomeça.
+
 Com o Claude Code, abra antes `claude` uma vez na pasta do projeto e outra na do cofre, e aceite o aviso de
 confiança: sem isso, ele se recusa a lançar o agente.
 
@@ -251,8 +254,6 @@ O ManAgents se concentra em outra coisa:
 - **Verificar o que o agente diz.** O relatório confronta suas afirmações com os comandos que ele executou e com o git.
 - **Exigir o que dá para verificar.** Cada regra tem um caso que deve ser pego e outro que não, e é ativada por projeto.
 
-Para as próximas versões está previsto abrir a PR de um agente pelo aplicativo. Hoje ela é aberta fora do ManAgents.
-
 *Comparado em dezembro de 2026 com o que dizem seus README e sua documentação, sem testá-las.*
 
 ## Compatibilidade
@@ -287,7 +288,7 @@ opções e formatos que essas ferramentas mudam com frequência: com outra vers�
 | git | Para os agentes | Seus worktrees e branches; `/bitacora` também o usa |
 | systemd de usuário | Para agentes e serviços `proceso` | O limite de tempo e os processos em segundo plano |
 | Docker com Compose v2 | Opcional | Os serviços `compose` |
-| Konsole ou outro terminal | Opcional | Abrir sessões fora do ManAgents e “Attach” em um agente. O Konsole é o padrão; muda-se com `terminal` na configuração |
+| Konsole ou outro terminal | Opcional | Abrir sessões e agentes fora do ManAgents. O Konsole é o padrão; muda-se com `terminal` na configuração |
 | `notify-send` (libnotify) | Opcional | Os avisos na área de trabalho |
 | Obsidian | Opcional | Ler e editar o cofre com conforto; serve qualquer editor |
 

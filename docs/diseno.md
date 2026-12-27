@@ -640,7 +640,6 @@ explica cómo añadir otro.
 
 - Solo se ha probado en Linux. Los servicios y el tope de los agentes necesitan systemd de usuario.
 - No está pensado para usarse desde otra máquina.
-- En la aplicación de escritorio, «Adjuntar» a un agente abre todavía la terminal externa.
 - En la pestaña de un agente, ← lleva a la lista de sesiones en segundo plano de Claude Code, con las de todos los proyectos.
 - A un agente ya terminado se le puede encargar más desde su pestaña, pero al acabar no sale un aviso de escritorio.
 - El formato de los registros de Codex sale de fuentes de la comunidad y no se ha contrastado con una

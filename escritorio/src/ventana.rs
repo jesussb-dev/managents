@@ -96,7 +96,9 @@ pub enum Accion {
         que: &'static str,
     },
     LeerServicio(String),
-    /// Adjuntar, parar, conservar, borrar un agente o volver a intentar su fusión.
+    /// La sesión de ese agente, en una entrada de la barra o en la que ya la tiene.
+    Adjuntar(String),
+    /// Adjuntarlo fuera, parar, conservar, borrar un agente o volver a intentar su fusión.
     MandarAlAgente {
         id: String,
         que: &'static str,
@@ -884,6 +886,7 @@ impl Panel {
             Accion::Nueva => self.abrir_nueva(json!({})),
             Accion::Continuar => self.abrir_nueva(json!({ "continuar": true })),
             Accion::Reanudar(id) => self.abrir("/api/sesion", json!({ "reanudar": id })),
+            Accion::Adjuntar(id) => self.abrir("/api/agente", json!({ "accion": "adjuntar", "id": id })),
             Accion::EnKonsole(id) => self.abrir_en_konsole(id),
             Accion::ElegirHerramienta(nombre) => self.elegir_herramienta(nombre),
             Accion::CancelarCarga => {
@@ -1392,12 +1395,13 @@ impl Panel {
 
     // ---------- Cerrar ----------
 
-    /// Una viva pide dos pulsaciones: la primera cambia el aspa por «¿Cerrar?», que caduca.
+    /// Una viva pide dos pulsaciones: la primera cambia el aspa por «¿Cerrar?», que caduca. La de un agente adjuntado
+    /// no: sigue por su cuenta.
     fn pedir_cierre(self: &Rc<Self>, cual: PorCerrar) {
-        let viva = self.sesiones.borrow().iter().find(|s| s.datos.id == cual.id).map(|s| s.datos.viva);
-        let Some(viva) = viva else { return };
+        let se_pierde = self.sesiones.borrow().iter().find(|s| s.datos.id == cual.id).map(|s| s.datos.se_pierde());
+        let Some(se_pierde) = se_pierde else { return };
         let confirmado = self.por_cerrar.replace(None).as_ref() == Some(&cual);
-        if viva && !confirmado {
+        if se_pierde && !confirmado {
             self.por_cerrar.replace(Some(cual.clone()));
             let panel = Rc::downgrade(self);
             glib::timeout_add_local_once(CONFIRMAR, move || {
@@ -1430,7 +1434,7 @@ impl Panel {
 
     async fn salir(self: Rc<Self>) {
         let suyo = self.es_suyo();
-        let vivas = self.sesiones.borrow().iter().filter(|sesion| sesion.datos.viva).count();
+        let vivas = self.sesiones.borrow().iter().filter(|sesion| sesion.datos.se_pierde()).count();
         if suyo.is_some() && vivas > 0 {
             let cuantas = if vivas == 1 {
                 t("Se cerrará la sesión que está abierta. La conversación se guarda y se puede reanudar.")
@@ -1711,7 +1715,7 @@ impl Panel {
         };
         if let Some(Sesion { datos: activa, .. }) = activa {
             self.cabecera.pintar_sesiones(abiertas.into_iter(), &activa.id, &activa.proyecto, confirmando(false));
-            self.pintar_cierre(confirmando(true) == Some(&activa.id));
+            self.pintar_cierre(confirmando(true) == Some(&activa.id), activa.viva && activa.agente.is_some());
             let suya = activa.herramienta.as_deref().unwrap_or("claude-code");
             self.cabecera.pintar_cuota(cuotas.herramientas.iter().find(|una| una.nombre == suya));
             self.cabecera.pintar_acceso(0, false);
@@ -1753,12 +1757,16 @@ impl Panel {
         vaciar(&self.luz_de_vivo);
         self.luz_de_vivo.append(&luz(6, if trabaja { VERDE } else { TINTA_3 }, trabaja));
         let otra = self.vivo_de.replace(datos.id.clone()) != datos.id;
-        self.columna_viva.poner(vivo.as_ref(), otra);
+        self.columna_viva.poner(vivo.as_ref(), datos.agente.is_some(), otra);
     }
 
     /// El botón de cerrar de la cabecera de la terminal: un aspa o, al pulsarla en una viva, «¿Cerrar?».
-    fn pintar_cierre(&self, confirmando: bool) {
-        let rotulo = if confirmando { t("Confirmar el cierre de la sesión") } else { t("Cerrar la sesión") };
+    fn pintar_cierre(&self, confirmando: bool, de_agente: bool) {
+        let rotulo = match (confirmando, de_agente) {
+            (true, _) => t("Confirmar el cierre de la sesión"),
+            (_, true) => t("Cerrar la pestaña: el agente sigue"),
+            _ => t("Cerrar la sesión"),
+        };
         self.cierre.set_tooltip_text(Some(&rotulo));
         if confirmando {
             self.cierre.set_child(Some(&etiqueta(&t("¿Cerrar?"), &[])));

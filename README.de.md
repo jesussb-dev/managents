@@ -157,6 +157,9 @@ So geht es:
 4. **Prüfe seinen Branch** unter „Changes“, neben dem Bericht, und klicke auf „Approve and merge“, wenn er dich überzeugt:
    Er wird von selbst zusammengeführt, sobald die CI durchläuft; wenn nicht, wirst du benachrichtigt.
 
+„Attach“ öffnet die Sitzung des Agenten in einem Tab, um ihm zu antworten oder ihn um mehr zu bitten. Das Schließen des Tabs
+hält ihn nicht an, und sein Zeitlimit beginnt von vorn.
+
 Öffne bei Claude Code vorher `claude` einmal im Ordner des Projekts und einmal in dem des Vaults und bestätige
 die Vertrauensabfrage: Sonst weigert es sich, den Agenten zu starten.
 
@@ -262,8 +265,6 @@ ManAgents konzentriert sich auf etwas anderes:
 - **Durchsetzen, was sich prüfen lässt.** Jede Regel hat einen Fall, der erkannt werden muss, und einen, der es nicht
   darf, und wird pro Projekt aktiviert.
 
-Für kommende Versionen geplant: das Öffnen des PR eines Agenten aus der App. Heute wird er außerhalb von ManAgents geöffnet.
-
 *Verglichen im Dezember 2026 anhand ihrer READMEs und ihrer Dokumentation, ohne sie auszuprobieren.*
 
 ## Kompatibilität
@@ -299,7 +300,7 @@ funktionieren.
 | git | Für Agenten | Ihre Worktrees und Branches; `/bitacora` nutzt es ebenfalls |
 | systemd auf Benutzerebene | Für Agenten und `proceso`-Dienste | Das Zeitlimit und die Hintergrundprozesse |
 | Docker mit Compose v2 | Optional | `compose`-Dienste |
-| Konsole oder ein anderes Terminal | Optional | Sitzungen außerhalb von ManAgents öffnen und „Attach“ bei einem Agenten. Standard ist Konsole; änderbar mit `terminal` in der Konfiguration |
+| Konsole oder ein anderes Terminal | Optional | Sitzungen und Agenten außerhalb von ManAgents öffnen. Standard ist Konsole; änderbar mit `terminal` in der Konfiguration |
 | `notify-send` (libnotify) | Optional | Die Desktop-Benachrichtigungen |
 | Obsidian | Optional | Den Vault bequem lesen und bearbeiten; jeder Editor geht |
 

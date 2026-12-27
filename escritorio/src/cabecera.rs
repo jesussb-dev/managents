@@ -358,7 +358,12 @@ impl Cabecera {
                 cerrar.set_tooltip_text(Some(&t_con("Confirmar el cierre de {titulo}", &titulo)));
                 cerrar
             } else {
-                boton_de_icono(trazos::ASPA, 12, &t_con("Cerrar {titulo}", &titulo), &["cierre"], accion)
+                let rotulo = if sesion.viva && sesion.agente.is_some() {
+                    t("Cerrar la pestaña: el agente sigue")
+                } else {
+                    t_con("Cerrar {titulo}", &titulo)
+                };
+                boton_de_icono(trazos::ASPA, 12, &rotulo, &["cierre"], accion)
             };
             cerrar.set_widget_name(&format!("cerrar-{}", sesion.id));
             // Con el ratón, el teclado se queda en la terminal: un espacio a destiempo no puede confirmar el cierre.

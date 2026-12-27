@@ -134,14 +134,18 @@ fn las_skills(vivo: Option<&Vivo>, todo: &gtk::Box) {
     }
 }
 
-fn los_archivos(vivo: Option<&Vivo>, todo: &gtk::Box) {
+fn los_archivos(vivo: Option<&Vivo>, de_agente: bool, todo: &gtk::Box) {
     let archivos = vivo.map(|v| &v.archivos).filter(|a| !a.lista.is_empty());
     let resumen = archivos.map_or(String::new(), |a| {
         format!("{} · {}", cuantos(a.editados, t("editado"), t("editados")), cuantos(a.leidos, t("leído"), t("leídos")))
     });
     todo.append(&bajado(15, cabecera(&t("Archivos"), &resumen)));
     let Some(archivos) = archivos else {
-        let texto = t("Aún no ha tocado ningún archivo. Aparecen aquí cuando la sesión los lee o los edita (cuenta desde que se abrió en el panel).");
+        let texto = if de_agente {
+            t("Los archivos que toca un agente están en «Cambios», dentro de su informe.")
+        } else {
+            t("Aún no ha tocado ningún archivo. Aparecen aquí cuando la sesión los lee o los edita (cuenta desde que se abrió en el panel).")
+        };
         return todo.append(&bajado(6, parrafo(&texto, &["mediano", "apagado"])));
     };
     let lista = bajado(6, columna(2, &[]));
@@ -185,33 +189,34 @@ impl Columna {
         Columna { nodo: columna(0, &[arriba.upcast_ref(), desplaza.upcast_ref()]), orbita, arriba, listas }
     }
 
-    pub fn poner(&self, vivo: Option<&Vivo>, otra_sesion: bool) {
+    /// `de_agente`: de la sesión de un agente adjuntado no llegan los archivos que toca.
+    pub fn poner(&self, vivo: Option<&Vivo>, de_agente: bool, otra_sesion: bool) {
         if let Some(orbita) = &self.orbita {
             orbita.poner(vivo, otra_sesion);
         } else {
             vaciar(&self.arriba);
             self.arriba.append(&medidor_plano(vivo));
         }
-        self.refrescar(vivo);
+        self.refrescar(vivo, de_agente);
         if let Some(medida) = self.listas.vadjustment().filter(|_| otra_sesion) {
             medida.set_value(0.0);
         }
     }
 
     /// Solo las listas, que dicen hace cuánto; siguen por donde iban.
-    pub fn refrescar(&self, vivo: Option<&Vivo>) {
-        self.listas.set_child(Some(&listas(vivo, self.orbita.is_some())));
+    pub fn refrescar(&self, vivo: Option<&Vivo>, de_agente: bool) {
+        self.listas.set_child(Some(&listas(vivo, de_agente, self.orbita.is_some())));
     }
 }
 
 /// `con_orbita`: con la leyenda de sus colores.
-fn listas(vivo: Option<&Vivo>, con_orbita: bool) -> gtk::Box {
+fn listas(vivo: Option<&Vivo>, de_agente: bool, con_orbita: bool) -> gtk::Box {
     let cuerpo = columna(0, &[]);
     if con_orbita {
         cuerpo.append(&leyenda(vivo));
     }
     las_skills(vivo, &cuerpo);
-    los_archivos(vivo, &cuerpo);
+    los_archivos(vivo, de_agente, &cuerpo);
     cuerpo.add_css_class("cuerpo-vivo");
     cuerpo
 }

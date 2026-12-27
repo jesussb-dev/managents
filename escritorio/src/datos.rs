@@ -509,10 +509,19 @@ pub struct Terminal {
     pub sesion: Option<String>,
     pub titulo: String,
     pub herramienta: Option<String>,
+    /// El agente que hay dentro, si sigue por su cuenta al cerrarla.
+    pub agente: Option<String>,
     pub viva: bool,
     pub codigo: Option<i32>,
     pub filas: i64,
     pub columnas: i64,
+}
+
+impl Terminal {
+    /// Si al cerrarla se acaba algo: una terminada ya no tiene nada, y un agente sigue sin ella.
+    pub fn se_pierde(&self) -> bool {
+        self.viva && self.agente.is_none()
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -584,6 +593,21 @@ pub struct Archivo {
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn cerrar_la_terminal_de_un_agente_no_pierde_nada() {
+        let una = |mas: &str| {
+            let crudo = format!(
+                r#"{{"id": "T", "proyecto": "Faro", "sesion": null, "titulo": "x", "herramienta": "claude-code", "codigo": null,
+                    "filas": 30, "columnas": 120, {mas}}}"#
+            );
+            serde_json::from_str::<Terminal>(&crudo).unwrap().se_pierde()
+        };
+        assert!(una(r#""viva": true, "agente": null"#));
+        assert!(una(r#""viva": true"#), "un ManAgents de antes no dice de qué agente es");
+        assert!(!una(r#""viva": true, "agente": "cb35fa6e""#));
+        assert!(!una(r#""viva": false, "agente": null"#), "terminada");
+    }
 
     #[test]
     fn el_planeta_de_una_sesion_abierta_sigue_tras_un_clear() {

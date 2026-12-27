@@ -258,7 +258,16 @@ fn botones(agente: &Agente, ocupado: bool, acciones: &Acciones) -> gtk::Grid {
     let mut puestos: Vec<gtk::Widget> = Vec::new();
     // Uno de OpenCode no se adjunta mientras trabaja: se abre su sesión cuando acaba.
     if agente.adjuntable {
-        puestos.push(mandar(trazos::TERMINAL, t("Adjuntar"), "adjuntar"));
+        let dentro = uno(trazos::TERMINAL, t("Adjuntar"), "adjuntar", Accion::Adjuntar(id.clone()));
+        dentro.set_sensitive(!ocupado);
+        dentro.set_hexpand(true);
+        let (suyas, suyo) = (acciones.clone(), id.clone());
+        let fuera = boton_de_icono(trazos::FUERA, 13, &t("Adjuntar en Konsole"), &["boton", "de-icono"], move || {
+            suyas(Accion::MandarAlAgente { id: suyo.clone(), que: "adjuntar" })
+        });
+        fuera.set_widget_name(&format!("adjuntar-fuera-{id}"));
+        fuera.set_sensitive(!ocupado);
+        puestos.push(fila(6, &[dentro.upcast_ref(), fuera.upcast_ref()]).upcast());
     }
     let leer = |que| Accion::LeerAgente { id: id.clone(), que };
     puestos.push(uno(trazos::DOCUMENTO, t("Registro"), "registro", leer(De::Agente)).upcast());

@@ -153,6 +153,9 @@ Para usarlo:
 4. **Revisa su rama** en «Cambios», junto al informe, y pulsa «Aprobar y fusionar», si te convence: se fusiona sola cuando
    pase la CI, y si no pasa te avisa.
 
+«Adjuntar» abre la sesión del agente en una pestaña, para contestarle o pedirle algo más. Cerrar la pestaña no lo para, y su
+tope de tiempo vuelve a empezar.
+
 Con Claude Code, abre antes `claude` una vez en la carpeta del proyecto y otra en la de la bóveda, y acepta
 el aviso de confianza: sin eso se niega a lanzar el agente.
 
@@ -249,8 +252,6 @@ ManAgents se centra en otra cosa:
 - **Comprobar lo que dice el agente.** El informe contrasta sus afirmaciones con las órdenes que ejecutó y con git.
 - **Exigir lo que se puede comprobar.** Cada regla lleva un caso que debe saltar y otro que no, y se activa por proyecto.
 
-Para próximas versiones está previsto abrir la PR de un agente desde la aplicación. Hoy se abre fuera de ManAgents.
-
 *Comparado en diciembre de 2026 con lo que cuentan sus README y su documentación, sin probarlas.*
 
 ## Compatibilidad
@@ -286,7 +287,7 @@ funcionar.
 | git | Para los agentes | Sus worktrees y ramas; también lo usa `/bitacora` |
 | systemd de usuario | Para agentes y servicios de tipo `proceso` | El tope de tiempo y los procesos en segundo plano |
 | Docker con Compose v2 | Opcional | Los servicios de tipo `compose` |
-| Konsole u otra terminal | Opcional | Abrir sesiones fuera de ManAgents y «Adjuntar» a un agente. Konsole es la de por defecto; se cambia con `terminal` en la configuración |
+| Konsole u otra terminal | Opcional | Abrir sesiones y agentes fuera de ManAgents. Konsole es la de por defecto; se cambia con `terminal` en la configuración |
 | `notify-send` (libnotify) | Opcional | Los avisos de escritorio |
 | Obsidian | Opcional | Leer y editar la bóveda con comodidad; vale cualquier editor |
 

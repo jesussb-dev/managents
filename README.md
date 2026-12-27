@@ -152,6 +152,9 @@ To use one:
 4. **Review its branch** in “Changes”, next to the report, and press “Approve and merge”, if it convinces you: it merges by
    itself when CI passes, and tells you if it doesn't.
 
+“Attach” opens the agent's session in a tab, to answer it or ask it for more. Closing the tab does not stop the agent, and
+its time limit starts over.
+
 With Claude Code, first open `claude` once in the project's folder and once in the vault's, and accept the
 trust prompt: otherwise it refuses to launch the agent.
 
@@ -253,8 +256,6 @@ ManAgents focuses on something else:
 - **Enforcing what can be checked.** Each rule has a case that must be caught and one that must not, and is enabled
   project by project.
 
-Planned for upcoming versions: opening an agent's PR from the app. Today it is opened outside ManAgents.
-
 *Compared in December 2026 with what their READMEs and documentation say, without trying them.*
 
 ## Compatibility
@@ -289,7 +290,7 @@ formats that these tools change often: with another version, something may stop 
 | git | For agents | Their worktrees and branches; `/bitacora` uses it too |
 | User-level systemd | For agents and `proceso` services | The time limit and the background processes |
 | Docker with Compose v2 | Optional | `compose` services |
-| Konsole or another terminal | Optional | Opening sessions outside ManAgents and “Attach” on an agent. Konsole is the default; change it with `terminal` in the configuration |
+| Konsole or another terminal | Optional | Opening sessions and agents outside ManAgents. Konsole is the default; change it with `terminal` in the configuration |
 | `notify-send` (libnotify) | Optional | Desktop notifications |
 | Obsidian | Optional | Reading and editing the vault comfortably; any editor will do |
 

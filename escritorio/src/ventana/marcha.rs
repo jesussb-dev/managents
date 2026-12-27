@@ -49,9 +49,9 @@ impl Panel {
     fn refrescar_lo_vivo(&self) {
         let Vista::Terminal(id) = &*self.vista.borrow() else { return };
         let sesiones = self.sesiones.borrow();
-        let vivo = sesiones.iter().find(|sesion| sesion.datos.id == *id).and_then(|sesion| sesion.vivo.as_ref());
-        if vivo.is_some() && self.con_lado.shows_sidebar() && self.lado.se_ve("vivo") {
-            self.columna_viva.refrescar(vivo);
+        let Some(sesion) = sesiones.iter().find(|sesion| sesion.datos.id == *id) else { return };
+        if sesion.vivo.is_some() && self.con_lado.shows_sidebar() && self.lado.se_ve("vivo") {
+            self.columna_viva.refrescar(sesion.vivo.as_ref(), sesion.datos.agente.is_some());
         }
     }
 
@@ -199,7 +199,7 @@ impl Panel {
         glib::spawn_future_local(async move {
             let mut cuerpo = json!({ "proyecto": proyecto, "accion": que, "id": id });
             if que == "adjuntar" {
-                cuerpo["fuera"] = json!(true); // aquí, todavía en la terminal externa
+                cuerpo["fuera"] = json!(true); // dentro va por `Accion::Adjuntar`
             }
             if que == "fusionar" {
                 cuerpo["commit"] = json!(aprobado); // el mismo: no hay que volver a aprobarlo

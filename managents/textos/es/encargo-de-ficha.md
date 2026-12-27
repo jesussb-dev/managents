@@ -1,4 +1,4 @@
-Da de alta este proyecto en mi bóveda de Obsidian ({boveda}).
+Da de alta este proyecto en mi bóveda de notas ({boveda}).
 
 1. Crea la carpeta `{notas}` y copia en ella `{plantillas}/Ficha.md` y `{plantillas}/Mapa.md`.
 2. Rellena `Ficha.md` (5.000 caracteres como máximo) a partir del README, de `CLAUDE.md` si existe, de la estructura del repo y de `git log`. En la cabecera pon `proyecto: {nombre}` y `ruta: {ruta}`.

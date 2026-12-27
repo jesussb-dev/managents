@@ -44,6 +44,7 @@ LC_ALL=es_ES.UTF-8 MANAGENTS_DEMO_GITHUB=$T/github python3 $H/demo-con-agente.py
 node $H/aprobar-agente.mjs $T        # confirmar, esperar a la CI, que falle, volver a intentarlo, fusionado y lo que deja hecho
 node $H/detectar.mjs $T sin-opencode # «Abrir con» según lo detectado; sin-modelo y con-modelo, con un OpenCode
                                      # desechable en el PATH (ver «Variables de lanzar.py», abajo)
+node $H/editor.mjs $T                # con qué se abren las notas: enlace, orden, orden que falla, Obsidian y nada (arranca él sus ManAgents)
 
 # Con el `claude` de verdad (no envía ningún mensaje: solo /help y /exit)
 python3 $H/lanzar.py real 8790 $T/datos-real > $T/managents-real.log 2>&1 &
@@ -84,6 +85,7 @@ el `model` de su configuración: para una instalación desechable, su `bin` en `
 carpeta); `OPENCODE=<ejecutable>` (y `OPENCODE_MODELO=proveedor/modelo`) lo fija en la configuración y
 `OPENCODE_DATOS=<carpeta>` dice de qué base (`opencode.db`) salen sus sesiones (**sin él se lee la del
 usuario**, `~/.local/share/opencode`, en solo lectura);
+`EDITOR_DE_NOTAS` es la clave `editor`, en JSON;
 `IDIOMA=en` lo arranca en inglés (los guiones pulsan por el texto en español);
 `RUTA_DEL_PROYECTO=<carpeta>` pone la ficha desechable sobre otra carpeta (para que
 un agente que edita no toque este repo); `SESIONES_REALES=1` lee el contexto de `~/.claude/projects` y

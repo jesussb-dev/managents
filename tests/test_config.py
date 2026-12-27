@@ -68,6 +68,19 @@ class Cargar(CarpetaTemporal):
                 with self.assertRaisesRegex(config.ConfiguracionInvalida, clave):
                     config.cargar(ruta)
 
+    def test_el_editor_de_las_notas_se_puede_elegir_y_si_no_no_hay(self):
+        self.assertIsNone(config.cargar(self.raiz / "no-existe.json").editor)
+        ruta = self.raiz / "config.json"
+        ruta.write_text(json.dumps({"editor": ["kate", "{ruta}"]}), encoding="utf-8")
+        self.assertEqual(config.cargar(ruta).editor, ["kate", "{ruta}"])
+
+    def test_un_editor_mal_puesto_es_un_error_que_nombra_el_fichero(self):
+        ruta = self.raiz / "config.json"
+        ruta.write_text(json.dumps({"editor": "kate"}), encoding="utf-8")
+        with self.assertRaises(config.ConfiguracionInvalida) as error:
+            config.cargar(ruta)
+        self.assertIn(f"{ruta}: «editor» no es un enlace", str(error.exception))
+
     def test_sin_servicios_definidos_ningun_proyecto_los_tiene(self):
         self.assertEqual(config.cargar(self.raiz / "no-existe.json").servicios, {})
 

@@ -456,10 +456,7 @@ function pintarIdentidad() {
     botonDeGuardados(d),
     bloqueUltima,
     indicadores(d),
-    d.notas && h('a', {
-      clase: 'mt-4 inline-flex items-center gap-1.5 text-sm text-enlace underline decoration-enlace/40 underline-offset-4 hover:decoration-enlace',
-      href: `obsidian://open?path=${encodeURIComponent(`${d.notas}/Ficha.md`)}`,
-    }, icono(FUERA, 14), t('Abrir en Obsidian')),
+    d.editor && botonDeNotas(d),
     h('div', { clase: 'mt-6 flex flex-wrap items-center justify-between gap-2 border-t border-niebla/15 pt-3' },
       d.existe && h('button', {
         clase: 'inline-flex items-center gap-1.5 text-xs text-tinta-3 transition-colors hover:text-tinta focus-visible:text-tinta disabled:cursor-wait disabled:opacity-50',
@@ -469,6 +466,23 @@ function pintarIdentidad() {
         clase: 'inline-flex items-center gap-1.5 text-xs text-tinta-3 transition-colors hover:text-coral focus-visible:text-coral disabled:cursor-wait disabled:opacity-50',
         type: 'button', 'data-foco': 'borrar-proyecto', on: { click: (suceso) => abrirBaja(suceso.currentTarget, d.nombre) },
       }, icono(PAPELERA, 13), t('Borrar proyecto…')))));
+}
+
+// Con qué se abren las notas lo dice el servidor: un enlace, o una orden que ejecuta él.
+function botonDeNotas(d) {
+  const clase = 'mt-4 inline-flex items-center gap-1.5 text-sm text-enlace underline decoration-enlace/40 underline-offset-4 hover:decoration-enlace disabled:cursor-wait disabled:opacity-50';
+  const { texto, enlace } = d.editor;
+  if (enlace) {
+    // Una página web, en otra pestaña: aquí sustituiría al panel.
+    const aparte = /^https?:/i.test(enlace) && { target: '_blank', rel: 'noopener' };
+    return h('a', { clase, 'data-foco': 'abrir-notas', href: enlace, ...aparte }, icono(FUERA, 14), texto);
+  }
+  const abrir = async (boton) => {
+    boton.disabled = true;
+    await api('/api/notas', { proyecto: d.nombre }).catch(fallo);
+    boton.disabled = false;
+  };
+  return h('button', { clase, type: 'button', 'data-foco': 'abrir-notas', on: { click: (suceso) => abrir(suceso.currentTarget) } }, icono(FUERA, 14), texto);
 }
 
 // ---------- Centro: sesiones ----------

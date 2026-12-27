@@ -86,7 +86,7 @@ pub enum Accion {
     /// Una conversación, ya confirmada en la lista.
     Borrar(String),
     Copiar(String),
-    Obsidian,
+    AbrirNotas,
     NuevoProyecto,
     BorrarProyecto,
     Reglas,
@@ -958,7 +958,7 @@ impl Panel {
                 self.ventana.clipboard().set_text(&texto);
                 self.avisar(&t("Copiado al portapapeles."));
             }
-            Accion::Obsidian => self.abrir_en_obsidian(),
+            Accion::AbrirNotas => self.abrir_las_notas(),
             Accion::NuevoProyecto => self.abrir_alta(),
             Accion::BorrarProyecto => self.abrir_baja(),
             Accion::Reglas => self.abrir_reglas(),
@@ -1237,10 +1237,30 @@ impl Panel {
         });
     }
 
-    fn abrir_en_obsidian(self: &Rc<Self>) {
-        let notas = self.detalle.borrow().as_ref().and_then(|detalle| detalle.notas.clone());
-        let Some(notas) = notas else { return };
-        self.abrir_enlace(&con_consulta("obsidian://open", &[("path", &format!("{notas}/Ficha.md"))]));
+    /// Con el enlace del servidor; si no lo hay, las abre él con la orden de su configuración.
+    fn abrir_las_notas(self: &Rc<Self>) {
+        let Some(proyecto) = self.proyecto_que_se_ve() else { return };
+        let editor = self.detalle.borrow().as_ref().and_then(|detalle| detalle.editor.clone());
+        let Some(editor) = editor else { return };
+        if let Some(enlace) = editor.enlace {
+            return self.abrir_enlace(&enlace);
+        }
+        let (ruta, cuerpo) = ("/api/notas", json!({ "proyecto": proyecto }));
+        let pedida = Some((ruta.to_string(), cuerpo.clone()));
+        if *self.pedida.borrow() == pedida {
+            return;
+        }
+        self.pedida.replace(pedida.clone());
+        let panel = self.clone();
+        glib::spawn_future_local(async move {
+            if let Err(fallo) = mandar::<Value>(&panel.cliente, ruta, cuerpo).await {
+                panel.avisar(&fallo.to_string());
+            }
+            glib::timeout_future(DOBLE_CLIC).await;
+            if *panel.pedida.borrow() == pedida {
+                panel.pedida.replace(None);
+            }
+        });
     }
 
     fn abrir_enlace(self: &Rc<Self>, enlace: &str) {

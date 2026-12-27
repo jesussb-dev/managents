@@ -34,7 +34,7 @@ and resuming it sends all of them again. ManAgents suggests short sessions that 
 4. **Another day you open a new one**, instead of dragging the whole previous conversation along.
 
 The state of each project is kept in the **vault**, a folder of Markdown notes that you can open and edit
-with Obsidian. The notes are yours and can be read without ManAgents.
+with Obsidian or another editor. The notes are yours and can be read without ManAgents.
 
 ## How it was made
 
@@ -292,7 +292,7 @@ formats that these tools change often: with another version, something may stop 
 | Docker with Compose v2 | Optional | `compose` services |
 | Konsole or another terminal | Optional | Opening sessions and agents outside ManAgents. Konsole is the default; change it with `terminal` in the configuration |
 | `notify-send` (libnotify) | Optional | Desktop notifications |
-| Obsidian | Optional | Reading and editing the vault comfortably; any editor will do |
+| Obsidian | Optional | Reading and editing the vault comfortably; any other editor will do, with the `editor` key |
 
 ## Installation
 
@@ -397,6 +397,7 @@ are in Spanish too:
 | `cache`, `datos` | What can be regenerated and what is kept | `~/.cache/managents`, `~/.local/share/managents` |
 | `papelera` | The system trash, where deleted projects go | `~/.local/share/Trash` |
 | `terminal` | Command that opens the external terminal; `{dir}` is the project | Konsole |
+| `editor` | What opens the notes: a link (`"vscode://file{ruta}"`) or a command (`["kate", "{ruta}"]`); `{ruta}` is the note | Obsidian, if installed; otherwise there is no button |
 | `aviso_contexto` | Tokens from which a session counts as heavy | 150000 |
 | `tope_resumen` | Characters of the startup summary | 7000 |
 | `servicios` | Services of each project | None |

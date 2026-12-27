@@ -23,7 +23,7 @@ cuánto contexto arrastra cada sesión y avisa cuando conviene empezar otra.
 ## Vista general
 
 ```
-   Bóveda de Obsidian                 ManAgents                      Navegador
+   Bóveda de notas                    ManAgents                      Navegador
  ┌────────────────────┐     ┌──────────────────────────┐     ┌──────────────────────┐
  │ ficha, tareas,     │◄───►│ servidor en 127.0.0.1    │◄───►│ cabina y modo sesión │
  │ bitácora, mapa     │     │ (biblioteca estándar de  │     └──────────────────────┘
@@ -51,6 +51,7 @@ Principios:
 |---|---|
 | `managents/config.py` | Lee la configuración y descubre los proyectos |
 | `managents/boveda.py` | Lee las notas, marca y archiva tareas y construye el resumen de arranque |
+| `managents/editor.py` | Con qué se abren las notas: un enlace o una orden |
 | `managents/alta.py` | Crea un proyecto: carpeta con git y notas |
 | `managents/baja.py` | Borra un proyecto: carpeta y notas, a la papelera |
 | `managents/sesiones.py` | Índice de las sesiones de Claude Code: título, fecha, contexto y coste |
@@ -72,8 +73,9 @@ Principios:
 
 ## La bóveda
 
-Es una carpeta de notas en Markdown, `~/Boveda` por defecto, pensada para abrirse con Obsidian. ManAgents
-accede a ella por ficheros: leer una nota a través de un servidor MCP cuesta los mismos tokens.
+Es una carpeta de notas en Markdown, `~/Boveda` por defecto. Vale cualquier editor que trabaje sobre una carpeta;
+con cuál se abren desde el panel lo dice la clave `editor`. ManAgents accede a ella por ficheros: leer una nota a
+través de un servidor MCP cuesta los mismos tokens.
 
 ```
 Inicio.md                     índice con un enlace a cada ficha
@@ -513,6 +515,7 @@ Todas las rutas de `/api/` exigen la llave. Las de la terminal están en el docu
 | `POST /api/tarea`, `POST /api/archivar` | Marcar una tarea; archivar las hechas |
 | `GET /api/archivadas?nombre=` | Las tareas ya archivadas, con su fecha |
 | `POST /api/sesion`, `POST /api/ficha` | Abrir o reanudar una sesión; crear la ficha |
+| `POST /api/notas` | Abrir la ficha con la orden de `editor`; si es un enlace, lo abre la página o la aplicación |
 | `POST /api/borrar` | Borrar una conversación |
 | `GET /api/baja?nombre=`, `POST /api/baja` | Qué se borraría de un proyecto y qué lo impide; borrarlo, con `confirmacion` |
 | `GET /api/reglas?nombre=`, `POST /api/reglas` | Qué controles y qué reglas están puestos; activar los controles |
@@ -542,12 +545,19 @@ mensaje dice cuál es. Hay un ejemplo en
 | `cache`, `datos` | Lo que se puede regenerar y lo que se conserva | `~/.cache/managents`, `~/.local/share/managents` |
 | `papelera` | La del sistema, a donde van los proyectos borrados | `~/.local/share/Trash` |
 | `terminal` | Orden que abre la terminal externa; `{dir}` es el proyecto | Konsole |
+| `editor` | Con qué se abre la ficha: un enlace (`"vscode://file{ruta}"`) o una orden (`["kate", "{ruta}"]`); `{ruta}` es la nota | Obsidian si está al arrancar; si no, no hay botón |
 | `aviso_contexto` | Tokens a partir de los que una sesión es pesada | 150000 |
 | `tope_resumen` | Caracteres del resumen de arranque | 7000 |
 | `servicios` | Servicios de cada proyecto | Ninguno |
 | `tope_agente` | Minutos que puede trabajar un agente | 30 |
 | `modelo_agente` | Modelo que sale marcado al lanzar un agente | Ninguno |
 | `herramienta`, `herramientas` | Herramienta por defecto; modelo y ejecutable de OpenCode | `claude-code`; lo detectado |
+
+Un enlace de `editor` lleva la ruta codificada y lo abre quien tenga delante el panel; una orden la recibe tal cual y
+la ejecuta el servidor, que nunca acepta otra del navegador. Con una orden se puede abrir también la carpeta,
+`["code", "/ruta/de/la/bóveda", "{ruta}"]`, y un editor de terminal, que necesita la suya:
+`["konsole", "-e", "nvim", "{ruta}"]`. No se usa `xdg-open` por defecto porque abre lo asociado a Markdown, que no
+suele ser el editor de las notas. Tampoco se admiten enlaces `file:`, que el navegador no abre desde una página.
 
 ## Distribución
 

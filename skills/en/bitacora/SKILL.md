@@ -1,6 +1,6 @@
 ---
 name: bitacora
-description: Closes the working session by leaving a record in the Obsidian vault (~/Boveda) — adds the project's journal entry, updates its tasks and its map, and suggests general lessons. Use it when the user types /bitacora, says “let's wrap up” or “log the session”, or asks to save the state so that another session can pick it up.
+description: Closes the working session by leaving a record in the notes vault (~/Boveda) — adds the project's journal entry, updates its tasks and its map, and suggests general lessons. Use it when the user types /bitacora, says “let's wrap up” or “log the session”, or asks to save the state so that another session can pick it up.
 ---
 
 # Closing journal

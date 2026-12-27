@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from managents import adjuntados, agentes, alta, avisos, baja, boveda, cambios, config, demo, encuentro, fusion, guardian, idioma, informe, lanzador, puerta, reglas, servicios, sesiones, terminales, vivo
+from managents import adjuntados, agentes, alta, avisos, baja, boveda, cambios, config, demo, editor, encuentro, fusion, guardian, idioma, informe, lanzador, puerta, reglas, servicios, sesiones, terminales, vivo
 from managents.cuota import a_json as cuota_a_json
 from managents.herramientas import FalloDeHerramienta, codex_cuota, detectar
 from managents.herramientas.claude_code import ClaudeCode
@@ -364,6 +364,7 @@ class Panel:
             "bitacora": [],
             "arranque": None,
             "notas": None,
+            "editor": None,
             "seguir_por": None,
             "herramientas": self._herramientas_de_sesion(),
             "herramienta": self._herramienta_por_defecto(proyecto),
@@ -388,11 +389,24 @@ class Panel:
                     "tope": self.configuracion.tope_resumen,
                 },
                 notas=str(proyecto.notas),
+                editor=editor.boton(self.configuracion.editor, proyecto.notas / "Ficha.md"),
             )
             paso = boveda.seguir_por(entradas[0].cuerpo) if entradas else ""
             if paso:
                 datos["seguir_por"] = {"texto": paso, "entrada": entradas[0].titulo}
         return datos
+
+    def abrir_notas(self, nombre):
+        """Con la orden de la configuración. Si es un enlace, lo abren la página o la aplicación."""
+        proyecto = self._con_ficha(nombre)
+        orden = self.configuracion.editor
+        if not isinstance(orden, list):
+            raise Fallo(409, t("No hay ninguna orden configurada para abrir las notas."))
+        try:
+            editor.abrir(orden, proyecto.notas / "Ficha.md")
+        except editor.NoSeAbre as error:
+            raise Fallo(500, str(error)) from error
+        return {"abierto": True}
 
     def _borrables(self):
         return {h.nombre for h in (self.herramienta, *self.otras.values()) if h.capacidades.borrar}
@@ -1691,6 +1705,8 @@ class Manejador(BaseHTTPRequestHandler):
             return panel.encender_regla(proyecto, _campo(datos, "regla", str))
         if partes.path == "/api/definir":
             return panel.definir_proyecto(proyecto)
+        if partes.path == "/api/notas":
+            return panel.abrir_notas(proyecto)
         if partes.path == "/api/ficha":
             return panel.crear_ficha(proyecto, fuera=datos.get("fuera") is True)
         if partes.path == "/api/servicio":
@@ -1878,6 +1894,8 @@ def _publicar(opciones, puerto, token):
 
 def _servir(opciones, configuracion, claude, detectadas, al_salir=None):
     token = secrets.token_urlsafe(32)
+    if configuracion.editor is None:
+        configuracion.editor = editor.detectar()
     panel = Panel(configuracion, claude=claude, detectadas=detectadas)
     servidor = crear_servidor(panel, token, opciones.puerto)
     retirar = _publicar(opciones, servidor.server_address[1], token)

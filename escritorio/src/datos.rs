@@ -42,6 +42,9 @@ pub struct Detalle {
     pub actualizada: Option<String>,
     /// La carpeta de la bóveda, si tiene ficha.
     pub notas: Option<String>,
+    /// Con qué se abren sus notas, si hay con qué.
+    #[serde(default)]
+    pub editor: Option<Editor>,
     /// Las listas de sesiones que no se pudieron leer.
     #[serde(default)]
     pub aviso_sesiones: Vec<String>,
@@ -62,6 +65,14 @@ pub struct Herramienta {
     pub disponible: bool,
     /// Por qué no se puede usar.
     pub motivo: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Editor {
+    /// Lo que dice el botón.
+    pub texto: String,
+    /// Sin él, las abre el servidor con la orden de su configuración.
+    pub enlace: Option<String>,
 }
 
 impl Detalle {
@@ -677,6 +688,28 @@ mod pruebas {
         detalle.tiene_ficha = false;
         assert_eq!(con(&detalle, None), None);
     }
+
+    #[test]
+    fn con_que_se_abren_las_notas_puede_ser_un_enlace_una_orden_o_nada() {
+        let con = |editor: Option<serde_json::Value>| {
+            let mut suyo = serde_json::json!({
+                "nombre": "Faro", "resumen": "", "estado": "", "ruta": "/", "existe": true, "tiene_ficha": true, "servicios": 0,
+                "sesiones": [], "planetas": [], "tareas": [], "archivadas": 0, "ficha": "", "bitacora": [], "arranque": null, "seguir_por": null,
+                "herramientas": [], "herramienta": "claude-code",
+            });
+            if let Some(editor) = editor {
+                suyo["editor"] = editor;
+            }
+            serde_json::from_value::<Detalle>(suyo).unwrap().editor.map(|editor| (editor.texto, editor.enlace))
+        };
+        let enlace = serde_json::json!({"texto": "Abrir en Obsidian", "enlace": "obsidian://open?path=/n/Ficha.md"});
+        assert_eq!(con(Some(enlace)), Some(("Abrir en Obsidian".into(), Some("obsidian://open?path=/n/Ficha.md".into()))));
+        let orden = serde_json::json!({"texto": "Abrir las notas", "enlace": null});
+        assert_eq!(con(Some(orden)), Some(("Abrir las notas".into(), None)));
+        assert_eq!(con(Some(serde_json::Value::Null)), None);
+        assert_eq!(con(None), None, "un servidor anterior no lo manda");
+    }
+
     #[test]
     fn los_cambios_de_una_rama_llegan_con_binarios_y_sin_poder_comparar() {
         let cambios: Cambios = serde_json::from_value(serde_json::json!({

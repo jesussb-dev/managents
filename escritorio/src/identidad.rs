@@ -219,12 +219,11 @@ fn poner(todo: &gtk::Box, contenido: &Contenido, acciones: &Acciones) {
     }
     todo.append(&bajado(15, indicadores(d, coste, aviso)));
 
-    let obsidian =
-        fila(6, &[icono(trazos::FUERA, 14).upcast_ref(), etiqueta(&t("Abrir en Obsidian"), &["enlazado"]).upcast_ref()]);
-    let obsidian = bajado(15, boton_con(&obsidian, &["suelto", "texto", "enlace"], hacer(Accion::Obsidian)));
-    obsidian.set_halign(gtk::Align::Start);
-    if d.notas.is_some() {
-        todo.append(&obsidian);
+    if let Some(editor) = &d.editor {
+        let dentro = fila(6, &[icono(trazos::FUERA, 14).upcast_ref(), etiqueta(&editor.texto, &["enlazado"]).upcast_ref()]);
+        let notas = bajado(15, boton_con(&dentro, &["suelto", "texto", "enlace"], hacer(Accion::AbrirNotas)));
+        notas.set_halign(gtk::Align::Start);
+        todo.append(&notas);
     }
     let del_pie = |trazo, texto: String, clases: &[&str], accion| {
         let dentro = fila(6, &[icono(trazo, 13).upcast_ref(), etiqueta(&texto, &[]).upcast_ref()]);

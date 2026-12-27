@@ -54,6 +54,7 @@ Cambia a propósito:
 - [x] Crear un proyecto, con «Definirlo con Claude»
 - [x] Borrar un proyecto: impedimentos, avisos y escribir el nombre
 - [x] Reglas: controles, activar, encender una y las órdenes para copiar
+- [x] Abrir las notas con el editor de la configuración: un enlace, una orden, o sin botón
 
 ## Trabajo en marcha
 

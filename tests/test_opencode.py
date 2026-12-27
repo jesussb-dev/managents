@@ -12,7 +12,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from managents import config, servicios, servidor, sesiones, vivo
+from managents import avisos, config, servicios, servidor, sesiones, vivo
 from managents.herramientas import Capacidades, FalloDeHerramienta, opencode_base
 from managents.herramientas.detectar import SIN_MODELO, Detectada
 from managents.herramientas.opencode import FRENO, GANCHO, OpenCode
@@ -398,6 +398,95 @@ class ElPluginDeEnVivo(unittest.TestCase):
 
     def test_sin_fichero_de_avisos_no_hace_nada(self):
         self.assertIsNone(self.ejecutar(lambda avisos: {}))
+
+
+# Lo que emite OpenCode 1.19.6 al pedir permiso o preguntar, con el reloj en la mano: un número son segundos que pasan.
+PRUEBA_DE_LA_ESPERA = """
+const { mock } = await import('node:test');
+mock.timers.enable({ apis: ['setTimeout'] });
+const { default: plugin } = await import(process.argv[1]);
+const ganchos = await plugin.server({});
+for (const paso of JSON.parse(process.argv[2])) {
+  if (typeof paso === 'number') mock.timers.tick(paso * 1000);
+  else await ganchos.event({ event: { type: paso[0], properties: paso[1] } });
+}
+"""
+
+
+def pide(id, permiso, sesion="madre"):
+    return ["permission.asked", {"id": id, "sessionID": sesion, "permission": permiso, "patterns": ["SECRETO"], "metadata": {"command": "SECRETO"}}]
+
+
+def contesta(id, sesion="madre", respuesta="once"):
+    return ["permission.replied", {"requestID": id, "sessionID": sesion, "reply": respuesta}]
+
+
+def pregunta(id, sesion="madre"):
+    return ["question.asked", {"id": id, "sessionID": sesion, "questions": [{"question": "SECRETO"}]}]
+
+
+@unittest.skipUnless(shutil.which("node"), "hace falta node")
+class LaEspera(unittest.TestCase):
+    """OpenCode pide permiso o pregunta: se apunta si la persona no contesta en unos segundos."""
+
+    def apuntado(self, *pasos):
+        with tempfile.TemporaryDirectory() as carpeta:
+            avisos = Path(carpeta) / "a.jsonl"
+            hecho = subprocess.run(
+                [shutil.which("node"), "--input-type=module", "-e", PRUEBA_DE_LA_ESPERA, GANCHO.as_uri(), json.dumps(pasos)],
+                env={"PATH": "/usr/bin:/bin", "MANAGENTS_AVISOS": str(avisos)}, capture_output=True, text=True, timeout=30,
+            )
+            self.assertEqual(hecho.returncode, 0, hecho.stderr)
+            texto = avisos.read_text(encoding="utf-8") if avisos.exists() else ""
+        self.assertNotIn("SECRETO", texto)  # ni la orden ni la pregunta
+        return [(linea["s"], linea.get("h")) for linea in map(json.loads, texto.splitlines())]
+
+    def test_dice_que_pide_con_los_nombres_que_entienden_los_avisos(self):
+        for permiso, herramienta in (
+            ("bash", "Bash"), ("edit", "Edit"), ("read", "Read"), ("webfetch", "WebFetch"), ("websearch", "WebSearch"),
+            ("external_directory", "external_directory"),
+        ):
+            with self.subTest(permiso):
+                self.assertEqual(self.apuntado(pide("1", permiso), 6), [("espera", herramienta)])
+        self.assertEqual(self.apuntado(pregunta("1"), 6), [("espera", "AskUserQuestion")])
+        for herramienta in ("Bash", "Edit", "Read", "WebFetch", "WebSearch", "AskUserQuestion"):
+            self.assertIn(herramienta, avisos.ESPERA)
+
+    def test_si_se_contesta_enseguida_no_se_apunta_nada(self):
+        # Con `--auto`, OpenCode emite el permiso igual y se contesta él solo al momento.
+        self.assertEqual(self.apuntado(pide("1", "bash"), contesta("1"), 60), [])
+        self.assertEqual(self.apuntado(pide("1", "bash"), 5, contesta("1"), 60), [])
+        self.assertEqual(self.apuntado(pregunta("1"), 5, ["question.rejected", {"requestID": "1", "sessionID": "madre"}], 60), [])
+
+    def test_contestar_tras_el_aviso_se_apunta(self):
+        espera = ("espera", "Bash")
+        self.assertEqual(self.apuntado(pide("1", "bash"), 6, contesta("1"), 60), [espera, ("contesta", None)])
+        self.assertEqual(self.apuntado(pide("1", "bash"), 6, contesta("1", respuesta="reject"), 60), [espera, ("contesta", None)])
+        respondida = ["question.replied", {"requestID": "1", "sessionID": "madre", "answers": [["SECRETO"]]}]
+        self.assertEqual(self.apuntado(pregunta("1"), 6, respondida, 60), [("espera", "AskUserQuestion"), ("contesta", None)])
+
+    def test_dos_a_la_vez_son_un_aviso_y_otro_si_se_deja_la_segunda(self):
+        dos = pide("1", "bash"), pide("2", "bash")
+        self.assertEqual(self.apuntado(*dos, 60), [("espera", "Bash")])
+        self.assertEqual(self.apuntado(*dos, 6, contesta("1"), 6), [("espera", "Bash"), ("contesta", None), ("espera", "Bash")])
+        # Quien va contestando una tras otra está delante: los segundos cuentan desde la última respuesta.
+        self.assertEqual(self.apuntado(*dos, 5, contesta("1"), 5, contesta("2"), 60), [])
+
+    def test_si_piden_cosas_distintas_no_se_dice_cual(self):
+        self.assertEqual(self.apuntado(pide("1", "bash"), pide("2", "edit"), 6), [("espera", None)])
+
+    def test_otra_que_llega_mientras_no_retrasa_el_aviso(self):
+        self.assertEqual(self.apuntado(pide("1", "bash"), 4, pide("2", "bash"), 2), [("espera", "Bash")])
+
+    def test_lo_de_un_subagente_tambien_para_la_sesion(self):
+        hija = ["session.created", {"info": {"id": "hija", "parentID": "madre"}}]
+        self.assertEqual(self.apuntado(hija, pide("1", "bash", "hija"), 6), [("espera", "Bash")])
+
+    def test_un_turno_que_acaba_sin_contestar_no_deja_nada_esperando(self):
+        fin = ["session.idle", {"sessionID": "madre"}]
+        self.assertEqual(self.apuntado(pide("1", "bash"), 3, fin, 60), [("fin", None)])
+        # El fin de otra sesión no la borra.
+        self.assertEqual(self.apuntado(pide("1", "bash", "hija"), 3, fin, 3), [("fin", None), ("espera", "Bash")])
 
 
 class Configuracion(CarpetaTemporal):

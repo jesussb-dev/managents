@@ -709,6 +709,12 @@ class LoOcurrido(unittest.TestCase):
         self.assertEqual(self.que(*pregunta, contesta, {"s": "fin", "t": 905}), ["espera"])
         self.assertEqual(self.que(*pregunta, contesta, {"s": "fin", "t": 961}), ["espera", "turno"])
 
+    def test_el_minuto_cuenta_desde_que_contesta_en_opencode(self):
+        # Allí `antes` y `despues` solo salen de las herramientas de ficheros: contestar tiene su apunte.
+        pide = [{"s": "peticion", "t": 100}, {**ESPERA, "h": "Bash"}, {"s": "contesta", "t": 900}]
+        self.assertEqual(self.que(*pide, {"s": "fin", "t": 905}), ["espera"])
+        self.assertEqual(self.que(*pide, {"s": "fin", "t": 961}), ["espera", "turno"])
+
     def test_lo_que_pasa_sin_haber_esperado_no_reinicia_el_minuto(self):
         self.assertEqual(self.que({"s": "peticion", "t": 100}, antes("Read", "/a", "1", 155), {"s": "fin", "t": 161}), ["turno"])
 

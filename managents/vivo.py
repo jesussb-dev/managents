@@ -258,7 +258,7 @@ class Seguimiento:
             self._sucesos.append({"que": "espera", "para": herramienta or para})
         elif suceso == "permiso":
             self._pedidas.add(herramienta)
-        elif suceso == "peticion" or (self._esperando and suceso in ("antes", "despues", "fallo")):
+        elif suceso == "peticion" or (self._esperando and suceso in ("antes", "despues", "fallo", "contesta")):
             self._desde, self._esperando = momento, False
         elif suceso in ("inicio", "fin", "cortado"):
             if suceso == "cortado":  # también uno corto: nadie va a seguirlo si no se entera la persona

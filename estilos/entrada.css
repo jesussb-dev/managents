@@ -39,6 +39,8 @@
   --color-coral: #ff6b4a;
   --color-enlace: #a9c4ff;
   --color-violeta: #9b8cff;
+  --color-barra: rgb(168 184 255 / 0.3);
+  --color-barra-encima: rgb(168 184 255 / 0.55);
 
   /* Una sola familia: los títulos se distinguen por tamaño y peso, no por otra letra. */
   --font-sans: "Outfit", "Noto Sans", system-ui, sans-serif;
@@ -80,7 +82,16 @@
       var(--color-noche);
   }
 
-  * { scrollbar-width: thin; scrollbar-color: rgb(168 184 255 / 0.28) transparent; }
+  /* Las barras de desplazamiento: una píldora del color de la niebla, más clara con el ratón encima y dorada al
+     arrastrarla. Con `scrollbar-color`, Chrome no haría caso de lo demás: es solo para Firefox, que no deja más. */
+  @supports not selector(::-webkit-scrollbar) {
+    * { scrollbar-width: thin; scrollbar-color: var(--color-barra) transparent; }
+  }
+  ::-webkit-scrollbar { width: 10px; height: 10px; }
+  ::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent; }
+  ::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 99px; background-color: var(--color-barra); background-clip: padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background-color: var(--color-barra-encima); }
+  ::-webkit-scrollbar-thumb:active { background-color: var(--color-oro); }
   :focus-visible { outline: 2px solid var(--color-oro); outline-offset: 2px; }
 
   code {
@@ -95,6 +106,14 @@
 }
 
 @layer components {
+  /* ----- La barra de una fila de la cabecera (barra.js), en lugar de la del navegador ----- */
+  #proyectos, #sesiones-abiertas { scrollbar-width: none; }
+  .carril { position: absolute; height: 5px; border-radius: 99px; background: rgb(168 184 255 / 0.1); touch-action: none; }
+  .carril::before { content: ""; position: absolute; inset: -1px 0 -4px; } /* para acertar con el ratón */
+  .asa { display: block; height: 100%; border-radius: 99px; background: var(--color-barra); transition: background-color 0.15s; }
+  .carril:hover > .asa { background: var(--color-barra-encima); }
+  .carril.cogido > .asa { background: var(--color-oro); box-shadow: 0 0 8px rgb(242 193 78 / 0.5); transition: none; }
+
   /* ----- Sin WebGL: el visor sobra y la lista ocupa su sitio ----- */
   .sin-3d #cielo, .sin-3d .visor { display: none; }
   /* `!important`: las filas de `.centro` son utilidades, que ganan a esta capa. */
@@ -180,6 +199,8 @@
   /* ----- Terminal del modo sesión: un margen entre el texto y el borde del panel -----
      Los colores, incluida la barra de desplazamiento, van en el tema de terminal.js. */
   .xterm { padding: 0.6rem 0.8rem; }
+  /* Tan fina como las demás: xterm la hace de 14 px y le pone el color con `background`, que quitaría el recorte. */
+  .xterm .xterm-scrollable-element > .scrollbar > .slider { border: 4px solid transparent; border-radius: 99px; background-clip: padding-box !important; }
   /* El margen lo pinta el fondo de xterm, negro en su hoja: aquí, el del tema. Con !important
      porque su hoja no va en capas y, sin él, ganaría a esta. */
   .xterm .xterm-viewport { background-color: var(--color-abismo) !important; }

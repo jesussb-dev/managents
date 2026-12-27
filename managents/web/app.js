@@ -7,6 +7,7 @@
 import { h, svg, icono, enLinea, markdown, elementosDeLista, separarTitulo, entradasDeRegistro } from './md.js';
 import { IDIOMA, IDIOMAS, REGION, CAMPOS_DE_BITACORA, ENCARGOS, t, enTrozos, plural, cifra as conMiles, enMiles, elContexto, dichoDelContexto, enDolares, aLaHora } from './idioma.js';
 import { fusionEnCurso, pintarCambios, pintarFusion, resumenDeCambios } from './cambios.js';
+import { ponerBarra } from './barra.js';
 import { crearEscena, colorDeProyecto } from './escena.js';
 import { crearModoSesion } from './sesion.js';
 import { tamanoDelHueco } from './terminal.js';
@@ -32,6 +33,7 @@ const botonActualizar = document.getElementById('actualizar');
 const franjaCuota = document.getElementById('cuota');
 const accesoSesiones = document.getElementById('ir-a-sesiones');
 let modoSesion = null; // se crea al arrancar, cuando ya hay llave
+[barraProyectos, document.getElementById('sesiones-abiertas')].forEach(ponerBarra);
 
 // ---------- Iconos (trazos sobre una cuadrícula de 24) ----------
 

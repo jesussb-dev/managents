@@ -61,6 +61,18 @@ button.principal {
 button.principal:hover { background: linear-gradient(to bottom, #ffe08a, #f7cb60); }
 button:focus-visible, checkbutton:focus-visible > check { outline: 2px solid #f2c14e; outline-offset: 2px; }
 
+/* Las barras de desplazamiento, como en la web: una píldora del color de la niebla, más clara con el ratón encima y dorada
+   al arrastrarla. */
+scrollbar, scrollbar > range > trough { background: none; border: none; box-shadow: none; }
+scrollbar > range > trough > slider { background-color: alpha(#a8b8ff, 0.3); outline: none; }
+scrollbar > range > trough > slider:hover { background-color: alpha(#a8b8ff, 0.55); }
+scrollbar > range > trough > slider:active { background-color: #f2c14e; }
+/* La de las fichas, en el hueco de debajo: siempre fina y con su carril a la vista. */
+scrollbar.de-fichas { padding: 0; margin-bottom: 3px; }
+scrollbar.de-fichas > range > trough { margin: 0; padding: 2px 0; min-height: 5px; background: linear-gradient(alpha(#a8b8ff, 0.1), alpha(#a8b8ff, 0.1)) content-box; border-radius: 99px; }
+scrollbar.de-fichas > range > trough > slider { margin: 0; border: none; min-height: 5px; min-width: 32px; border-radius: 99px; }
+scrollbar.de-fichas > range > trough > slider:active { box-shadow: 0 0 8px alpha(#f2c14e, 0.5); }
+
 /* Cabecera */
 .cabecera { background: linear-gradient(to bottom, alpha(#030511, 0.95), alpha(#030511, 0.55)); border-bottom: 1px solid alpha(#a8b8ff, 0.15); padding: 0 19px; min-height: 56px; }
 .marca { font-size: 26px; font-weight: 500; letter-spacing: 0.6px; }

@@ -28,6 +28,7 @@ escribirlo. Lo que cambie a propósito se dice aquí.
 - [x] «Abrir en Konsole», al crear y al reanudar
 - [x] Barra de carga mientras la herramienta instala lo de sus plugins, con cancelar
 - [x] Terminal a todo lo ancho
+- [x] Si las sesiones o los proyectos no caben en la cabecera, una barra debajo para desplazarse, siempre a la vista
 - [x] Modelo y rama en la cabecera; tras `/clear`, la terminal pasa a ser la de la sesión nueva
 - [x] La sesión de OpenCode, con todo lo anterior, también reanudar una conversación suya: visto con la 1.19.6
 
@@ -86,6 +87,7 @@ Cambia a propósito:
 ## Diferencias a propósito
 
 - Bajo los paneles no se pintan estrellas: GTK no desenfoca lo que hay detrás.
+- La terminal no tiene barra de desplazamiento, y las de los paneles se esconden solas.
 - La escena se apaga con un botón, no con la dirección. Si se arrancó apagada, vuelve la próxima vez que se abre.
 - El planeta de la órbita en vivo no lleva los velos tenues que giran en la web.
 - Al mirar desde arriba la órbita en vivo, la cámara se aleja para que quepa entera; en la web se queda a la misma distancia.

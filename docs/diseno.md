@@ -415,6 +415,11 @@ guarda en el repo: el panel no compila nada al arrancar. La tipografía es Outfi
 legibilidad a tamaños pequeños y por encajar con la escena; se agranda un 8 % porque sus minúsculas son
 bajas.
 
+**Barras de desplazamiento.** Todas son una píldora del color de la niebla, más clara con el ratón encima y dorada al
+arrastrarla. Las de los proyectos y las sesiones abiertas, en la cabecera, salen debajo de las fichas en cuanto no caben, y
+se quedan a la vista: son propias (`barra.js`), porque la del navegador ocuparía alto y movería las fichas, o se
+escondería. Las demás son las del navegador; Firefox solo deja elegir el color, sin el cambio al pasar o arrastrar.
+
 **Tamaño de letra.** 16 px lo que se lee (`text-sm` o sin clase) y 14 px, como poco, lo secundario: rótulos,
 fechas, cuentas y botones (`text-xs`). Los únicos por debajo son los rótulos de la órbita, 12 px en un hueco
 estrecho. `tests/test_letra.py` falla si algo baja de ahí. Ninguna norma fija un mínimo (las WCAG piden que
@@ -578,6 +583,9 @@ o posteriores.
 - Con la ventana estrecha ceden las columnas y la cabecera (`ventana.rs` · `estrecha`). Si la cabecera pide más ancho del que
   hay, GTK agranda todo el contenido y se sale por la derecha: por eso la cuota se queda en sus porcentajes, luego sobra
   el nombre, después la cuota entera y, por debajo de 750 px, la campana de los avisos. Lo que pide en cada corte lo mide una prueba de `cabecera.rs`.
+- Las barras de desplazamiento llevan los colores de la web (`estilo.css`). La de las fichas de la cabecera es una
+  `gtk::Scrollbar` aparte, puesta encima, que se ve siempre que no caben; las demás se esconden solas, como en cualquier
+  aplicación de GTK. La terminal no tiene barra: se desplaza con la rueda.
 - La escena (`escena.rs` y `escena.glsl`) llena la ventana por detrás de todo y centra el sistema en el hueco del visor, con
   la cámara, las semillas y los colores de la web. Bajo los paneles no pinta estrellas, porque GTK no desenfoca lo de detrás.
   Con poco alto se queda solo el cielo, y en el modo sesión no se pinta.

@@ -16,7 +16,7 @@ REPO = Path(__file__).resolve().parents[2]
 PROYECTO = Path(os.environ.get("RUTA_DEL_PROYECTO", REPO))
 sys.path.insert(0, str(REPO))
 
-from managents import agentes, config, idioma, servidor, sesiones  # noqa: E402
+from managents import agentes, config, editor, idioma, servidor, sesiones  # noqa: E402
 
 modo, puerto, raiz = sys.argv[1], sys.argv[2], Path(sys.argv[3])
 ID = "11111111-1111-4111-8111-111111111111"
@@ -45,6 +45,8 @@ if os.environ.get("OPENCODE"):
     configuracion.herramientas = {"opencode": {"modelo": os.environ.get("OPENCODE_MODELO", "opencode/de-mentira"), "ejecutable": os.environ["OPENCODE"]}}
 if os.environ.get("OPENCODE_DATOS"):  # la carpeta de la base de OpenCode (`opencode.db`) de la que salen sus sesiones
     configuracion.opencode = Path(os.environ["OPENCODE_DATOS"])
+if os.environ.get("EDITOR_DE_NOTAS"):  # la clave `editor`, en JSON; sin ella, Obsidian si está, como en el de verdad (editor.mjs)
+    configuracion.editor = editor.definir(json.loads(os.environ["EDITOR_DE_NOTAS"]))
 if os.environ.get("BOVEDA_REAL"):  # solo lectura: la bóveda de siempre ya está confiada para `--add-dir`, la desechable no
     configuracion.boveda = Path.home() / "Boveda"
 if os.environ.get("SESIONES_REALES"):  # para ver «En vivo» con el `claude` de verdad: su contexto sale de ahí

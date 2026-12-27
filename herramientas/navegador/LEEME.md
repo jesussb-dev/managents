@@ -45,6 +45,7 @@ node $H/aprobar-agente.mjs $T        # confirmar, esperar a la CI, que falle, vo
 node $H/detectar.mjs $T sin-opencode # «Abrir con» según lo detectado; sin-modelo y con-modelo, con un OpenCode
                                      # desechable en el PATH (ver «Variables de lanzar.py», abajo)
 node $H/editor.mjs $T                # con qué se abren las notas: enlace, orden, orden que falla, Obsidian y nada (arranca él sus ManAgents)
+node $H/barras.mjs $T                # las barras de desplazamiento: la de la cabecera, que sale y se arrastra, y los colores (arranca él su ManAgents)
 
 # Con el `claude` de verdad (no envía ningún mensaje: solo /help y /exit)
 python3 $H/lanzar.py real 8790 $T/datos-real > $T/managents-real.log 2>&1 &

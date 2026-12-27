@@ -10,9 +10,9 @@ import { UnicodeGraphemesAddon } from '/vendor/xterm/addon-unicode-graphemes.js'
 export const TEMA = {
   background: '#030511', foreground: '#eef1ff', cursor: '#f2c14e', cursorAccent: '#030511',
   selectionBackground: 'rgba(168, 184, 255, 0.3)',
-  scrollbarSliderBackground: 'rgba(168, 184, 255, 0.18)',
-  scrollbarSliderHoverBackground: 'rgba(168, 184, 255, 0.32)',
-  scrollbarSliderActiveBackground: 'rgba(242, 193, 78, 0.45)',
+  scrollbarSliderBackground: 'rgba(168, 184, 255, 0.3)',
+  scrollbarSliderHoverBackground: 'rgba(168, 184, 255, 0.55)',
+  scrollbarSliderActiveBackground: '#f2c14e',
   black: '#0b1026', red: '#ff6b4a', green: '#5cc8b8', yellow: '#f2c14e',
   blue: '#a9c4ff', magenta: '#9b8cff', cyan: '#7fd6e8', white: '#cdd4ee',
   brightBlack: '#a3adcf', brightRed: '#ff8f75', brightGreen: '#8fe0d3', brightYellow: '#ffd873',

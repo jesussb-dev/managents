@@ -6,7 +6,7 @@
 // Los datos llegan por el flujo de las terminales (suceso `vivo`); aquí solo se pintan, como texto.
 
 import { h } from './md.js';
-import { ACCIONES, t, plural, cifra as conMiles, enMiles } from './idioma.js';
+import { ACCIONES, t, plural, enMiles, elContexto, dichoDelContexto } from './idioma.js';
 
 const ROTULO = 'flex items-baseline justify-between gap-3 text-xs font-semibold tracking-[0.14em] text-tinta-3 uppercase';
 const DETALLE = 'font-normal tracking-normal normal-case tabular-nums';
@@ -20,12 +20,13 @@ const PUNTO_EDITADO = 'size-2 rounded-full bg-oro';
 const PUNTO_LEIDO = 'size-2 rounded-full bg-enlace/75';
 const TRAMO_LARGO = 38; // caracteres de ruta a partir de los cuales se recorta por la izquierda
 
-// «20 s», «4 min», «2 h»: cuánto hace de un momento que viene en segundos de reloj.
+// «20 s», «4 min», «2 h», «7 d»: cuánto hace de un momento que viene en segundos de reloj.
 function hace(momento) {
   const segundos = Math.max(0, Date.now() / 1000 - momento);
   if (segundos < 60) return `${Math.max(1, Math.floor(segundos))} s`;
   if (segundos < 3600) return `${Math.floor(segundos / 60)} min`;
-  return `${Math.floor(segundos / 3600)} h`;
+  const horas = Math.floor(segundos / 3600);
+  return horas < 48 ? `${horas} h` : `${Math.floor(horas / 24)} d`;
 }
 
 // De una ruta larga se ve el final, que es lo que la distingue.
@@ -57,12 +58,13 @@ export function crearColumnaVivo({ con3d }) {
   // ----- Arriba: la órbita, o el medidor plano si no hay 3D -----
   const capa = h('div', { clase: 'capa pointer-events-none absolute inset-0 overflow-hidden', 'aria-hidden': 'true' });
   const cifra = h('strong', { clase: 'text-4xl leading-none font-medium tabular-nums' }, '—');
+  const unidad = h('span', { clase: 'text-tinta-2' });
   const lleno = h('span', { clase: 'absolute inset-y-0 left-0 rounded-full bg-linear-to-r from-verde to-oro shadow-[0_0_12px_rgba(242,193,78,0.5)]' });
   const raya = h('span', { clase: 'absolute -top-1 -bottom-1 left-3/4 w-0.5 rounded-full bg-coral' });
   const marcaAviso = h('span', { clase: 'absolute left-3/4 -translate-x-1/2 text-coral' });
   const tope = h('span', { clase: 'absolute right-0' });
   const plano = h('div', { clase: 'px-4 pt-10 pb-4' },
-    h('p', { clase: 'flex items-baseline gap-2' }, cifra, h('span', { clase: 'text-tinta-2' }, t('tokens de contexto'))),
+    h('p', { clase: 'flex items-baseline gap-2' }, cifra, unidad),
     h('p', { clase: 'relative mt-3 h-2 rounded-full bg-niebla/15' }, lleno, raya),
     h('p', { clase: 'relative mt-1.5 h-4 text-xs tabular-nums text-tinta-3' }, h('span', { clase: 'absolute left-0' }, '0'), marcaAviso, tope));
   const ancla = con3d
@@ -121,10 +123,13 @@ export function crearColumnaVivo({ con3d }) {
         t('Aún no ha tocado ningún archivo. Aparecen aquí cuando la sesión los lee o los edita (cuenta desde que se abrió en el panel).')));
       return;
     }
-    archivos.replaceChildren(...lista.map((archivo) => h('li', { clase: archivo.ahora ? FILA_AHORA : FILA, title: archivo.ruta },
+    const filas = lista.map((archivo) => h('li', { clase: archivo.ahora ? FILA_AHORA : FILA, title: archivo.ruta },
       h('i', { clase: `${archivo.estado === 'leido' ? PUNTO_LEIDO : PUNTO_EDITADO}${archivo.ahora ? ' animate-pulse shadow-[0_0_9px_currentColor]' : ''}` }),
       h('code', { clase: 'truncate text-xs text-tinta' }, abreviar(archivo.ruta)),
-      h('em', { clase: `text-xs whitespace-nowrap not-italic tabular-nums ${archivo.ahora ? 'text-oro' : 'text-tinta-3'}` }, detalleDeArchivo(archivo)))));
+      h('em', { clase: `text-xs whitespace-nowrap not-italic tabular-nums ${archivo.ahora ? 'text-oro' : 'text-tinta-3'}` }, detalleDeArchivo(archivo))));
+    const deAntes = lista.findIndex((archivo) => archivo.antes); // van los últimos: se tocaron antes que los demás
+    if (deAntes >= 0) filas.splice(deAntes, 0, h('li', { clase: 'px-2 pt-1.5 text-xs text-tinta-3' }, t('Antes de reanudar, sin lo de las órdenes de terminal')));
+    archivos.replaceChildren(...filas);
     const oculto = (datos.editados + datos.leidos) - lista.length;
     if (oculto > 0) archivos.append(h('li', { clase: 'px-2 pt-1 text-xs text-tinta-3' }, t('y {oculto} más', { oculto })));
   }
@@ -138,15 +143,16 @@ export function crearColumnaVivo({ con3d }) {
     aumento.textContent = vivo && vivo.aumento ? t('+{tokens} en el último turno', { tokens: enMiles(vivo.aumento) }) : '';
 
     if (con3d) {
-      const partes = vivo && vivo.contexto != null
-        ? [t('{n} tokens de contexto', { n: conMiles(vivo.contexto) }), t('aviso a los {tokens}', { tokens: enMiles(vivo.aviso) })]
+      const partes = vivo && (vivo.contexto != null || vivo.compactada)
+        ? [dichoDelContexto(vivo), t('aviso a los {tokens}', { tokens: enMiles(vivo.aviso) })]
         : [t('Sesión sin turnos todavía')];
       ancla.setAttribute('aria-label', t('Órbita en vivo. {partes}. El aro es el contexto, las lunas son los archivos y los rombos, las skills.', { partes: partes.join(', ') }));
     } else {
       const contexto = vivo ? vivo.contexto : null;
       const avisoEn = vivo ? vivo.aviso : 150000;
       const maximo = avisoEn / 0.75;
-      cifra.textContent = contexto == null ? '—' : enMiles(contexto);
+      cifra.textContent = vivo ? elContexto(vivo) : '—';
+      unidad.textContent = vivo && vivo.compactada ? t('tokens, recién compactada') : t('tokens de contexto');
       lleno.style.width = `${contexto ? Math.max(1.5, Math.min(100, (contexto / maximo) * 100)) : 0}%`;
       marcaAviso.textContent = t('aviso {tokens}', { tokens: enMiles(avisoEn) });
       tope.textContent = enMiles(maximo);

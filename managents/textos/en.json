@@ -831,5 +831,10 @@
   "El agente no dejó ningún commit en su rama.": "The agent left no commits on its branch.",
   "Sus commits no cambian ningún fichero.": "Its commits do not change any file.",
   "Ficheros que dejó sin commit en su worktree: {cuantos}. Aquí no salen.": "Files it left uncommitted in its worktree: {cuantos}. They are not shown here.",
-  "Commits de la rama de después de su sesión: {cuantos}. No son suyos y aquí no salen.": "Commits on the branch from after its session: {cuantos}. They are not its own and are not shown here."
+  "Commits de la rama de después de su sesión: {cuantos}. No son suyos y aquí no salen.": "Commits on the branch from after its session: {cuantos}. They are not its own and are not shown here.",
+  "compactada": "compacted",
+  "Compactada: el contexto se sabrá con la próxima respuesta": "Compacted: the context will be known with the next reply",
+  "Compactada: {n} tokens de contexto o más; se sabrá con la próxima respuesta": "Compacted: {n} tokens of context or more; known with the next reply",
+  "tokens, recién compactada": "tokens, just compacted",
+  "Antes de reanudar, sin lo de las órdenes de terminal": "Before resuming, not counting terminal commands"
 }

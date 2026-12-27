@@ -15,7 +15,7 @@ use gtk::prelude::*;
 use gtk::{glib, graphene, gsk, pango};
 
 use crate::datos::Hilo;
-use crate::idioma::{en_dolares, en_miles, t, t_con};
+use crate::idioma::{dicho_del_contexto, el_contexto, en_dolares, en_miles, t, t_con};
 use crate::piezas::{color, con_alfa, con_movimiento, dar_cuerda, Lienzo, CORAL, ORO, TINTA, TINTA_2, TINTA_3, VERDE};
 use crate::sesiones::Lista;
 
@@ -75,6 +75,7 @@ struct Planeta {
     id: String,
     titulo: String,
     contexto: Option<u64>,
+    compactada: bool,
     coste: Option<f64>,
     /// Cuántas sesiones ha tenido: con `/clear` sigue siendo el mismo.
     sesiones: u32,
@@ -159,13 +160,14 @@ impl Sistema {
             let coste = sesion.coste.unwrap_or(0.0);
             let con_anillos = coste >= COSTE_CON_ANILLOS;
             let abierta = abiertas.contains(&sesion.id);
-            let cifra = sesion.contexto.map(en_miles);
+            let cifra = sesion.contexto.map(|_| el_contexto(sesion.contexto, sesion.compactada, en_miles));
             let rotulo = if abierta { cifra.into_iter().chain([t("sesión abierta")]).collect() } else { Vec::from_iter(cifra) };
             let orbita = sesion.contexto.map_or(R_MIN - 1.0, |n| radio_de(n as f32 / maximo));
             Planeta {
                 id: sesion.id.clone(),
                 titulo: sesion.nombre(),
                 contexto: sesion.contexto,
+                compactada: sesion.compactada,
                 coste: sesion.coste,
                 sesiones: sesion.sesiones,
                 pesada,
@@ -1429,8 +1431,8 @@ fn pintar_rotulos(
     }
 
     let Some(planeta) = sistema.planetas.iter().find(|p| p.se_ve() && Some(p.id.as_str()) == destacado) else { return };
-    let dice = match planeta.contexto.map(en_miles) {
-        None => t("Sin turnos"),
+    let dice = match planeta.contexto.map(|_| el_contexto(planeta.contexto, planeta.compactada, en_miles)) {
+        None => dicho_del_contexto(None, planeta.compactada),
         Some(tokens) if planeta.pesada => t_con("{tokens} de contexto, pasa del umbral", &[("tokens", &tokens)]),
         Some(tokens) => t_con("{tokens} de contexto", &[("tokens", &tokens)]),
     };
@@ -1580,6 +1582,7 @@ mod pruebas {
             sesion: format!("{cuales}-{i}"),
             titulo: format!("{cuales} {i}"),
             contexto: Some(20_000 + 5_000 * i),
+            compactada: false,
             coste: Some(1.0),
             sesiones: 1,
         };

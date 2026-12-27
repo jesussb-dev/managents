@@ -153,6 +153,7 @@ export function crearModoSesion({
       escena.orbitar({ ancla: columna.ancla, capa: columna.capa }, {
         id: planetaSuyo(actual) || actual.id,
         contexto: vivo ? vivo.contexto : null,
+        compactada: Boolean(vivo && vivo.compactada),
         aviso: vivo ? vivo.aviso : 150000,
         archivos: vivo ? vivo.archivos.lista : [],
         skills: vivo && vivo.skills ? vivo.skills.usadas : [],

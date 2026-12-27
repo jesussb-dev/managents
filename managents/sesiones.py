@@ -31,6 +31,7 @@ class Sesion:
     tamano: int
     herramienta: str = "claude-code"  # la que la guardó: con ella se reanuda
     hilo: str = ""  # la primera de las que enlaza `/clear`; ella misma, si no viene de otra
+    compactada: bool = False  # y sin respuestas desde entonces: `contexto` es un mínimo, o None si no consta
 
     def __post_init__(self):
         self.hilo = self.hilo or self.id
@@ -122,6 +123,7 @@ def leer_sesion(ruta):
         coste=hallado["coste"],
         rama=hallado["rama"] or "",
         tamano=tamano,
+        compactada=hallado["compactada"],
     )
 
 
@@ -170,6 +172,7 @@ def planetas(las_sesiones):
             "sesion": suyas[0].id,
             "titulo": suyas[0].titulo,
             "contexto": suyas[0].contexto,
+            "compactada": suyas[0].compactada,
             "coste": sum(costes) if costes else None,
             "sesiones": len(suyas),
         })
@@ -189,8 +192,22 @@ def contexto_de(entrada):
     )
 
 
+def es_compactacion(entrada):
+    """La marca de que Claude Code ha resumido la conversación: el contexto de antes ya no vale."""
+    return entrada.get("type") == "system" and entrada.get("subtype") == "compact_boundary" and not entrada.get("isSidechain")
+
+
+def contexto_tras_compactar(entrada):
+    """Lo que ocupan los mensajes que quedan, o None. Es un mínimo: no cuenta las instrucciones ni las herramientas,
+    que en 54 compactaciones reales sumaban entre 44.000 y 125.000 tokens más."""
+    datos = entrada.get("compactMetadata")
+    tokens = datos.get("postTokens") if isinstance(datos, dict) else None
+    return tokens if type(tokens) is int and tokens > 0 else None
+
+
 def _extraer(entradas):
     hallado = dict.fromkeys(["a_mano", "de_la_ia", "ultimo_mensaje", "fecha", "contexto", "coste", "rama"])
+    hallado["compactada"] = False
     for entrada in entradas:
         tipo = entrada.get("type")
         if isinstance(entrada.get("timestamp"), str):
@@ -206,8 +223,11 @@ def _extraer(entradas):
         elif tipo == "assistant":
             contexto = contexto_de(entrada)
             if contexto:
-                hallado["contexto"] = contexto
+                hallado["contexto"], hallado["compactada"] = contexto, False
                 hallado["rama"] = entrada.get("gitBranch")
+        elif es_compactacion(entrada):
+            hallado["contexto"], hallado["compactada"] = contexto_tras_compactar(entrada), True
+            hallado["rama"] = entrada.get("gitBranch") or hallado["rama"]
     return hallado
 
 

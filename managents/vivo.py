@@ -10,7 +10,7 @@ Tres piezas:
 - `Vigia`, que relee los avisos y la transcripción de cada sesión abierta y avisa cuando cambia
   lo que se ve.
 El contexto, el modelo y las skills cargadas salen de la transcripción, como en `sesiones`: los
-ganchos no los traen.
+ganchos no los traen. De ella salen también, al reanudar, los archivos de antes (`tocados_en`).
 """
 
 import json
@@ -29,6 +29,7 @@ from pathlib import Path
 from managents import sesiones
 from managents.gancho import ESPERAS
 from managents.idioma import t
+from managents.informe import segundos_de
 
 GANCHO = Path(__file__).with_name("gancho.py")
 LINEA_DE_ESTADO = Path(__file__).with_name("linea_de_estado.py")
@@ -36,6 +37,7 @@ LINEA_DE_ESTADO = Path(__file__).with_name("linea_de_estado.py")
 HERRAMIENTAS = "Read|Edit|Write|NotebookEdit|Skill|Bash|AskUserQuestion|ExitPlanMode"
 TURNO_LARGO = 60  # segundos de trabajo sin la persona a partir de los que se avisa de que un turno ha acabado
 ACCIONES = {"Read": "leyendo", "Edit": "editando", "Write": "escribiendo", "NotebookEdit": "editando"}
+DE_FICHEROS = re.compile(rb'"name": ?"(?:' + "|".join(ACCIONES).encode() + rb')"')
 MINIMO_AHORA = 1.5  # segundos que un toque sigue «ahora», aunque una lectura dure milisegundos
 ARCHIVOS_A_LA_VISTA = 60
 CAMBIOS_MAXIMOS = 30  # de una orden de terminal: si cambia más sin nombrarlos (un `git switch`), no son ediciones
@@ -155,8 +157,44 @@ def ficheros_de(repositorio):
     return {ruta: cuando for ruta in rutas if (cuando := cambio_de(ruta)) is not None}
 
 
+def tocados_en(transcripcion):
+    """[(herramienta, ruta, cuándo, si lo creó)] de lo que ya leyó y editó una conversación, por orden.
+
+    Solo lo de sus herramientas de ficheros y que salió bien: de una orden de terminal no consta qué cambió."""
+    pedidos, tocados = {}, []
+    try:
+        with open(transcripcion, "rb") as fichero:
+            for linea in fichero:
+                pide = b'"tool_use"' in linea and DE_FICHEROS.search(linea)
+                if not pide and not (pedidos and b'"tool_result"' in linea):
+                    continue
+                try:
+                    entrada = json.loads(linea)
+                except ValueError:
+                    continue
+                mensaje = entrada.get("message") if isinstance(entrada, dict) and not entrada.get("isSidechain") else None
+                partes = mensaje.get("content") if isinstance(mensaje, dict) else None
+                for parte in partes if isinstance(partes, list) else []:
+                    if not isinstance(parte, dict):
+                        continue
+                    if parte.get("type") == "tool_use" and parte.get("name") in ACCIONES:
+                        datos = parte.get("input") if isinstance(parte.get("input"), dict) else {}
+                        ruta = datos.get("file_path") or datos.get("notebook_path")
+                        cuando = segundos_de(entrada.get("timestamp"))
+                        if isinstance(ruta, str) and cuando is not None:
+                            pedidos[parte.get("id")] = (parte["name"], ruta, cuando)
+                    elif parte.get("type") == "tool_result":
+                        pedido = pedidos.pop(parte.get("tool_use_id"), None)
+                        if pedido and not parte.get("is_error"):
+                            hecho = entrada.get("toolUseResult")
+                            tocados.append((*pedido, isinstance(hecho, dict) and hecho.get("type") == "create"))
+    except OSError:
+        return []  # nueva: aún no tiene transcripción
+    return tocados
+
+
 class Seguimiento:
-    """Archivos y skills que una sesión ha tocado desde que se abrió en el panel."""
+    """Archivos y skills que una sesión ha tocado desde que se abrió en el panel, y los archivos de antes (`recordar`)."""
 
     def __init__(self, raiz):
         self.raiz = Path(raiz)
@@ -185,6 +223,18 @@ class Seguimiento:
         if self.contexto is None or self._al_empezar is None or self.contexto < self._al_empezar:
             return None
         return self.contexto - self._al_empezar
+
+    def recordar(self, tocados):
+        """Lo que la conversación tocó antes de reanudarla (`tocados_en`)."""
+        for herramienta, ruta, cuando, creado in tocados:
+            archivo = self._archivo(ruta)
+            archivo.update(accion=ACCIONES[herramienta], ultimo=max(archivo["ultimo"], cuando), antes=True)
+            if herramienta == "Read":
+                archivo["lecturas"] += 1
+            else:
+                archivo["ediciones"] += 1
+                archivo["contado"] = max(archivo["contado"], cuando)
+                archivo["creado"] = archivo["creado"] or creado
 
     def sucesos(self):
         """Lo ocurrido desde la última vez que se preguntó, cada cosa con su `que`:
@@ -307,9 +357,11 @@ class Seguimiento:
                 archivo["lecturas"] += 1
 
     def _archivo(self, ruta):
-        # `contado`: hasta cuándo están contados sus cambios.
+        """El apunte de un fichero que se toca. `contado`: hasta cuándo están contados sus cambios."""
         vacio = {"lecturas": 0, "ediciones": 0, "creado": False, "ultimo": 0, "accion": "", "en_vuelo": {}, "contado": 0}
-        return self._archivos.setdefault(ruta, vacio)
+        archivo = self._archivos.setdefault(ruta, vacio)
+        archivo["antes"] = False
+        return archivo
 
     def _tocar(self, suceso, apunte, momento):
         herramienta = apunte["h"]
@@ -361,6 +413,7 @@ class Seguimiento:
                     "ultimo": archivo["ultimo"],
                     "ahora": bool(archivo["en_vuelo"]) or ahora - archivo["ultimo"] < MINIMO_AHORA,
                     "accion": archivo["accion"],
+                    "antes": archivo["antes"],
                 }
             )
         lista.sort(key=lambda archivo: (not archivo["ahora"], -archivo["ultimo"], archivo["ruta"]))
@@ -402,6 +455,7 @@ class Transcripcion:
     def __init__(self, ruta):
         self.ruta = Path(ruta)
         self.contexto = None  # tokens del último turno, como en la lista de sesiones
+        self.compactada = False  # y sin respuestas desde entonces: `contexto` es un mínimo
         self.modelo = ""
         self.rama = ""
         self.cargadas = []
@@ -431,7 +485,8 @@ class Transcripcion:
                 self._lineas(fichero.read(tamano - self._leido))
 
     def _primera(self, tamano):
-        """La lista de skills está al principio; el contexto, al final. Lo de en medio no se lee."""
+        """La lista de skills está al principio; el contexto, al final. Lo de en medio no se lee, salvo que al final
+        no haya ningún turno: tras compactar, lo que Claude Code vuelve a adjuntar puede llenarlo."""
         if tamano <= CABEZA + sesiones.VENTANA:
             with open(self.ruta, "rb") as fichero:
                 self._leido = 0
@@ -441,10 +496,15 @@ class Transcripcion:
             for linea in fichero.read(CABEZA).split(b"\n")[:-1]:
                 if b"skill_listing" in linea or b'"model"' in linea:
                     self._entrada(linea, solo_adjuntos=True)
-            fichero.seek(tamano - sesiones.VENTANA)
-            cola = fichero.read(sesiones.VENTANA)
-        self._leido = tamano - sesiones.VENTANA + cola.find(b"\n") + 1  # desde una línea entera
-        self._lineas(cola[cola.find(b"\n") + 1 :])
+            cuanto = sesiones.VENTANA
+            while True:
+                fichero.seek(tamano - cuanto)
+                cola = fichero.read(cuanto)
+                self._leido = tamano - cuanto + cola.find(b"\n") + 1  # desde una línea entera
+                self._lineas(cola[cola.find(b"\n") + 1 :])
+                if self.contexto is not None or cuanto >= min(tamano, sesiones.VENTANA_MAXIMA):
+                    return
+                cuanto = min(4 * cuanto, tamano)
 
     def _lineas(self, datos):
         """Atiende las líneas enteras de `datos`; una a medio escribir se deja para la próxima."""
@@ -481,13 +541,15 @@ class Transcripcion:
         elif tipo == "assistant":
             contexto = sesiones.contexto_de(entrada)
             if contexto:
-                self.contexto = contexto
+                self.contexto, self.compactada = contexto, False
                 self.rama = entrada.get("gitBranch") or self.rama
                 modelo = entrada["message"].get("model")
                 if isinstance(modelo, str) and modelo.startswith("claude-"):
                     self.modelo = nombre_de_modelo(modelo)
+        elif sesiones.es_compactacion(entrada):
+            self.contexto, self.compactada, self._al_empezar = sesiones.contexto_tras_compactar(entrada), True, None
         elif tipo == "user" and _es_peticion(entrada):
-            self._al_empezar = self.contexto
+            self._al_empezar = None if self.compactada else self.contexto  # desde un mínimo no se sabe cuánto crece
 
 
 class _Seguida:
@@ -501,6 +563,8 @@ class _Seguida:
         self.sesion = sesion  # la que se abrió; los avisos pueden traer otra (tras `/clear`)
         self.aviso = aviso
         self.seguimiento = Seguimiento(raiz)
+        if self.transcripciones is not None and sesion:
+            self.seguimiento.recordar(tocados_en(self.transcripciones / f"{sesion}.jsonl"))
         self.transcripcion = None
         self.leido = 0
         self.publicado = None
@@ -539,6 +603,7 @@ class _Seguida:
             "sesion": seguimiento.sesion or self.sesion,
             # Sin transcripción (OpenCode), el contexto y el modelo vienen de los propios avisos.
             "contexto": transcripcion.contexto if transcripcion.contexto is not None else seguimiento.contexto,
+            "compactada": transcripcion.compactada,
             "aumento": transcripcion.aumento if transcripcion.contexto is not None else seguimiento.aumento,
             "aviso": self.aviso,
             "modelo": transcripcion.modelo or seguimiento.modelo,

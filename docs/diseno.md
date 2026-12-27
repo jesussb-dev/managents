@@ -158,6 +158,8 @@ Code salen de sus `.jsonl`, que pueden pesar cientos de megas. Por eso solo se l
 - **Título:** el puesto a mano; si no hay, el que generó la IA; si tampoco, el último mensaje.
 - **Contexto:** los tokens de entrada más los de caché del último turno del hilo principal. No cuentan
   los subagentes.
+- **Recién compactada:** hasta la siguiente respuesta solo se sabe un mínimo, y así se dice («≥24k»).
+  [Por qué](diseno-sesion-en-navegador.md#recién-compactada).
 - **Aviso:** por encima de 150.000 tokens (`aviso_contexto`), la sesión se marca como pesada.
 
 Una sesión nueva se abre con el resumen de arranque, acceso a la bóveda y el nombre

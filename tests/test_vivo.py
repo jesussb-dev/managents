@@ -35,6 +35,21 @@ def turno(contexto, **mas):
     }
 
 
+def compactada(tokens):
+    """La marca que deja Claude Code al compactar, con lo que ocupan los mensajes que quedan."""
+    return {"type": "system", "subtype": "compact_boundary", "isSidechain": False, "compactMetadata": {"postTokens": tokens}}
+
+
+def pide(herramienta, ruta, identificador, momento="2026-12-26T23:00:00.000Z", clave="file_path", **mas):
+    uso = {"type": "tool_use", "id": identificador, "name": herramienta, "input": {clave: ruta}}
+    return {"type": "assistant", "isSidechain": False, "timestamp": momento, "message": {"content": [uso]}, **mas}
+
+
+def contesta(identificador, fallo=False, tipo=None):
+    hecho = {"type": "tool_result", "tool_use_id": identificador, "content": "ok", **({"is_error": True} if fallo else {})}
+    return {"type": "user", "message": {"role": "user", "content": [hecho]}, "toolUseResult": "Error" if fallo else {"type": tipo}}
+
+
 PETICION = {"type": "user", "message": {"role": "user", "content": "haz algo"}}
 RESULTADO = {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "content": "ok"}]}}
 
@@ -171,7 +186,7 @@ class Archivos(unittest.TestCase):
         self.apuntar(antes("Read", "/repo/managents/a.py", "t1", 10), despues("Read", "/repo/managents/a.py", "t1", 10.01))
         self.assertEqual(
             self.uno(),
-            {"ruta": "managents/a.py", "estado": "leido", "veces": 1, "ultimo": 10.01, "ahora": False, "accion": "leyendo"},
+            {"ruta": "managents/a.py", "estado": "leido", "veces": 1, "ultimo": 10.01, "ahora": False, "accion": "leyendo", "antes": False},
         )
 
     def test_editado_gana_a_leido_y_cuenta_las_ediciones(self):
@@ -501,6 +516,42 @@ class LaTranscripcion(unittest.TestCase):
         self.transcripcion.leer()
         self.assertIsNone(self.transcripcion.aumento)
 
+    def test_recien_compactada_dice_lo_que_queda_como_minimo_hasta_la_siguiente_respuesta(self):
+        escribir(self.ruta, [PETICION, turno(293_725)])
+        self.transcripcion.leer()
+        self.assertFalse(self.transcripcion.compactada)
+        escribir(self.ruta, [compactada(24_501)], "a")
+        self.transcripcion.leer()
+        t = self.transcripcion
+        self.assertEqual((t.contexto, t.compactada, t.aumento), (24_501, True, None))
+        # Lo que va del mínimo a la cifra de verdad no es lo que ha crecido en el turno.
+        escribir(self.ruta, [PETICION, turno(68_634)], "a")
+        self.transcripcion.leer()
+        self.assertEqual((t.contexto, t.compactada, t.aumento), (68_634, False, None))
+        escribir(self.ruta, [PETICION, turno(70_000)], "a")
+        self.transcripcion.leer()
+        self.assertEqual(t.aumento, 1_366)
+
+    def test_si_se_compacta_a_mitad_de_un_turno_no_se_dice_aumento(self):
+        escribir(self.ruta, [PETICION, turno(60_000), PETICION, turno(293_725), compactada(24_501), turno(68_634)])
+        self.transcripcion.leer()
+        self.assertEqual((self.transcripcion.contexto, self.transcripcion.aumento), (68_634, None))
+
+    def test_busca_mas_atras_si_al_final_no_hay_turnos(self):
+        # Lo que se vio: tras compactar, solo los adjuntos ya llenaban los últimos 256 KB.
+        relleno = {"type": "attachment", "attachment": {"type": "otro", "content": "x" * 4000}}
+        for ultimo, esperado in ((compactada(24_501), (24_501, True)), (turno(84_200), (84_200, False))):
+            with self.subTest(esperado=esperado):
+                escribir(self.ruta, [lista_de_skills(["bitacora"]), *[relleno] * 400, PETICION, turno(60_000), PETICION, ultimo])
+                escribir(self.ruta, [relleno] * 100, "a")
+                t = vivo.Transcripcion(self.ruta)
+                t.leer()
+                self.assertEqual((t.contexto, t.compactada, t.cargadas), (*esperado, ["bitacora"]))
+                escribir(self.ruta, [PETICION, turno(90_000)], "a")
+                t.leer()
+                self.assertEqual((t.contexto, t.compactada), (90_000, False))
+                self.assertEqual(vivo.sesiones.leer_sesion(self.ruta).contexto, 90_000)
+
     def test_los_subagentes_no_cuentan(self):
         escribir(self.ruta, [PETICION, turno(60_000), turno(5_000, isSidechain=True)])
         self.transcripcion.leer()
@@ -744,6 +795,7 @@ class ElVigia(unittest.TestCase):
             {
                 "sesion": SESION,
                 "contexto": None,
+                "compactada": False,
                 "aumento": None,
                 "aviso": 150_000,
                 "modelo": "",
@@ -763,6 +815,86 @@ class ElVigia(unittest.TestCase):
         self.assertEqual((resumen["contexto"], resumen["modelo"], resumen["rama"]), (84_200, "Opus 5.5", "fase-6"))
         self.assertEqual(resumen["skills"], {"cargadas": 1, "usadas": [], "otras": ["bitacora"]})
 
+    def reanudar(self, *entradas):
+        escribir(self.transcripciones / f"{SESION}.jsonl", entradas)
+        self.seguir()
+
+    def archivos(self):
+        """Lo publicado de cada archivo: estado, veces y si es de antes de reanudar."""
+        self.vigia.paso()
+        lista = self.publicados[-1][1]["archivos"]["lista"]
+        return [(archivo["ruta"], archivo["estado"], archivo["veces"], archivo["antes"]) for archivo in lista]
+
+    def test_una_sesion_reanudada_trae_los_archivos_de_antes(self):
+        self.ahora = 1798384270.0
+        self.reanudar(
+            PETICION,
+            pide("Read", f"{self.repo}/a.py", "t1", "2026-12-26T22:00:00.000Z"),
+            contesta("t1"),
+            pide("Read", f"{self.repo}/a.py", "t2", "2026-12-26T22:10:00.000Z"),
+            pide("Edit", f"{self.repo}/b.py", "t3", "2026-12-26T22:20:00.000Z"),
+            contesta("t3"),
+            contesta("t2"),
+            pide("Write", f"{self.repo}/c.py", "t4", "2026-12-26T22:30:00.000Z"),
+            contesta("t4", tipo="create"),
+            pide("NotebookEdit", f"{self.repo}/d.ipynb", "t5", "2026-12-26T22:40:00.000Z", clave="notebook_path"),
+            contesta("t5"),
+        )
+        self.assertEqual(
+            self.archivos(),
+            [("d.ipynb", "editado", 1, True), ("c.py", "creado", 1, True), ("b.py", "editado", 1, True), ("a.py", "leido", 2, True)],
+        )
+        cuentas = self.publicados[0][1]["archivos"]
+        self.assertEqual((cuentas["editados"], cuentas["leidos"]), (3, 1))
+        self.assertEqual(cuentas["lista"][0]["ultimo"], 1798324800.0)  # 2026-12-26T22:40Z
+        self.assertFalse(any(archivo["ahora"] for archivo in cuentas["lista"]))
+
+    def test_de_antes_no_cuenta_lo_que_fallo_ni_lo_que_no_acabo_ni_lo_de_un_subagente(self):
+        self.reanudar(
+            pide("Read", f"{self.repo}/no-esta.py", "t1"),
+            contesta("t1", fallo=True),
+            pide("Edit", f"{self.repo}/cortada.py", "t2"),
+            pide("Read", f"{self.repo}/del-subagente.py", "t3", isSidechain=True),
+            contesta("t3"),
+            pide("Bash", f"{self.repo}/orden.py", "t4"),
+            contesta("t4"),
+            pide("Read", 7, "t5"),
+            contesta("t5"),
+            pide("Read", f"{self.repo}/sin-hora.py", "t6", momento="ayer"),
+            contesta("t6"),
+            {"type": "assistant", "message": "\"tool_use\" \"Read\""},
+            pide("Read", f"{self.repo}/bien.py", "t7"),
+            contesta("t7"),
+        )
+        self.assertEqual(self.archivos(), [("bien.py", "leido", 1, True)])
+
+    def test_uno_de_antes_que_se_vuelve_a_tocar_ya_no_es_de_antes(self):
+        self.reanudar(
+            pide("Edit", f"{self.repo}/a.py", "t1"), contesta("t1"), pide("Read", f"{self.repo}/b.py", "t2"), contesta("t2")
+        )
+        ahora = self.ahora = 1798384270.0
+        self.avisar(antes("Read", f"{self.repo}/a.py", "n1", ahora), despues("Read", f"{self.repo}/a.py", "n1", ahora))
+        self.assertEqual(self.archivos(), [("a.py", "editado", 1, False), ("b.py", "leido", 1, True)])
+
+    def test_lo_de_antes_no_cuenta_en_el_aviso_de_un_turno(self):
+        avisados = []
+        self.vigia = vivo.Vigia(self.publicar, reloj=lambda: self.ahora, pausa=0, avisar=lambda *que: avisados.append(que[1]))
+        self.reanudar(pide("Edit", f"{self.repo}/a.py", "t1"), contesta("t1"))
+        self.avisar({"s": "peticion", "t": 1798384270.0}, {"s": "fin", "t": 1798384370.0})
+        self.vigia.paso()
+        self.assertEqual(avisados, [{"que": "turno", "segundos": 100.0, "archivos": 0}])
+
+    def test_tras_un_clear_no_queda_nada_de_antes(self):
+        self.reanudar(pide("Read", f"{self.repo}/a.py", "t1"), contesta("t1"))
+        self.assertEqual(len(self.archivos()), 1)
+        self.avisar({"s": "inicio", "t": 5, "sesion": OTRA, "origen": "clear"})
+        self.assertEqual(self.archivos(), [])
+
+    def test_recien_compactada_se_publica_como_tal(self):
+        self.reanudar(PETICION, turno(293_725), compactada(24_501))
+        resumen = self.publicados[0][1]
+        self.assertEqual((resumen["contexto"], resumen["compactada"]), (24_501, True))
+
     def test_sin_cambios_no_publica_y_con_un_aviso_si(self):
         self.seguir()
         self.vigia.paso()
@@ -774,7 +906,7 @@ class ElVigia(unittest.TestCase):
         self.assertEqual((archivos["editados"], archivos["leidos"]), (1, 0))
         self.assertEqual(
             archivos["lista"],
-            [{"ruta": "managents/vivo.py", "estado": "editado", "veces": 0, "ultimo": 999.9, "ahora": True, "accion": "editando"}],
+            [{"ruta": "managents/vivo.py", "estado": "editado", "veces": 0, "ultimo": 999.9, "ahora": True, "accion": "editando", "antes": False}],
         )
         self.assertIs(self.publicados[-1][1]["trabajando"], True)
 

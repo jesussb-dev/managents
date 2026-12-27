@@ -34,7 +34,7 @@ contexte, et la reprendre les renvoie tous. ManAgents propose des sessions court
 4. **Un autre jour, vous en ouvrez une nouvelle**, au lieu de traîner toute la conversation précédente.
 
 L'état de chaque projet est conservé dans le **coffre** (*vault*), un dossier de notes Markdown que vous
-pouvez ouvrir et modifier avec Obsidian. Les notes sont à vous et se lisent sans ManAgents.
+pouvez ouvrir et modifier avec Obsidian ou un autre éditeur. Les notes sont à vous et se lisent sans ManAgents.
 
 ## Comment il a été fait
 
@@ -298,7 +298,7 @@ de fonctionner.
 | Docker avec Compose v2 | Facultatif | Les services `compose` |
 | Konsole ou un autre terminal | Facultatif | Ouvrir des sessions et des agents hors de ManAgents. Konsole par défaut ; se change avec `terminal` dans la configuration |
 | `notify-send` (libnotify) | Facultatif | Les notifications de bureau |
-| Obsidian | Facultatif | Lire et modifier le coffre confortablement ; tout éditeur convient |
+| Obsidian | Facultatif | Lire et modifier le coffre confortablement ; tout autre éditeur convient, avec la clé `editor` |
 
 ## Installation
 
@@ -407,6 +407,7 @@ clés sont aussi en espagnol :
 | `cache`, `datos` | Ce qui peut être régénéré et ce qui est conservé | `~/.cache/managents`, `~/.local/share/managents` |
 | `papelera` | La corbeille du système, où vont les projets supprimés | `~/.local/share/Trash` |
 | `terminal` | Commande qui ouvre le terminal externe ; `{dir}` est le projet | Konsole |
+| `editor` | Ce qui ouvre les notes : un lien (`"vscode://file{ruta}"`) ou une commande (`["kate", "{ruta}"]`) ; `{ruta}` est la note | Obsidian, s'il est installé ; sinon, pas de bouton |
 | `aviso_contexto` | Tokens à partir desquels une session est jugée lourde | 150000 |
 | `tope_resumen` | Caractères du résumé de démarrage | 7000 |
 | `servicios` | Services de chaque projet | Aucun |

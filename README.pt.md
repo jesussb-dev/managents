@@ -34,7 +34,7 @@ retomá-la envia todos de novo. O ManAgents propõe sessões curtas que não com
 4. **Em outro dia você abre uma nova**, em vez de carregar toda a conversa anterior.
 
 O estado de cada projeto fica no **cofre** (*vault*), uma pasta de notas em Markdown que você pode abrir e
-editar com o Obsidian. As notas são suas e podem ser lidas sem o ManAgents.
+editar com o Obsidian ou com outro editor. As notas são suas e podem ser lidas sem o ManAgents.
 
 ## Como foi feito
 
@@ -290,7 +290,7 @@ opções e formatos que essas ferramentas mudam com frequência: com outra vers�
 | Docker com Compose v2 | Opcional | Os serviços `compose` |
 | Konsole ou outro terminal | Opcional | Abrir sessões e agentes fora do ManAgents. O Konsole é o padrão; muda-se com `terminal` na configuração |
 | `notify-send` (libnotify) | Opcional | Os avisos na área de trabalho |
-| Obsidian | Opcional | Ler e editar o cofre com conforto; serve qualquer editor |
+| Obsidian | Opcional | Ler e editar o cofre com conforto; serve qualquer outro editor, com a chave `editor` |
 
 ## Instalação
 
@@ -395,6 +395,7 @@ são em espanhol:
 | `cache`, `datos` | O que pode ser regenerado e o que é guardado | `~/.cache/managents`, `~/.local/share/managents` |
 | `papelera` | A lixeira do sistema, para onde vão os projetos apagados | `~/.local/share/Trash` |
 | `terminal` | Comando que abre o terminal externo; `{dir}` é o projeto | Konsole |
+| `editor` | O que abre as notas: um link (`"vscode://file{ruta}"`) ou um comando (`["kate", "{ruta}"]`); `{ruta}` é a nota | Obsidian, se estiver instalado; senão, não há botão |
 | `aviso_contexto` | Tokens a partir dos quais uma sessão é considerada pesada | 150000 |
 | `tope_resumen` | Caracteres do resumo inicial | 7000 |
 | `servicios` | Serviços de cada projeto | Nenhum |

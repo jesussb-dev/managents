@@ -1,6 +1,6 @@
 ---
 name: bitacora
-description: Cierra la sesión de trabajo dejando constancia en la bóveda de Obsidian (~/Boveda) — añade la entrada de bitácora del proyecto, pone al día sus tareas y su mapa, y propone lecciones generales. Úsala cuando el usuario escriba /bitacora, diga «cerramos», «apunta la sesión» o pida guardar el estado para retomarlo en otra sesión.
+description: Cierra la sesión de trabajo dejando constancia en la bóveda de notas (~/Boveda) — añade la entrada de bitácora del proyecto, pone al día sus tareas y su mapa, y propone lecciones generales. Úsala cuando el usuario escriba /bitacora, diga «cerramos», «apunta la sesión» o pida guardar el estado para retomarlo en otra sesión.
 ---
 
 # Bitácora de cierre

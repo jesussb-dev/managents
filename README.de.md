@@ -34,8 +34,8 @@ bei null anfangen:
 3. **Du schließt sie ab** mit `/bitacora`, das festhält, was erledigt wurde und was als Nächstes kommt.
 4. **An einem anderen Tag öffnest du eine neue**, statt das ganze bisherige Gespräch mitzuschleppen.
 
-Der Stand jedes Projekts liegt im **Vault**, einem Ordner mit Markdown-Notizen, den du mit Obsidian öffnen
-und bearbeiten kannst. Die Notizen gehören dir und sind auch ohne ManAgents lesbar.
+Der Stand jedes Projekts liegt im **Vault**, einem Ordner mit Markdown-Notizen, den du mit Obsidian oder einem
+anderen Editor öffnen und bearbeiten kannst. Die Notizen gehören dir und sind auch ohne ManAgents lesbar.
 
 ## Wie es entstanden ist
 
@@ -302,7 +302,7 @@ funktionieren.
 | Docker mit Compose v2 | Optional | `compose`-Dienste |
 | Konsole oder ein anderes Terminal | Optional | Sitzungen und Agenten außerhalb von ManAgents öffnen. Standard ist Konsole; änderbar mit `terminal` in der Konfiguration |
 | `notify-send` (libnotify) | Optional | Die Desktop-Benachrichtigungen |
-| Obsidian | Optional | Den Vault bequem lesen und bearbeiten; jeder Editor geht |
+| Obsidian | Optional | Den Vault bequem lesen und bearbeiten; jeder andere Editor geht, mit dem Schlüssel `editor` |
 
 ## Installation
 
@@ -409,6 +409,7 @@ Schlüssel sind spanisch:
 | `cache`, `datos` | Was neu erzeugt werden kann und was aufbewahrt wird | `~/.cache/managents`, `~/.local/share/managents` |
 | `papelera` | Der Papierkorb des Systems, in den gelöschte Projekte kommen | `~/.local/share/Trash` |
 | `terminal` | Befehl, der das externe Terminal öffnet; `{dir}` ist das Projekt | Konsole |
+| `editor` | Womit die Notizen geöffnet werden: ein Link (`"vscode://file{ruta}"`) oder ein Befehl (`["kate", "{ruta}"]`); `{ruta}` ist die Notiz | Obsidian, falls installiert; sonst gibt es keinen Knopf |
 | `aviso_contexto` | Tokens, ab denen eine Sitzung als schwer gilt | 150000 |
 | `tope_resumen` | Zeichen der Startzusammenfassung | 7000 |
 | `servicios` | Dienste jedes Projekts | Keine |

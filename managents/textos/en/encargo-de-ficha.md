@@ -1,4 +1,4 @@
-Add this project to my Obsidian vault ({boveda}).
+Add this project to my notes vault ({boveda}).
 
 1. Create the folder `{notas}` and copy `{plantillas}/Ficha.md` and `{plantillas}/Mapa.md` into it.
 2. Fill in `Ficha.md` (5,000 characters at most) from the README, `CLAUDE.md` if there is one, the structure of the repo and `git log`. In the header, set `proyecto: {nombre}` and `ruta: {ruta}`.

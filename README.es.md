@@ -35,7 +35,7 @@ cero:
 4. **Otro día abres una nueva**, en lugar de cargar con toda la conversación anterior.
 
 El estado de cada proyecto se guarda en la **bóveda**, una carpeta de notas en Markdown que puedes abrir y
-editar con Obsidian. Las notas son tuyas y se leen sin ManAgents.
+editar con Obsidian o con otro editor. Las notas son tuyas y se leen sin ManAgents.
 
 ## Cómo se hizo
 
@@ -289,7 +289,7 @@ funcionar.
 | Docker con Compose v2 | Opcional | Los servicios de tipo `compose` |
 | Konsole u otra terminal | Opcional | Abrir sesiones y agentes fuera de ManAgents. Konsole es la de por defecto; se cambia con `terminal` en la configuración |
 | `notify-send` (libnotify) | Opcional | Los avisos de escritorio |
-| Obsidian | Opcional | Leer y editar la bóveda con comodidad; vale cualquier editor |
+| Obsidian | Opcional | Leer y editar la bóveda con comodidad; vale cualquier otro editor, con la clave `editor` |
 
 ## Instalación
 
@@ -369,7 +369,7 @@ informes salen en ese idioma; las notas que ya tienes no se tocan. La frase bajo
 cambia si la cabecera de su `Ficha.md` trae `resumen_en` además de `resumen`.
 
 La configuración es opcional y va en `~/.config/managents/config.json`: otras carpetas, los servicios de cada
-proyecto, el tope de los agentes o la terminal. Hay un
+proyecto, el tope de los agentes, la terminal o el editor de las notas. Hay un
 [ejemplo](managents/ejemplo/es/config.json) y una [tabla con todas las claves](docs/diseno.md#configuración-y-ficheros).
 
 ## La skill `/bitacora`

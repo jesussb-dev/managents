@@ -67,9 +67,14 @@ Las sesiones de la terminal externa no lo llevan.
 | Contexto y modelo | `message.updated`, con el último mensaje acabado del asistente |
 | Fin de turno | `session.idle` |
 | Identificador de una sesión nueva | `session.created` |
+| Pide permiso o pregunta | `permission.asked` y `question.asked`; la respuesta, `permission.replied`, `question.replied` o `question.rejected` |
 
-De ahí salen también los avisos de escritorio de un turno largo. De que pide permiso o pregunta no se avisa: no se ha
-podido comprobar qué suceso lo dice.
+De ahí salen también los avisos de escritorio de un turno largo y de que la sesión espera una respuesta.
+
+De que espera se avisa a los 6 segundos sin contestar, y no en cuanto llega el suceso: con `--auto`, OpenCode emite
+`permission.asked` igualmente y se contesta solo al momento. Un permiso que pide un subagente también cuenta, porque la
+conversación no sigue hasta que se contesta. Del permiso solo se apunta la clase (`bash`, `edit`…), nunca la orden ni la
+pregunta.
 
 El contexto, el modelo y el fin de turno de los subagentes no se apuntan, porque no son los de la
 conversación; los archivos que tocan, sí. Lo que se cambia con `bash` o `apply_patch` no sale.

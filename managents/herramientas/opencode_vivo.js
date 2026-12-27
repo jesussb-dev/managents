@@ -14,6 +14,10 @@ const AVISOS = process.env.MANAGENTS_AVISOS;
 // Las herramientas de OpenCode que tocan un fichero, con el nombre que ya entiende `vivo.py`.
 const HERRAMIENTAS = { read: "Read", edit: "Edit", write: "Write" };
 
+// Lo que pide un permiso, con el nombre que ya entiende `avisos.py`. Otro (salir de la carpeta…) va con el suyo.
+const PERMISOS = { bash: "Bash", edit: "Edit", read: "Read", webfetch: "WebFetch", websearch: "WebSearch" };
+const SIN_CONTESTAR = 6000; // ms hasta avisar, los mismos que Claude Code: con `--auto` se contesta solo al momento
+
 const MODELO = process.env.MANAGENTS_MODELO;
 const FRENO = process.env.MANAGENTS_FRENO || "ManAgents: {modelo} ≠ {pedido}"; // en el idioma del panel
 
@@ -32,6 +36,40 @@ export default {
     const avisados = new Set(); // modelos distintos del pedido de los que ya se avisó
     const cortadas = new Map(); // sesión → por qué no sale su último mensaje
     const vistas = new Set(); // sesiones de las que ya se sabe si son hijas
+
+    const pendientes = new Map(); // permiso o pregunta sin contestar → su sesión y qué herramienta lo pide
+    let cuenta = null; // la que acaba en aviso, si hay algo pendiente y no se ha avisado ya
+    let avisada = false;
+
+    function contar() {
+      cuenta = setTimeout(() => {
+        cuenta = null;
+        avisada = true;
+        const cuales = new Set([...pendientes.values()].map(({ h }) => h));
+        // Si piden cosas distintas no se sabe cuál está en la pantalla: mejor no decirlo.
+        apuntar(cuales.size === 1 ? { s: "espera", h: [...cuales][0] } : { s: "espera" });
+      }, SIN_CONTESTAR);
+      cuenta.unref?.(); // no retiene a OpenCode al cerrar
+    }
+
+    function dejarDeContar() {
+      clearTimeout(cuenta);
+      cuenta = null;
+      avisada = false;
+    }
+
+    // Los de un subagente también: la conversación no sigue hasta que se contestan.
+    function pide({ id, sessionID }, h) {
+      pendientes.set(id, { sessionID, h });
+      if (!cuenta && !avisada) contar();
+    }
+
+    function contestado({ requestID }) {
+      if (!pendientes.delete(requestID)) return;
+      if (avisada) apuntar({ s: "contesta" });
+      dejarDeContar();
+      if (pendientes.size) contar(); // queda otro: se cuenta desde ahora, que la persona está delante
+    }
 
     // Los datos de una sesión según OpenCode (unos 5 ms), o null si no contesta.
     async function preguntar(id) {
@@ -63,7 +101,13 @@ export default {
             if (sesion && sesion.parentID) hijas.add(sesion.id);
             else if (sesion) apuntar({ s: "inicio", origen: "startup", sesion: sesion.id });
           }
+          else if (event.type === "permission.asked") pide(event.properties, PERMISOS[event.properties.permission] || event.properties.permission);
+          else if (event.type === "question.asked") pide(event.properties, "AskUserQuestion");
+          else if (["permission.replied", "question.replied", "question.rejected"].includes(event.type)) contestado(event.properties);
           else if (event.type === "session.idle") {
+            // Lo que dejó sin contestar un turno que ya acabó no espera a nadie.
+            for (const [id, { sessionID }] of pendientes) if (sessionID === (event.properties && event.properties.sessionID)) pendientes.delete(id);
+            if (!pendientes.size) dejarDeContar();
             // El fin de un subagente no es el del turno: la conversación sigue.
             if (!hijas.has(event.properties && event.properties.sessionID)) apuntar({ s: "fin" });
           }

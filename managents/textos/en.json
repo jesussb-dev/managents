@@ -836,5 +836,9 @@
   "Compactada: el contexto se sabrá con la próxima respuesta": "Compacted: the context will be known with the next reply",
   "Compactada: {n} tokens de contexto o más; se sabrá con la próxima respuesta": "Compacted: {n} tokens of context or more; known with the next reply",
   "tokens, recién compactada": "tokens, just compacted",
-  "Antes de reanudar, sin lo de las órdenes de terminal": "Before resuming, not counting terminal commands"
+  "Antes de reanudar, sin lo de las órdenes de terminal": "Before resuming, not counting terminal commands",
+  "El agente de esa tarea ya se está lanzando.": "The agent for that task is already being launched.",
+  "Esa tarea ya tiene un agente. Para lanzar otro, borra antes ese.": "That task already has an agent. To launch another one, delete that one first.",
+  "Para lanzar otro, borra antes este agente.": "To launch another one, delete this agent first.",
+  "Lanzando…": "Launching…"
 }

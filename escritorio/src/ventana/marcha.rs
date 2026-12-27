@@ -2,7 +2,7 @@
 //! e informes, lo que en la ventana envejece solo y el idioma.
 
 use super::*;
-use crate::agentes::{clave, SIN_CONTESTAR};
+use crate::agentes::{clave, repasar, SIN_CONTESTAR};
 use crate::cabecera::nombre_de_herramienta;
 use crate::datos::{Agente, Agentes, Cambio, DelAgente, Modelo, Servicios};
 use crate::idioma::{self, Textos};
@@ -109,6 +109,8 @@ impl Panel {
                     (marcha.tope, marcha.modelos) = (Some(tope), modelos);
                 }
                 self.poner_agentes(agentes);
+            } else if self.marcha.borrow().agentes.is_none() {
+                self.poner_agentes(Vec::new()); // sin saberlo no se ofrece lanzar; al pulsarlo se dirá qué falla
             }
         }
         let abierto = self.registro.borrow().clone();
@@ -131,6 +133,7 @@ impl Panel {
         }
         let antes = self.marcha.borrow_mut().agentes.replace(agentes);
         self.pintar_proyecto();
+        repasar(&self.marcha);
         let releer = {
             let detalle = self.detalle.borrow();
             let tareas = detalle.as_ref().map_or(&[][..], |detalle| &detalle.tareas);
@@ -226,11 +229,11 @@ impl Panel {
 
     pub(super) fn lanzar(self: &Rc<Self>, linea: u32, texto: String, modelo: Modelo) {
         let Some(proyecto) = self.proyecto_que_se_ve() else { return };
-        let clave = clave(&proyecto, "tarea", &linea.to_string());
+        let clave = clave(&proyecto, "tarea", &texto);
         if !self.marcha.borrow_mut().ocupados.insert(clave.clone()) {
             return;
         }
-        self.repintar_notas();
+        repasar(&self.marcha);
         let panel = self.clone();
         glib::spawn_future_local(async move {
             let mut cuerpo = json!({ "proyecto": proyecto, "accion": "lanzar", "linea": linea, "texto": texto });
@@ -239,8 +242,6 @@ impl Panel {
                 cuerpo["modelo"] = json!(id);
             }
             let contestado = mandar::<DelAgente>(&panel.cliente, "/api/agente", cuerpo).await;
-            panel.marcha.borrow_mut().ocupados.remove(&clave);
-            panel.repintar_notas();
             match contestado {
                 Err(fallo) => {
                     panel.avisar(&fallo.to_string());
@@ -249,8 +250,12 @@ impl Panel {
                     }
                 }
                 Ok(DelAgente { agentes, tope, .. }) => {
-                    if let Some(agentes) = agentes.filter(|_| panel.proyecto_que_se_ve().as_ref() == Some(&proyecto)) {
-                        panel.poner_agentes(agentes);
+                    if panel.proyecto_que_se_ve().as_ref() == Some(&proyecto) {
+                        match agentes {
+                            Some(agentes) => panel.poner_agentes(agentes),
+                            // Está lanzado: hasta que se sepa cómo va, no se ofrece otro.
+                            None => panel.marcha.borrow_mut().agentes = None,
+                        }
                     }
                     let con_que = match (modelo.herramienta.as_str(), &modelo.id) {
                         ("claude-code", None) => None,
@@ -264,6 +269,8 @@ impl Panel {
                     panel.avisar(&format!("{lanzado} {hasta}"));
                 }
             }
+            panel.marcha.borrow_mut().ocupados.remove(&clave);
+            repasar(&panel.marcha);
             panel.vigilar();
         });
     }

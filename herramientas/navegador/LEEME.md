@@ -33,6 +33,9 @@ CARPETA_DE_SESIONES=$(echo $T/repo | sed 's/[^A-Za-z0-9]/-/g') node $H/falso-5-c
 # Los cambios de la rama de un agente (otro ManAgents: `$T/repo` no puede existir, lo crea él con su rama)
 AGENTE_DE_MENTIRA=1 CON_CAMBIOS=1 RUTA_DEL_PROYECTO=$T/repo python3 $H/lanzar.py falso 8791 $T/datos-falso > $T/managents-falso.log 2>&1 &
 node $H/cambios-agente.mjs $T       # del informe a los cambios, un fichero de cada clase, la rama que avanza, anchos, conservar y borrar la rama
+# Lanzar un agente una sola vez (otro ManAgents: la demostración, con un agente simulado que tarda 2 s en lanzarse)
+LC_ALL=es_ES.UTF-8 MANAGENTS_DEMO_TARDA=2 python3 $H/demo-con-agente.py > $T/demo.log 2>&1 &
+node $H/lanzar-agente.mjs $T         # «Lanzando…», el segundo rechazado, su estado en la tarea, parar, borrar y hasta que acaba
 node $H/detectar.mjs $T sin-opencode # «Abrir con» según lo detectado; sin-modelo y con-modelo, con un OpenCode
                                      # desechable en el PATH (ver «Variables de lanzar.py», abajo)
 

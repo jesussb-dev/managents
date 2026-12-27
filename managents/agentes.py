@@ -78,6 +78,11 @@ def worktree(texto):
     return f"auto-{trozo or 'tarea'}"
 
 
+def rama_de_tarea(texto):
+    """La rama en la que trabaja el agente de una tarea, sea de la herramienta que sea."""
+    return f"worktree-{worktree(texto)}"
+
+
 def _prefijo(proyecto):
     return f"auto · {proyecto} · "
 
@@ -90,7 +95,7 @@ def rama_de(nombre, proyecto):
     """Rama en la que trabaja una sesión lanzada por ManAgents; None si la sesión no es suya."""
     if not nombre.startswith(_prefijo(proyecto)):
         return None
-    return f"worktree-{worktree(nombre[len(_prefijo(proyecto)) :])}"
+    return rama_de_tarea(nombre[len(_prefijo(proyecto)) :])
 
 
 def instrucciones(proyecto, configuracion, tarea, rutas=None):
@@ -109,7 +114,7 @@ def instrucciones(proyecto, configuracion, tarea, rutas=None):
             "reglas-del-agente",
             tareas=proyecto.notas / "Tareas.md",
             bitacora=proyecto.notas / "Bitacora.md",
-            rama=f"worktree-{worktree(tarea.texto)}",
+            rama=rama_de_tarea(tarea.texto),
             tope=configuracion.tope_agente,
             afirmaciones=afirmaciones,
         )

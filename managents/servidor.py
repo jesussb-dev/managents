@@ -150,6 +150,8 @@ class Panel:
         self._usos = {}  # herramienta → (cuándo se calculó, uso de 5 horas)
         self._cierre_uso = threading.Lock()
         self._bitacora = threading.Lock()  # dos agentes que acaban a la vez no se pisan la entrada
+        self._lanzamiento = threading.Lock()
+        self._lanzando = set()  # (proyecto, rama) de los agentes que se están lanzando ahora
         self._apertura = threading.Lock()  # mirar si una sesión ya está abierta y abrirla, de una vez
         self.precalentados = {}  # herramienta → Precalentado (`precalentar`)
         self._informes = {}  # agente → (estado, fin de su sesión) del informe que ya está guardado
@@ -290,7 +292,8 @@ class Panel:
         return boveda.leer_hechas(boveda.leer(proyecto.notas / "Tareas-hechas.md")) if proyecto.notas else []
 
     def _tareas_para_la_pagina(self, proyecto):
-        """Las tareas y, en las que esperan revisión, el informe de su agente: el conservado en la
+        """Las tareas, con la rama en la que trabaja o trabajaría su agente (`rama`: así se sabe cuál es de
+        la lista de agentes) y, en las que esperan revisión, el informe de su agente: el conservado en la
         bóveda (`informe`, su fichero) o, si el último lanzamiento aún no se ha conservado, su borrador
         (`borrador`, el agente)."""
         tareas = self._tareas(proyecto)
@@ -306,7 +309,7 @@ class Panel:
             de_su_agente = {"informe": None, "borrador": None}
             if tarea.revisar:
                 de_su_agente = {"informe": None if borrador else guardado, "borrador": borrador[0] if borrador else None}
-            lista.append({**asdict(tarea), **de_su_agente})
+            lista.append({**asdict(tarea), "rama": agentes.rama_de_tarea(tarea.texto), **de_su_agente})
         return lista
 
     def _definidos(self, proyecto):
@@ -913,10 +916,21 @@ class Panel:
         (tarea,) = candidatas
         if tarea.hecha or not tarea.auto:
             raise Fallo(409, t("El agente solo toma tareas abiertas marcadas con #auto."))
+        rama = agentes.rama_de_tarea(tarea.texto)
+        suyo = (proyecto.nombre, rama)
+        with self._lanzamiento:
+            if suyo in self._lanzando:
+                raise Fallo(409, t("El agente de esa tarea ya se está lanzando."))
+            self._lanzando.add(suyo)
         try:
+            if any(agente["auto"] and agente["rama"] == rama for agente in self._agentes(proyecto)):
+                raise Fallo(409, t("Esa tarea ya tiene un agente. Para lanzar otro, borra antes ese."))
             lanzado = herramienta.lanzar_agente(proyecto, self.configuracion, tarea, modelo=modelo)
         except FalloDeHerramienta as fallo:
             raise Fallo(500, t("No se pudo lanzar el agente: {fallo}", fallo=fallo)) from fallo
+        finally:
+            with self._lanzamiento:
+                self._lanzando.discard(suyo)
         self.vigia_de_agentes.seguir(proyecto.nombre, lanzado["id"])
         # Qué ficheros son de este lanzamiento: con eso se encuentra después su informe.
         informe.apuntar(
@@ -933,7 +947,15 @@ class Panel:
                 "informe": lanzado.get("informe"),
             },
         )
-        return {**lanzado, "agentes": self._agentes(proyecto)}
+        return {**lanzado, "agentes": self._como_quedan(proyecto)}
+
+    def _como_quedan(self, proyecto):
+        """La lista de `agentes` después de hacer algo con uno. None si ahora no se puede leer: lo pedido ya está
+        hecho, y contestar con un error haría pensar que no."""
+        try:
+            return self.agentes(proyecto.nombre)["agentes"]
+        except Fallo:
+            return None
 
     def actuar_sobre_agente(self, nombre, identificador, accion):
         if accion not in ("parar", "adjuntar", "conservar", "borrar"):
@@ -952,7 +974,7 @@ class Panel:
                 herramienta.parar_agente(proyecto, agente["id"])
                 momento = datetime.now().astimezone().isoformat(timespec="seconds")
                 informe.anotar_parada(self.configuracion.datos, agente["id"], momento)
-                return {"agentes": self._agentes(proyecto)}
+                return {"agentes": self._como_quedan(proyecto)}
             orden = herramienta.orden_de_adjuntar(agente["id"])
         except FalloDeHerramienta as fallo:
             if seguido:
@@ -988,7 +1010,7 @@ class Panel:
         except (OSError, FalloDeHerramienta) as error:
             raise Fallo(500, t("Se quitó el agente, pero no su conversación: {error}", error=getattr(error, 'strerror', None) or error)) from error
         self._informes.pop(agente["id"], None)
-        return {"agentes": self._agentes(proyecto)}
+        return {"agentes": self._como_quedan(proyecto)}
 
     def _estado_del_informe(self, agente):
         return "parado" if agente.get("sesion_parada") else agente["estado"]
@@ -1126,7 +1148,7 @@ class Panel:
                 informe.borrador(self.configuracion.datos, agente["id"]).unlink(missing_ok=True)
         except OSError as error:
             raise Fallo(500, t("No se pudo conservar el informe: {error}", error=error.strerror or error)) from error
-        return {"conservado": self._en_la_boveda(proyecto, ruta), "agentes": self.agentes(proyecto.nombre)["agentes"]}
+        return {"conservado": self._en_la_boveda(proyecto, ruta), "agentes": self._como_quedan(proyecto)}
 
     def informe_de_agente(self, nombre, identificador):
         proyecto = self._buscar(nombre)

@@ -1643,9 +1643,13 @@ class Agentes(ConServidor):
         return datos
 
     def hay(self, *sesiones_abiertas):
-        self.maquina.responder(["claude", "agents"], servicios.Resultado(0, json.dumps(list(sesiones_abiertas)), ""))
+        self.lista = servicios.Resultado(0, json.dumps(list(sesiones_abiertas)), "")
+        self.maquina.responder(["claude", "agents"], self.lista)
 
-    def lanzar(self, **cambios):
+    def lanzar(self, antes=(), **cambios):
+        """`antes`: las sesiones que ya había. La de `hay` sale después, cuando está lanzada."""
+        previa = servicios.Resultado(0, json.dumps(list(antes)), "")
+        self.maquina.responder(["claude", "agents"], [previa, self.lista])
         cuerpo = {"proyecto": "Demo", "accion": "lanzar", "linea": self.linea, "texto": self.AUTO}
         cuerpo.update(cambios)
         return self.pedir("POST", "/api/agente", cuerpo)
@@ -1727,6 +1731,67 @@ class Agentes(ConServidor):
         estado, datos = self.lanzar()
         self.assertEqual(estado, 500)
         self.assertIn("Workspace not trusted", datos["error"])
+
+    def test_una_tarea_con_agente_no_se_vuelve_a_lanzar_hasta_que_se_borra(self):
+        for estado_de_claude in ("working", "blocked", "stopped", "done"):
+            with self.subTest(estado_de_claude):
+                estado, datos = self.lanzar(antes=[self.sesion(state=estado_de_claude)])
+                self.assertEqual(estado, 409)
+                self.assertIn("ya tiene un agente", datos["error"])
+        self.assertEqual(self.maquina.lanzadas(["claude", "--bg"]), [])
+        self.assertEqual(self.lanzar(antes=[self.sesion(name="auto · Demo · Otra tarea")])[0], 200)
+
+    def test_dos_lanzamientos_a_la_vez_abren_un_solo_agente(self):
+        dentro, seguir, de_verdad = threading.Event(), threading.Event(), self.panel.herramienta.encargado.ejecutar
+
+        def lento(orden, **mas):
+            if orden[:2] == ["claude", "--bg"]:
+                dentro.set()
+                seguir.wait(10)
+            return de_verdad(orden, **mas)
+
+        self.panel.herramienta.encargado.ejecutar = lento
+        self.hay()  # la primera aún no sale en la lista: solo la para el cerrojo
+        primero = []
+        hilo = threading.Thread(target=lambda: primero.append(self.lanzar()[0]))
+        hilo.start()
+        self.addCleanup(seguir.set)
+        self.assertTrue(dentro.wait(10))
+        estado, datos = self.lanzar()
+        seguir.set()
+        hilo.join(10)
+        self.assertEqual((primero, estado), ([200], 409))
+        self.assertIn("ya se está lanzando", datos["error"])
+        self.assertEqual(len(self.maquina.lanzadas(["claude", "--bg"])), 1)
+
+    def test_tras_un_lanzamiento_fallido_se_puede_volver_a_lanzar(self):
+        self.maquina.responder(["claude", "--bg"], servicios.Resultado(1, "no\n", ""))
+        self.assertEqual(self.lanzar()[0], 500)
+        self.maquina.responder(["claude", "--bg"], servicios.Resultado(0, f"backgrounded · {self.CORTO} · x\n", ""))
+        self.assertEqual(self.lanzar()[0], 200)
+
+    def test_un_agente_lanzado_no_da_error_porque_luego_falle_la_lista(self):
+        self.lista = servicios.Resultado(1, "", "no contesta")
+        estado, datos = self.lanzar()
+        self.assertEqual((estado, datos["id"], datos["agentes"]), (200, self.CORTO, None))
+
+    def test_lanzar_parar_y_borrar_no_olvidan_lo_que_esta_conservado(self):
+        otro = self.sesion(id="dddddddd", name="auto · Demo · Otra", state="done")
+        self.hay(self.sesion(), otro)
+        with mock.patch.object(self.panel, "_conservado", lambda proyecto, agente: agente["id"] == "dddddddd"):
+            respuestas = [self.lanzar(antes=[otro])]
+            self.hay(self.sesion(state="stopped"), otro)
+            for accion in ("parar", "borrar"):
+                respuestas.append(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": accion, "id": self.CORTO}))
+        for estado, datos in respuestas:
+            self.assertEqual(estado, 200)
+            self.assertEqual({a["id"]: a["conservado"] for a in datos["agentes"]}, {self.CORTO: False, "dddddddd": True})
+
+    def test_cada_tarea_dice_la_rama_de_su_agente(self):
+        _, datos = self.pedir("GET", "/api/proyecto?nombre=Demo")
+        (tarea,) = [tarea for tarea in datos["tareas"] if tarea["auto"]]
+        _, lista = self.pedir("GET", "/api/agentes?nombre=Demo")
+        self.assertEqual(tarea["rama"], lista["agentes"][0]["rama"])
 
     def test_parar_detiene_una_sesion_del_proyecto(self):
         estado, datos = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})

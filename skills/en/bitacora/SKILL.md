@@ -53,10 +53,12 @@ ManAgents looks for them by name. Write everything else in the language the note
    not, and first `grep` the projects for legitimate uses it would reject. Lessons that are only valid for this project go to Claude Code's memory,
    not to the vault.
 
-7. **History of the vault.** Commit what you wrote in the vault's repo, never in the project's:
+7. **History of the vault.** Commit what you wrote in the vault's repo, never in the project's. Only this project's folder and, if a lesson was accepted, the paths it was written
+   to (in both commands): there may be changes from another session, and those are left alone.
 
    ```bash
-   git -C ~/Boveda add -A && git -C ~/Boveda commit -q -m "Journal · <Name> · YYYY-MM-DD"
+   git -C ~/Boveda add -- "Proyectos/<Name>" &&
+     git -C ~/Boveda commit -q -m "Journal · <Name> · YYYY-MM-DD" -- "Proyectos/<Name>"
    ```
 
 8. **Answer** with a short summary of what you wrote and where.

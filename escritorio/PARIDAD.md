@@ -57,7 +57,8 @@ Cambia a propósito:
 
 ## Trabajo en marcha
 
-- [x] «En vivo»: contexto y subida, archivos, los de ahora, skills y «hace 20 s»
+- [x] «En vivo»: contexto y subida, archivos, los de ahora, los de antes de reanudar, skills y «hace 20 s»
+- [x] Recién compactada, el contexto como un mínimo («≥24k»), en «En vivo», en la lista y en los planetas
 - [x] Pestañas «En vivo» y «Tareas»; al acabar un turno se releen las tareas y el gasto
 - [x] Cuota de la herramienta en uso: ventanas, reinicio, aviso al 85 %, y columnas por media hora en OpenCode
 - [x] Servicios: estado, puerto, contenedores, arrancar, parar y registro que se sigue leyendo

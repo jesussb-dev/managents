@@ -183,6 +183,23 @@ acabar cada una, `Seguimiento` lo averigua:
 
 Si cambian más de 30 sin nombrarlos (un `git switch`, un formateador), no se enseñan: taparían lo demás.
 
+### Al reanudar
+
+Los ganchos solo cuentan desde que se abre la terminal. Lo de antes sale de la transcripción (`vivo.tocados_en`): los
+archivos que la conversación leyó, editó o creó con sus herramientas de ficheros y que salieron bien. Van al final de la
+lista, bajo «Antes de reanudar», y uno que se vuelve a tocar sube con los demás. Lo que tocó con órdenes de terminal no
+está: la transcripción no dice qué ficheros cambiaron.
+
+### Recién compactada
+
+Al compactar, el contexto del último turno deja de valer, y el de verdad no se sabe hasta la siguiente respuesta. Claude
+Code apunta lo que ocupan los mensajes que quedan (`compact_boundary`), sin las instrucciones ni las herramientas: en 54
+compactaciones reales faltaban entre 44.000 y 125.000 tokens. Por eso se enseña como un mínimo («≥24k», «compactada»), en
+«En vivo» y en la lista de sesiones, y no se dice cuánto ha subido.
+
+La última respuesta se busca en los 256 KB finales de la transcripción y, si no hay ninguna, más atrás: lo que Claude Code
+vuelve a adjuntar tras compactar puede llenarlos.
+
 ### Con OpenCode
 
 La misma información llega por un plugin que ManAgents carga solo en sus sesiones y que escribe avisos en
@@ -228,7 +245,8 @@ tecla `/` enfoca el buscador solo fuera de la terminal, donde pertenece a la her
   cambia después de quedarse en segundo plano. Si la persona guarda un fichero mientras corre una orden, sale
   como editado por la sesión.
 - Con OpenCode, las órdenes de terminal no cuentan: solo sus herramientas de lectura y edición.
-- En una sesión reanudada, los archivos y las skills cuentan desde que se abre en el panel.
+- En una sesión reanudada, las skills cuentan desde que se abre en el panel, y de los archivos de antes faltan los que
+  tocó con órdenes de terminal. Con OpenCode, los archivos también cuentan desde que se abre.
 - Las sesiones abiertas en la terminal externa no tienen «En vivo».
 - El navegador se reserva algunos atajos, como Ctrl+W, Ctrl+T y Ctrl+N, que no llegan a la terminal.
 - Pegar imágenes en la terminal del panel no está comprobado.

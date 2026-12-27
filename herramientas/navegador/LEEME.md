@@ -22,6 +22,10 @@ node $H/falso-4-tareas.mjs $T       # «Tareas» en la columna, marcar desde el 
 node $H/un-planeta.mjs $T           # con `/clear` el planeta sigue siendo el mismo, y el número del proyecto es el de planetas (código 1 si no)
 node $H/cabecera.mjs $T 2           # reparto de la cabecera de 1920 a 360 px, con N pestañas (código 1 si algo va mal); la cuota sale si antes de
                                     # `lanzar.py` hay un datos-falso/cache/cuota/claude-code.json
+# Reanudar una conversación recién compactada, con archivos de antes (otro ManAgents)
+COMPACTADA=1 python3 $H/lanzar.py falso 8791 $T/datos-falso > $T/managents-falso.log 2>&1 &
+node $H/reanudada.mjs $T            # la lista, la órbita y los archivos antes y después de la primera respuesta (código 1 si algo va mal);
+                                    # sin escena, SIN_ESCENA=1
 # Conservar y borrar: con un agente de mentira ya acabado y una conversación de más, sobre un repo de juguete
 AGENTE_DE_MENTIRA=1 RUTA_DEL_PROYECTO=$T/repo python3 $H/lanzar.py falso 8791 $T/datos-falso > $T/managents-falso.log 2>&1 &
 CARPETA_DE_SESIONES=$(echo $T/repo | sed 's/[^A-Za-z0-9]/-/g') node $H/falso-5-conservar.mjs $T

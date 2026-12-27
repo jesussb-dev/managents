@@ -11,7 +11,7 @@ use crate::cabecera::nombre_de_herramienta;
 use crate::datos::{Archivada, Detalle, Sesion, Tarea};
 use crate::dialogo::copiar;
 use crate::escena::color_de_proyecto;
-use crate::idioma::{self, coincide, en_miles, plano, t, t_con};
+use crate::idioma::{self, coincide, dicho_del_contexto, el_contexto, en_miles, plano, t, t_con};
 use crate::md::{self, Bloque};
 use crate::piezas::{
     bajado, boton, color, columna, con_alfa, con_pastillas, cuenta, etiqueta, fila, icono, luz, parrafo, pintar_redondo,
@@ -289,7 +289,10 @@ fn sesiones_encontradas(
             datos.append(&etiqueta(nombre_de_herramienta(&sesion.herramienta), &["de-herramienta"]));
         }
         if let Some(contexto) = sesion.contexto {
-            datos.append(&etiqueta(&en_miles(contexto), if contexto >= aviso { &["cifras", "coral"] } else { &["cifras"] }));
+            let tokens = el_contexto(sesion.contexto, sesion.compactada, en_miles);
+            let tokens = etiqueta(&tokens, if contexto >= aviso { &["cifras", "coral"] } else { &["cifras"] });
+            tokens.set_tooltip_text(Some(&dicho_del_contexto(sesion.contexto, sesion.compactada)));
+            datos.append(&tokens);
         }
         if !sesion.rama.is_empty() {
             datos.append(&fila(4, &[icono(trazos::RAMA, 12).upcast_ref(), recortada(&sesion.rama, &["mono"]).upcast_ref()]));

@@ -14,7 +14,7 @@
 // Todo el relieve (astro, planetas, nebulosa) se genera con sombreadores: no hay imágenes.
 
 import * as THREE from './vendor/three.module.js';
-import { ACCIONES, t, enMilesConDecimal as conDecimal, enDolares } from './idioma.js';
+import { ACCIONES, t, enMilesConDecimal as conDecimal, elContexto, dichoDelContexto, enDolares } from './idioma.js';
 import { EffectComposer } from './vendor/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from './vendor/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from './vendor/addons/postprocessing/UnrealBloomPass.js';
@@ -1096,7 +1096,7 @@ export function crearEscena({ lienzo, visor, capa, leyenda, reducido = false }) 
       muere: false,
       halo: null,
       rotulada: false,
-      cifra: etiqueta('cifra-cuerpo', sesion.contexto == null ? '' : enMiles(sesion.contexto)),
+      cifra: etiqueta('cifra-cuerpo', sesion.contexto == null ? '' : elContexto(sesion, enMiles)),
       pantalla: { x: 0, y: 0, radio: 0, visible: false },
     };
     vestir(cuerpo);
@@ -1159,7 +1159,7 @@ export function crearEscena({ lienzo, visor, capa, leyenda, reducido = false }) 
       existente.sesion = sesion;
       existente.radioObjetivo = radioDe(sesion.contexto);
       existente.tamano = tamanoDe(sesion.coste);
-      existente.cifra.textContent = sesion.contexto == null ? '' : enMiles(sesion.contexto);
+      existente.cifra.textContent = sesion.contexto == null ? '' : elContexto(sesion, enMiles);
       existente.rotulada = false; // el rótulo de «sesión abierta» se vuelve a poner en el próximo cuadro
       existente.cifra.classList.remove('abierta');
       vestir(existente);
@@ -1349,8 +1349,8 @@ export function crearEscena({ lienzo, visor, capa, leyenda, reducido = false }) 
 
   function pintarOrbita(datos) {
     const pesada = datos.contexto != null && datos.contexto >= datos.aviso;
-    rotulos.cifra.textContent = datos.contexto == null ? '—' : enMilesConDecimal(datos.contexto);
-    rotulos.pie.textContent = datos.contexto == null ? t('sin turnos') : t('contexto');
+    rotulos.cifra.textContent = elContexto(datos, enMilesConDecimal);
+    rotulos.pie.textContent = datos.compactada ? t('compactada') : datos.contexto == null ? t('sin turnos') : t('contexto');
     rotulos.contexto.classList.toggle('pesada', pesada);
     rotulos.umbral.textContent = enMiles(datos.aviso);
 
@@ -1359,7 +1359,7 @@ export function crearEscena({ lienzo, visor, capa, leyenda, reducido = false }) 
   }
 
   // `donde` es { ancla, capa }: el hueco de la columna «En vivo» y la capa de sus rótulos.
-  // `datos`: { id, contexto, aviso, archivos: [{ ruta, estado, ahora, accion }], skills: [{ nombre, ahora }] }.
+  // `datos`: { id, contexto, compactada, aviso, archivos: [{ ruta, estado, ahora, accion }], skills: [{ nombre, ahora }] }.
   // Sin `donde`, la escena vuelve a la cabina.
   api.orbitar = (donde, datos) => {
     if (!donde) {
@@ -1999,7 +1999,7 @@ export function crearEscena({ lienzo, visor, capa, leyenda, reducido = false }) 
       }
       if (abierta !== cuerpo.rotulada && !cuerpo.muere) {
         cuerpo.rotulada = abierta;
-        const cifra = cuerpo.sesion.contexto == null ? '' : enMiles(cuerpo.sesion.contexto);
+        const cifra = cuerpo.sesion.contexto == null ? '' : elContexto(cuerpo.sesion, enMiles);
         cuerpo.cifra.textContent = abierta ? [cifra, t('sesión abierta')].filter(Boolean).join(' · ') : cifra;
         cuerpo.cifra.classList.toggle('abierta', abierta);
       }
@@ -2048,9 +2048,9 @@ export function crearEscena({ lienzo, visor, capa, leyenda, reducido = false }) 
       const { sesion } = conFicha;
       const pesada = sesion.contexto != null && sesion.contexto >= aviso;
       fichaTitulo.textContent = sesion.titulo || t('Sin título');
-      fichaDatos.textContent = sesion.contexto == null ? t('Sin turnos') : pesada
-        ? t('{tokens} de contexto, pasa del umbral', { tokens: enMiles(sesion.contexto) })
-        : t('{tokens} de contexto', { tokens: enMiles(sesion.contexto) });
+      fichaDatos.textContent = sesion.contexto == null ? dichoDelContexto(sesion) : pesada
+        ? t('{tokens} de contexto, pasa del umbral', { tokens: elContexto(sesion, enMiles) })
+        : t('{tokens} de contexto', { tokens: elContexto(sesion, enMiles) });
       fichaCoste.textContent = [
         sesion.coste != null && enDolares(sesion.coste),
         sesion.sesiones > 1 && t('{n} sesiones con /clear', { n: sesion.sesiones }),

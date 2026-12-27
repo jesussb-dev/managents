@@ -11,7 +11,7 @@ use crate::agentes::Marcha;
 use crate::cabecera::nombre_de_herramienta;
 use crate::datos::{Coste, Detalle, Herramienta, Hilo, Sesion};
 use crate::escena::{Escena, SIN_GRAFICA};
-use crate::idioma::{cifra, coincide, en_dolares, en_miles, t, t_con};
+use crate::idioma::{coincide, dicho_del_contexto, el_contexto, en_dolares, en_miles, t, t_con};
 use crate::piezas::{
     boton, boton_con, boton_de_icono, buscar_por_nombre, color, columna, cuenta, etiqueta, fila, franja, icono, luz, medidor,
     muelle, parrafo, pintar_redondo, recortada, trazos, vaciar, Lienzo, CORAL, ORO, TINTA_2, TINTA_3, VERDE,
@@ -486,7 +486,7 @@ impl Lista {
         textos.set_hexpand(true);
         textos.set_valign(gtk::Align::Center);
 
-        let tokens = etiqueta(&sesion.contexto.map_or("—".into(), en_miles), &["texto", "gorda", "cifras"]);
+        let tokens = etiqueta(&el_contexto(sesion.contexto, sesion.compactada, en_miles), &["texto", "gorda", "cifras"]);
         if pesada {
             tokens.add_css_class("coral");
         }
@@ -494,10 +494,7 @@ impl Lista {
         tokens.set_xalign(1.0);
         let barra = medidor(sesion.contexto.unwrap_or(0) as f64 / maximo, aviso as f64 / maximo, pesada);
         let contexto = fila(9, &[barra.upcast_ref(), tokens.upcast_ref()]);
-        contexto.set_tooltip_text(Some(&match sesion.contexto {
-            None => t("Sin turnos"),
-            Some(n) => t_con("{n} tokens de contexto", &[("n", &cifra(n))]),
-        }));
+        contexto.set_tooltip_text(Some(&dicho_del_contexto(sesion.contexto, sesion.compactada)));
         let coste = etiqueta(&sesion.coste.map_or(String::new(), en_dolares), &["texto", "secundario", "cifras"]);
         coste.set_width_request(if ancha { 88 } else { 77 });
         coste.set_xalign(1.0);
@@ -602,6 +599,7 @@ mod pruebas {
             rama: String::new(),
             herramienta: "claude-code".into(),
             hilo: id.into(),
+            compactada: false,
             borrable: true,
             enlazadas: 1,
         };

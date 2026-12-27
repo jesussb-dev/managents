@@ -154,9 +154,44 @@ pub fn en_miles_con_decimal(tokens: u64) -> String {
     }
 }
 
+/// Lo que ocupa una sesión, con `en_cifra`. Recién compactada, y hasta la siguiente respuesta, solo se sabe un mínimo: se
+/// redondea hacia abajo.
+pub fn el_contexto(contexto: Option<u64>, compactada: bool, en_cifra: fn(u64) -> String) -> String {
+    match contexto {
+        None => "—".into(),
+        Some(n @ 0..1000) if compactada => format!("≥{n}"),
+        Some(n) if compactada => format!("≥{}k", n / 1000),
+        Some(n) => en_cifra(n),
+    }
+}
+
+/// Lo mismo, con todas las letras.
+pub fn dicho_del_contexto(contexto: Option<u64>, compactada: bool) -> String {
+    match (contexto, compactada) {
+        (None, false) => t("Sin turnos"),
+        (None, true) => t("Compactada: el contexto se sabrá con la próxima respuesta"),
+        (Some(n), false) => t_con("{n} tokens de contexto", &[("n", &cifra(n))]),
+        (Some(n), true) => {
+            t_con("Compactada: {n} tokens de contexto o más; se sabrá con la próxima respuesta", &[("n", &cifra(n))])
+        }
+    }
+}
+
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn recien_compactada_solo_se_dice_un_minimo() {
+        assert_eq!(el_contexto(Some(24_999), true, en_miles), "≥24k", "un mínimo no se redondea hacia arriba");
+        assert_eq!(el_contexto(Some(24_501), true, en_miles_con_decimal), "≥24k");
+        assert_eq!(el_contexto(Some(900), true, en_miles), "≥900");
+        assert_eq!(el_contexto(Some(68_634), false, en_miles), "69k");
+        assert_eq!([true, false].map(|compactada| el_contexto(None, compactada, en_miles)), ["—", "—"]);
+        assert!(dicho_del_contexto(Some(24_501), true).starts_with("Compactada: 24"));
+        assert!(dicho_del_contexto(None, true).starts_with("Compactada"));
+        assert_eq!(dicho_del_contexto(None, false), "Sin turnos");
+    }
 
     #[test]
     fn hasta_que_contesta_el_servidor_se_habla_como_lo_haria_el() {

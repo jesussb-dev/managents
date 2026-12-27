@@ -5,7 +5,7 @@
 // El aspecto son utilidades de Tailwind: el tema está en estilos/entrada.css (`npm run css`).
 
 import { h, svg, icono, enLinea, markdown, elementosDeLista, separarTitulo, entradasDeRegistro } from './md.js';
-import { IDIOMA, IDIOMAS, REGION, CAMPOS_DE_BITACORA, ENCARGOS, t, enTrozos, plural, cifra as conMiles, enMiles, enDolares, aLaHora } from './idioma.js';
+import { IDIOMA, IDIOMAS, REGION, CAMPOS_DE_BITACORA, ENCARGOS, t, enTrozos, plural, cifra as conMiles, enMiles, elContexto, dichoDelContexto, enDolares, aLaHora } from './idioma.js';
 import { pintarCambios, resumenDeCambios } from './cambios.js';
 import { crearEscena, colorDeProyecto } from './escena.js';
 import { crearModoSesion } from './sesion.js';
@@ -425,8 +425,8 @@ function pintarIdentidad() {
       h('p', { clase: 'mt-1.5 leading-snug font-semibold' }, ultima.titulo || t('Sin título')),
       h('div', { clase: 'mt-2.5 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5' },
         medidor(ultima.contexto, maximoDe(d.sesiones)),
-        h('span', { clase: esPesada(ultima) ? 'text-sm font-bold tabular-nums text-coral' : 'text-sm font-bold tabular-nums' },
-          ultima.contexto == null ? '—' : enMiles(ultima.contexto))),
+        h('span', { title: dichoDelContexto(ultima), clase: esPesada(ultima) ? 'text-sm font-bold tabular-nums text-coral' : 'text-sm font-bold tabular-nums' },
+          elContexto(ultima))),
       esPesada(ultima) && h('p', { clase: 'mt-2 text-xs text-coral' }, t('Pasa del umbral: sale más barato abrir una nueva.')),
       h('div', { clase: 'mt-3' }, botonesDeReanudar(ultima)));
   }
@@ -598,10 +598,10 @@ function pintarSesiones() {
           sesion.rama && h('span', { clase: 'inline-flex min-w-0 items-center gap-1' }, icono(RAMA, 12), h('span', { clase: 'truncate font-mono text-xs' }, sesion.rama)))),
       h('span', {
         clase: 'col-span-2 col-start-2 row-start-2 grid grid-cols-[minmax(0,1fr)_2.9rem] items-center gap-2.5 @3xl:col-span-1 @3xl:col-start-auto @3xl:row-start-auto',
-        title: sesion.contexto == null ? t('Sin turnos') : t('{n} tokens de contexto', { n: conMiles(sesion.contexto) }),
+        title: dichoDelContexto(sesion),
       },
         medidor(sesion.contexto, maximo),
-        h('span', { clase: pesada ? 'text-right font-bold tabular-nums text-coral' : 'text-right font-bold tabular-nums' }, sesion.contexto == null ? '—' : enMiles(sesion.contexto))),
+        h('span', { clase: pesada ? 'text-right font-bold tabular-nums text-coral' : 'text-right font-bold tabular-nums' }, elContexto(sesion))),
       h('span', { clase: 'col-start-3 row-start-1 text-right text-sm whitespace-nowrap tabular-nums text-tinta-2 @3xl:col-start-auto @3xl:row-start-auto' },
         sesion.coste == null ? '' : enDolares(sesion.coste)));
 
@@ -1589,7 +1589,7 @@ function sesionesEncontradas(d) {
           h('span', { clase: 'mt-0.5 flex items-center gap-3 text-xs text-tinta-3' },
             h('span', { clase: 'inline-flex shrink-0 items-center gap-1' }, icono(RELOJ, 12), cuando(sesion.fecha)),
             etiquetaDeHerramienta(sesion),
-            sesion.contexto != null && h('span', { clase: esPesada(sesion) ? 'shrink-0 tabular-nums text-coral' : 'shrink-0 tabular-nums' }, enMiles(sesion.contexto)),
+            sesion.contexto != null && h('span', { clase: esPesada(sesion) ? 'shrink-0 tabular-nums text-coral' : 'shrink-0 tabular-nums', title: dichoDelContexto(sesion) }, elContexto(sesion)),
             sesion.rama && h('span', { clase: 'inline-flex min-w-0 items-center gap-1' }, icono(RAMA, 12), h('span', { clase: 'truncate font-mono text-xs' }, sesion.rama)))),
         botonesDeReanudar(sesion, abiertas))))
       : h('p', { clase: `${VACIO} px-2 text-sm` }, t('Ninguna sesión contiene «{busqueda}».', { busqueda: buscar.value.trim() })));

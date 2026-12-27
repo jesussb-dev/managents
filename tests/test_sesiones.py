@@ -28,6 +28,13 @@ def asistente(momento, entrada, creada, leida, lateral=False, rama="main"):
     }
 
 
+def compactada(momento, tokens, **mas):
+    """La marca que deja Claude Code al compactar, con lo que ocupan los mensajes que quedan."""
+    suyo = {} if tokens is None else {"postTokens": tokens}
+    return {"type": "system", "subtype": "compact_boundary", "isSidechain": False, "timestamp": momento, "gitBranch": "main",
+            "compactMetadata": {"trigger": "auto", "preTokens": 293_725, **suyo}, **mas}
+
+
 def usuario(momento, texto):
     return {"type": "user", "isSidechain": False, "timestamp": momento, "message": {"role": "user", "content": texto}}
 
@@ -144,6 +151,29 @@ class LeerSesion(CarpetaTemporal):
         sesion = sesiones.leer_sesion(ruta)
         self.assertEqual((sesion.titulo, sesion.contexto), ("Lejos", 6))
 
+    def test_recien_compactada_el_contexto_de_antes_ya_no_vale(self):
+        antes = asistente("2026-12-27T01:20:00.000Z", 0, 0, 293_725)
+        ruta = self.registro(ID_A, [antes, compactada("2026-12-27T01:21:53.000Z", 24_501)])
+        sesion = sesiones.leer_sesion(ruta)
+        self.assertEqual((sesion.contexto, sesion.compactada, sesion.rama), (24_501, True, "main"))
+        ruta = self.registro(ID_A, [antes, compactada("2026-12-27T01:21:53.000Z", 24_501), asistente("2026-12-27T15:11:09.000Z", 0, 0, 68_634)])
+        sesion = sesiones.leer_sesion(ruta)
+        self.assertEqual((sesion.contexto, sesion.compactada), (68_634, False))
+
+    def test_una_compactacion_sin_cifra_no_ensena_la_de_antes(self):
+        antes = asistente("2026-12-27T01:20:00.000Z", 0, 0, 293_725)
+        # También si la marca llena la primera lectura y el turno de antes queda más lejos.
+        relleno = [{"type": "attachment", "message": "x" * 1000} for _ in range(sesiones.VENTANA // 1000)]
+        for medio in ([], relleno):
+            for cifra in (None, "muchos", 0, True):
+                sesion = sesiones.leer_sesion(self.registro(ID_A, [antes, *medio, compactada("2026-12-27T01:21:53.000Z", cifra)]))
+                self.assertEqual((sesion.contexto, sesion.compactada), (None, True), cifra)
+
+    def test_la_compactacion_de_un_subagente_no_cuenta(self):
+        ruta = self.registro(ID_A, [asistente("2026-12-27T01:20:00.000Z", 0, 0, 90_000), compactada("2026-12-27T01:21:00.000Z", 9_000, isSidechain=True)])
+        sesion = sesiones.leer_sesion(ruta)
+        self.assertEqual((sesion.contexto, sesion.compactada), (90_000, False))
+
     def test_un_registro_sin_turnos_no_da_error(self):
         ruta = self.registro(ID_A, [{"type": "mode", "mode": "normal", "sessionId": ID_A}])
         sesion = sesiones.leer_sesion(ruta)
@@ -252,7 +282,7 @@ class Hilos(CarpetaTemporal):
         self.assertEqual(self.hilos(), {uno: uno, dos: uno, tres: uno, cuatro: cuatro})
         suelta, hilo = sesiones.planetas(sesiones.listar(self.carpeta))
         self.assertEqual((suelta["id"], suelta["sesiones"], suelta["coste"]), (cuatro, 1, 4))
-        self.assertEqual(hilo, {"id": uno, "sesion": tres, "titulo": "Sesión 3", "contexto": 3, "coste": 3.5, "sesiones": 3})
+        self.assertEqual(hilo, {"id": uno, "sesion": tres, "titulo": "Sesión 3", "contexto": 3, "compactada": False, "coste": 3.5, "sesiones": 3})
 
     def test_sin_coste_conocido_no_se_inventa_un_cero(self):
         self.sesion(1)

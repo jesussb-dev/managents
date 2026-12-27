@@ -118,6 +118,23 @@ if modo == "falso":
         + "\n",
         encoding="utf-8",
     )
+    if os.environ.get("COMPACTADA"):  # con archivos de antes y recién compactada, sin respuestas desde entonces (reanudada.mjs)
+        entradas = []
+        for n, (herramienta, ruta, tipo) in enumerate((
+            ("Read", "managents/vivo.py", None), ("Read", "managents/vivo.py", None), ("Read", "managents/servidor.py", None),
+            ("Edit", "managents/sesiones.py", "update"), ("Write", "tests/test_nuevo.py", "create"),
+        )):
+            entradas += [
+                {"type": "assistant", "isSidechain": False, "timestamp": f"2026-12-20T10:0{n}:00.000Z", "message": {"content": [
+                    {"type": "tool_use", "id": f"t{n}", "name": herramienta, "input": {"file_path": str(PROYECTO / ruta)}}]}},
+                {"type": "user", "toolUseResult": {"type": tipo}, "message": {"content": [{"type": "tool_result", "tool_use_id": f"t{n}", "content": "ok"}]}},
+            ]
+        entradas.append({"type": "system", "subtype": "compact_boundary", "isSidechain": False, "gitBranch": "main",
+                         "timestamp": "2026-12-20T10:10:00.000Z", "compactMetadata": {"trigger": "auto", "preTokens": 61000, "postTokens": 24501}})
+        # Lo que Claude Code vuelve a adjuntar tras compactar: llena de sobra el final que lee el panel.
+        entradas += [{"type": "attachment", "attachment": {"type": "otro", "content": "x" * 4000}}] * 400
+        with open(registros / f"{ID}.jsonl", "a", encoding="utf-8") as registro:
+            registro.writelines(json.dumps(entrada) + "\n" for entrada in entradas)
     # El `claude` de mentira escribe aquí su transcripción cuando hace como que trabaja.
     os.environ["MANAGENTS_FALSO_TRANSCRIPCIONES"] = str(registros)
     if os.environ.get("AGENTE_DE_MENTIRA"):  # un agente que ya acabó y otra conversación que borrar (falso-5-conservar.mjs)

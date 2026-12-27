@@ -28,19 +28,29 @@ pub fn a_la_hora(fecha: &glib::DateTime) -> String {
     fecha.format("%H:%M").map(Into::into).unwrap_or_default()
 }
 
-/// «20 s», «4 min», «2 h»: cuánto hace de un momento que viene en segundos de reloj.
+/// «20 s», «4 min», «2 h», «7 d»: cuánto hace de un momento que viene en segundos de reloj.
 pub fn hace(momento: f64) -> String {
     let segundos = (glib::real_time() as f64 / 1e6 - momento).max(1.0) as u64;
     match segundos {
         0..60 => format!("{segundos} s"),
         60..3600 => format!("{} min", segundos / 60),
-        _ => format!("{} h", segundos / 3600),
+        3600..172_800 => format!("{} h", segundos / 3600),
+        _ => format!("{} d", segundos / 86_400),
     }
 }
 
 #[cfg(test)]
 mod pruebas {
     use super::*;
+
+    #[test]
+    fn hace_se_dice_en_dias_desde_las_48_horas() {
+        let ahora = glib::real_time() as f64 / 1e6;
+        let casos = [(20.5, "20 s"), (245.0, "4 min"), (47.5 * 3600.0, "47 h"), (48.5 * 3600.0, "2 d"), (173.0 * 3600.0, "7 d")];
+        for (cuanto, dicho) in casos {
+            assert_eq!(hace(ahora - cuanto), dicho);
+        }
+    }
 
     #[test]
     fn se_cuentan_dias_de_calendario_y_no_de_24_horas() {

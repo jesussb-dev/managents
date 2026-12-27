@@ -27,5 +27,17 @@ export function enMiles(tokens) {
   return tokens < 10000 ? enMilesConDecimal(tokens) : `${Math.round(tokens / 1000)}k`;
 }
 
+// Lo que ocupa una sesión. Recién compactada, y hasta la siguiente respuesta, solo se sabe un mínimo: se redondea hacia abajo.
+export function elContexto({ contexto, compactada }, enCifra = enMiles) {
+  if (contexto == null) return '—';
+  if (compactada) return `≥${contexto < 1000 ? contexto : `${Math.floor(contexto / 1000)}k`}`;
+  return enCifra(contexto);
+}
+export function dichoDelContexto(de) {
+  if (de.contexto == null) return de.compactada ? t('Compactada: el contexto se sabrá con la próxima respuesta') : t('Sin turnos');
+  const n = cifra(de.contexto);
+  return de.compactada ? t('Compactada: {n} tokens de contexto o más; se sabrá con la próxima respuesta', { n }) : t('{n} tokens de contexto', { n });
+}
+
 // Lo que se le está haciendo a un archivo ahora mismo, tal como lo nombra `vivo.py`.
 export const ACCIONES = { leyendo: t('leyendo'), editando: t('editando'), escribiendo: t('escribiendo') };

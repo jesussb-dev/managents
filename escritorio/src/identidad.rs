@@ -5,7 +5,7 @@ use gtk::prelude::*;
 use crate::agentes::{self, Marcha};
 use crate::cabecera::nombre_de_herramienta;
 use crate::datos::{Contenedor, Coste, Detalle, Herramienta, Servicio, Sesion};
-use crate::idioma::{cifra, en_dolares, en_miles, t, t_con};
+use crate::idioma::{cifra, dicho_del_contexto, el_contexto, en_dolares, en_miles, t, t_con};
 use crate::md;
 use crate::notas::sin_etiquetas;
 use crate::piezas::{
@@ -195,7 +195,8 @@ fn poner(todo: &gtk::Box, contenido: &Contenido, acciones: &Acciones) {
         let fecha = fila(4, &[icono(trazos::RELOJ, 12).upcast_ref(), etiqueta(&cuando(&ultima.fecha), &[]).upcast_ref()]);
         let arriba = fila(8, &[etiqueta(&t("Última sesión"), &[]).upcast_ref(), muelle().upcast_ref(), fecha.upcast_ref()]);
         arriba.add_css_class("menor");
-        let tokens = etiqueta(&ultima.contexto.map_or("—".into(), en_miles), &["texto", "gorda", "cifras"]);
+        let tokens = etiqueta(&el_contexto(ultima.contexto, ultima.compactada, en_miles), &["texto", "gorda", "cifras"]);
+        tokens.set_tooltip_text(Some(&dicho_del_contexto(ultima.contexto, ultima.compactada)));
         if pesada {
             tokens.add_css_class("coral");
         }
@@ -462,6 +463,7 @@ mod pruebas {
             rama: String::new(),
             herramienta: "claude-code".into(),
             hilo: fecha.into(),
+            compactada: false,
             borrable: true,
             enlazadas: 1,
         };

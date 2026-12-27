@@ -92,6 +92,9 @@ pub struct Sesion {
     pub herramienta: String,
     /// El de su planeta: el mismo para las que enlaza `/clear`.
     pub hilo: String,
+    /// Y sin respuestas desde entonces: `contexto` es un mínimo, o no consta.
+    #[serde(default)]
+    pub compactada: bool,
     /// Su herramienta sabe borrarla.
     #[serde(default)]
     pub borrable: bool,
@@ -123,6 +126,8 @@ pub struct Hilo {
     pub sesion: String,
     pub titulo: String,
     pub contexto: Option<u64>,
+    #[serde(default)]
+    pub compactada: bool,
     pub coste: Option<f64>,
     /// Cuántas son.
     pub sesiones: u32,
@@ -487,6 +492,9 @@ pub struct Vivo {
     pub sesion: Option<String>,
     pub trabajando: bool,
     pub contexto: Option<u64>,
+    /// Y sin respuestas desde entonces: `contexto` es un mínimo, o no consta.
+    #[serde(default)]
+    pub compactada: bool,
     pub aviso: u64,
     pub aumento: Option<i64>,
     pub modelo: Option<String>,
@@ -526,6 +534,9 @@ pub struct Archivo {
     pub ahora: bool,
     pub accion: Option<String>,
     pub ultimo: f64,
+    /// De antes de reanudar la sesión.
+    #[serde(default)]
+    pub antes: bool,
 }
 
 #[cfg(test)]
@@ -543,6 +554,7 @@ mod pruebas {
             rama: String::new(),
             herramienta: "claude-code".into(),
             hilo: hilo.into(),
+            compactada: false,
             borrable: true,
             enlazadas: 1,
         };

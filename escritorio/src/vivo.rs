@@ -5,7 +5,7 @@ use gtk::prelude::*;
 use gtk::{graphene, pango};
 
 use crate::datos::{Archivo, Vivo};
-use crate::idioma::{en_miles, t, t_con};
+use crate::idioma::{el_contexto, en_miles, t, t_con};
 use crate::orbita::Orbita;
 use crate::piezas::{
     bajado, color, columna, etiqueta, fila, luz, medidor, muelle, parrafo, recortada, vaciar, Lienzo, Renglones, ENLACE, ORO,
@@ -17,8 +17,10 @@ use crate::tiempo::hace;
 fn medidor_plano(vivo: Option<&Vivo>) -> gtk::Box {
     let (contexto, aviso) = vivo.map_or((None, 150_000), |vivo| (vivo.contexto, vivo.aviso.max(1)));
     let tope = aviso as f64 / 0.75;
-    let cuanto = etiqueta(&contexto.map_or("—".into(), en_miles), &["cifra-de-contexto", "cifras"]);
-    let que = etiqueta(&t("tokens de contexto"), &["texto", "secundario"]);
+    let compactada = vivo.is_some_and(|vivo| vivo.compactada);
+    let cuanto = etiqueta(&el_contexto(contexto, compactada, en_miles), &["cifra-de-contexto", "cifras"]);
+    let que = if compactada { t("tokens, recién compactada") } else { t("tokens de contexto") };
+    let que = etiqueta(&que, &["texto", "secundario"]);
     let arriba = fila(8, &[cuanto.upcast_ref(), que.upcast_ref(), muelle().upcast_ref()]);
     cuanto.set_valign(gtk::Align::Baseline);
     que.set_valign(gtk::Align::Baseline);
@@ -143,7 +145,11 @@ fn los_archivos(vivo: Option<&Vivo>, todo: &gtk::Box) {
         return todo.append(&bajado(6, parrafo(&texto, &["mediano", "apagado"])));
     };
     let lista = bajado(6, columna(2, &[]));
-    for archivo in &archivos.lista {
+    for (i, archivo) in archivos.lista.iter().enumerate() {
+        // Los de antes van los últimos: se tocaron antes que los demás.
+        if archivo.antes && (i == 0 || !archivos.lista[i - 1].antes) {
+            lista.append(&bajado(4, parrafo(&t("Antes de reanudar, sin lo de las órdenes de terminal"), &["menor"])));
+        }
         let nombre = recortada(&archivo.ruta, &["mono"]);
         nombre.set_ellipsize(pango::EllipsizeMode::Start); // de una ruta larga, lo que la distingue es el final
         nombre.set_hexpand(true);

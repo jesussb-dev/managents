@@ -14,7 +14,7 @@ use gtk::{cairo, gdk, glib, graphene, gsk, pango};
 
 use crate::datos::Vivo;
 use crate::escena::{semilla, Camara, Mirada};
-use crate::idioma::{cifra, en_miles, en_miles_con_decimal, t, t_con};
+use crate::idioma::{dicho_del_contexto, el_contexto, en_miles, en_miles_con_decimal, t, t_con};
 use crate::piezas::{color, con_alfa, con_movimiento, dar_cuerda, Lienzo, CORAL, ENLACE, NIEBLA, ORO, TINTA_2, VERDE, VIOLETA};
 use crate::vivo::accion_de;
 
@@ -157,6 +157,7 @@ struct Visto {
 
 struct Estado {
     contexto: Option<u64>,
+    compactada: bool,
     aviso: u64,
     lunas: Vec<Satelite>,
     rombos: Vec<Satelite>,
@@ -180,6 +181,7 @@ impl Estado {
     fn nuevo() -> Estado {
         Estado {
             contexto: None,
+            compactada: false,
             aviso: 150_000,
             lunas: Vec::new(),
             rombos: Vec::new(),
@@ -197,6 +199,7 @@ impl Estado {
 
     fn poner(&mut self, vivo: Option<&Vivo>) {
         (self.contexto, self.aviso) = vivo.map_or((None, self.aviso), |vivo| (vivo.contexto, vivo.aviso.max(1)));
+        self.compactada = vivo.is_some_and(|vivo| vivo.compactada);
         let archivos = vivo.map_or(&[][..], |vivo| &vivo.archivos.lista).iter().take(LUNAS);
         let lunas = archivos.map(|archivo| Llega {
             clave: archivo.ruta.clone(),
@@ -595,8 +598,12 @@ fn pintar_letras(
     let (de_la_cifra, de_su_pie) = letra_de_dentro(ancho, unidad);
     let del_rotulo = letra_de_rotulo(ancho);
     let pesada = estado.contexto.is_some_and(|n| n >= estado.aviso);
-    let dentro = estado.contexto.map_or("—".into(), en_miles_con_decimal);
-    let que = if estado.contexto.is_some() { t("contexto") } else { t("sin turnos") };
+    let dentro = el_contexto(estado.contexto, estado.compactada, en_miles_con_decimal);
+    let que = match estado.contexto {
+        _ if estado.compactada => t("compactada"),
+        Some(_) => t("contexto"),
+        None => t("sin turnos"),
+    };
     let del_pie = if pesada { "#ffe1d6" } else { "#d9fff8" };
     for (texto, tamano, gorda, tono, dy) in
         [(dentro, de_la_cifra, true, "#ffffff", -8.0 / 33.0), (que, de_su_pie, false, del_pie, 9.0 / 33.0)]
@@ -751,12 +758,11 @@ impl Orbita {
         }
         self.estado.borrow_mut().poner(vivo);
         Self::repintar(&self.nodo, &self.estado);
-        let contexto = vivo.and_then(|vivo| vivo.contexto.map(|contexto| (contexto, vivo.aviso)));
-        let partes = contexto.map_or_else(
+        let partes = vivo.filter(|vivo| vivo.contexto.is_some() || vivo.compactada).map_or_else(
             || t("Sesión sin turnos todavía"),
-            |(contexto, aviso)| {
-                let tiene = t_con("{n} tokens de contexto", &[("n", &cifra(contexto))]);
-                format!("{tiene}, {}", t_con("aviso a los {tokens}", &[("tokens", &en_miles(aviso))]))
+            |vivo| {
+                let tiene = dicho_del_contexto(vivo.contexto, vivo.compactada);
+                format!("{tiene}, {}", t_con("aviso a los {tokens}", &[("tokens", &en_miles(vivo.aviso))]))
             },
         );
         let dicho = t_con(

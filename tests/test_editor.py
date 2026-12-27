@@ -68,6 +68,9 @@ class Detectar(unittest.TestCase):
             with self.subTest(error):
                 self.assertIsNone(editor.detectar(mock.Mock(side_effect=error)))
 
+    def test_si_contesta_algo_que_no_se_puede_leer_no_hay_editor(self):
+        self.assertIsNone(editor.detectar(lambda orden, **mas: subprocess.run(["printf", r"\377.desktop"], **mas)))
+
 
 class Abrir(unittest.TestCase):
     def setUp(self):

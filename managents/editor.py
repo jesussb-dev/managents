@@ -55,7 +55,7 @@ def detectar(ejecutar=subprocess.run):
     """Sin nada en la configuración: Obsidian, si el sistema sabe abrir sus enlaces; si no, None."""
     try:
         hecho = ejecutar(["xdg-mime", "query", "default", "x-scheme-handler/obsidian"], capture_output=True, text=True, timeout=ESPERA)
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, UnicodeDecodeError, subprocess.TimeoutExpired):
         return None
     return OBSIDIAN if hecho.stdout.strip() else None
 

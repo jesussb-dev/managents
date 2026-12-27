@@ -1245,10 +1245,20 @@ impl Panel {
         if let Some(enlace) = editor.enlace {
             return self.abrir_enlace(&enlace);
         }
+        let (ruta, cuerpo) = ("/api/notas", json!({ "proyecto": proyecto }));
+        let pedida = Some((ruta.to_string(), cuerpo.clone()));
+        if *self.pedida.borrow() == pedida {
+            return;
+        }
+        self.pedida.replace(pedida.clone());
         let panel = self.clone();
         glib::spawn_future_local(async move {
-            if let Err(fallo) = mandar::<Value>(&panel.cliente, "/api/notas", json!({ "proyecto": proyecto })).await {
+            if let Err(fallo) = mandar::<Value>(&panel.cliente, ruta, cuerpo).await {
                 panel.avisar(&fallo.to_string());
+            }
+            glib::timeout_future(DOBLE_CLIC).await;
+            if *panel.pedida.borrow() == pedida {
+                panel.pedida.replace(None);
             }
         });
     }

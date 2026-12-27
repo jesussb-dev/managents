@@ -553,9 +553,10 @@ mensaje dice cuál es. Hay un ejemplo en
 | `modelo_agente` | Modelo que sale marcado al lanzar un agente | Ninguno |
 | `herramienta`, `herramientas` | Herramienta por defecto; modelo y ejecutable de OpenCode | `claude-code`; lo detectado |
 
-Un enlace de `editor` lleva la ruta codificada y lo abre quien tenga delante el panel; una orden la recibe tal cual y la
-ejecuta el servidor, que nunca acepta otra del navegador. Con una orden se puede abrir también la carpeta:
-`["code", "/ruta/de/la/bóveda", "{ruta}"]`. No se usa `xdg-open` por defecto porque abre lo asociado a Markdown, que no
+Un enlace de `editor` lleva la ruta codificada y lo abre quien tenga delante el panel; una orden la recibe tal cual y
+la ejecuta el servidor, que nunca acepta otra del navegador. Con una orden se puede abrir también la carpeta,
+`["code", "/ruta/de/la/bóveda", "{ruta}"]`, y un editor de terminal, que necesita la suya:
+`["konsole", "-e", "nvim", "{ruta}"]`. No se usa `xdg-open` por defecto porque abre lo asociado a Markdown, que no
 suele ser el editor de las notas. Tampoco se admiten enlaces `file:`, que el navegador no abre desde una página.
 
 ## Distribución

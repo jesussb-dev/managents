@@ -15,10 +15,11 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import urlencode
 
-from managents import agentes, avisos, boveda, config, idioma, informe, puerta, reglas, servicios, servidor, sesiones, terminales, vivo
+from managents import agentes, avisos, boveda, config, guardian, idioma, informe, puerta, reglas, servicios, servidor, sesiones, terminales, vivo
 from tests.test_reglas import REGLA
 from tests.test_servicios import Maquina, contenedor
 
@@ -1392,6 +1393,8 @@ class Parada(unittest.TestCase):
             servidor.main(["--no-abrir"])
 
         detectar.assert_called_once_with(configuracion)
+        arranque = [llamada[0] for llamada in panel.return_value.mock_calls]
+        self.assertLess(arranque.index("empezar_a_avisar"), arranque.index("fusiones.arrancar"))  # si acaba enseguida, se avisa
         self.assertIs(panel.call_args.kwargs["detectadas"], detectadas)
         imprimir.assert_any_call("managents: no se encuentra «/o/oc»", file=sys.stderr)
 
@@ -1814,7 +1817,7 @@ class Agentes(ConServidor):
         self.assertEqual(self.lanzamientos, [(self.repo, ["claude", "attach", self.CORTO])])
 
     def test_una_accion_desconocida_da_400(self):
-        estado, datos = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "fusionar", "id": self.CORTO})
+        estado, datos = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "mezclar", "id": self.CORTO})
         self.assertEqual(estado, 400)
         self.assertIn("La acción debe ser", datos["error"])
         self.assertEqual(self.maquina.lanzadas(["claude", "rm"]), [])
@@ -2234,11 +2237,125 @@ class Agentes(ConServidor):
             {"ruta": "a.txt", "nombre": "a.txt", "antes": None, "mas": 1, "menos": 0},
             {"ruta": "canción.txt", "nombre": "canción.txt", "antes": None, "mas": 1, "menos": 0},
         ])
-        del datos["ficheros"]
+        del datos["ficheros"], datos["aprobar"]
         self.assertEqual(datos, {"rama": self.RAMA, "base": base, "punta": punta, "commits": 1, "posteriores": 1, "sin_commit": 1, "aviso": None})
         estado, datos = self.cambios(ruta="canción.txt", base=base, punta=punta)
         self.assertEqual((estado, datos), (200, {
             "trozos": [{"cabecera": "", "lineas": [["+", None, 1, "la"]]}], "notas": ["Fichero nuevo."], "recortado": False}))
+
+    def aprobar(self, commit):
+        return self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "fusionar", "id": self.CORTO, "commit": commit})
+
+    def con_git_de_verdad(self):
+        """Los pasos los da la prueba, y git es el de verdad; sin remoto, se mezcla en la carpeta."""
+        self.panel.fusiones.arrancar = lambda: None
+        self.panel.operador.ejecutar = lambda orden, **mas: (servicios.ejecutar if orden[0] in ("git", "env") else self.maquina.ejecutar)(orden, **mas)
+        self.git("config", "user.name", "Demo")
+        self.git("config", "user.email", "demo@example.com")
+        self.dichos = []
+        self.panel.avisos.de_fusion = lambda estado, tarea: self.dichos.append((estado["paso"], tarea))
+
+    def test_aprobar_fusiona_conserva_el_informe_marca_la_tarea_y_avisa_una_vez(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        self.assertEqual(self.cambios()[1]["aprobar"], {
+            "proyecto": "Demo", "id": self.CORTO, "puede": True, "porque": None, "github": False, "ci": False, "estado": None,
+        })
+        estado, datos = self.aprobar(punta)
+        self.assertEqual((estado, datos["agentes"][0]["fusion"]["paso"]), (200, "subiendo"))
+        self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "borrar", "id": self.CORTO})[0], 409)
+        self.assertEqual(self.aprobar(punta)[0], 409)  # dos clics, o dos ventanas
+        for _ in range(2):
+            self.panel.fusiones.paso(self.CORTO)
+        self.assertEqual((self.repo / "a.txt").read_text(encoding="utf-8"), "uno\ndos\n")
+        (agente,) = self.pedir("GET", "/api/agentes?nombre=Demo")[1]["agentes"]
+        self.assertEqual((agente["fusion"]["paso"], agente["conservado"]), ("fusionada", True))
+        self.assertIn(f"- [x] {self.AUTO}", (self.notas / "Tareas.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.dichos, [("fusionada", "Tercera, para el agente")])
+        self.assertFalse(self.cambios()[1]["aprobar"]["puede"])
+        self.assertIsNone(agente["fusion"]["aviso"])
+
+    def test_si_la_tarea_cambio_mientras_tanto_se_fusiona_y_se_dice_que_no_se_ha_marcado(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        self.aprobar(punta)
+        tareas = self.notas / "Tareas.md"
+        tareas.write_text(tareas.read_text(encoding="utf-8").replace("Tercera, para el agente", "Otra cosa"), encoding="utf-8")
+        antes = tareas.read_text(encoding="utf-8")
+        self.panel.fusiones.paso(self.CORTO)
+        estado = self.panel.fusiones.leer(self.CORTO)
+        self.assertEqual((estado["paso"], "márcala tú" in estado["aviso"]), ("fusionada", True))
+        self.assertEqual(tareas.read_text(encoding="utf-8"), antes)
+
+    def test_si_no_se_fusiona_ni_conserva_ni_marca_y_se_puede_volver_a_intentar(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        (self.repo / "a.txt").write_text("a medias\n", encoding="utf-8")
+        self.aprobar(punta)
+        self.panel.fusiones.paso(self.CORTO)
+        (agente,) = self.pedir("GET", "/api/agentes?nombre=Demo")[1]["agentes"]
+        self.assertEqual((agente["fusion"]["paso"], agente["conservado"]), ("fallida", False))
+        self.assertIn("cambios sin commit", agente["fusion"]["motivo"])
+        self.assertIn(f"- [ ] {self.AUTO}", (self.notas / "Tareas.md").read_text(encoding="utf-8"))
+        self.assertEqual(self.dichos, [("fallida", "Tercera, para el agente")])
+        self.git("checkout", "-q", "a.txt")
+        self.assertEqual(self.aprobar(punta)[0], 200)
+        self.panel.fusiones.paso(self.CORTO)
+        self.assertEqual(self.dichos[-1][0], "fusionada")
+
+    def test_solo_se_aprueba_lo_que_se_ha_visto_entero(self):
+        base, punta = self.con_rama()
+        self.con_git_de_verdad()
+        for malo, estado in ((None, 400), ("", 400), (7, 400), (base, 409), ("--admin", 409)):
+            with self.subTest(malo):
+                self.assertEqual(self.aprobar(malo)[0], estado)
+        suelto = self.worktree / "suelto.txt"
+        suelto.write_text("x", encoding="utf-8")
+        self.assertIn("sin commit", self.aprobar(punta)[1]["error"])
+        suelto.unlink()
+        self.suyo("De otro, después", fecha="2026-12-21T10:00:00Z", **{"b.txt": "x\n"})
+        self.assertIn("después de su sesión", self.aprobar(punta)[1]["error"])
+        self.assertIsNone(self.panel.fusiones.leer(self.CORTO))
+
+    def test_no_se_aprueba_lo_de_uno_que_trabaja(self):
+        _, punta = self.con_rama(estado="working")
+        self.con_git_de_verdad()
+        self.assertIn("no ha terminado", self.aprobar(punta)[1]["error"])
+
+    def test_solo_se_aprueba_lo_de_un_agente_de_managents_y_si_hizo_algo(self):
+        agente = {"id": self.CORTO, "auto": True, "estado": "terminado"}
+        rama = SimpleNamespace(existe=True, base="1a", punta="2b", sin_commit=0, posteriores=0)
+        porque = self.panel._por_que_no_se_aprueba
+        self.assertIsNone(porque(agente, rama))
+        self.assertIn("que lanza ManAgents", porque({**agente, "auto": False}, rama))
+        self.assertIn("ningún commit", porque(agente, SimpleNamespace(**{**vars(rama), "punta": "1a"})))
+        for falta in ("existe", "base", "punta"):
+            self.assertIn("Su rama ya no está", porque(agente, SimpleNamespace(**{**vars(rama), falta: None})))
+
+    def test_la_puerta_local_del_proyecto_cuenta_solo_si_esta_puesta(self):
+        estado = {"proyecto": "Demo", "repo": "yo/demo"}
+        suya = guardian.Puerta(reglas.carpeta(self.configuracion), "yo/demo")
+        self.assertIsNone(self.panel._puerta_de(estado))
+        suya.guardar(activa=True, principal="main", ordenes=["make prueba"])
+        self.assertEqual(self.panel._puerta_de(estado).ordenes, ["make prueba"])
+        suya.guardar(activa=False)
+        self.assertIsNone(self.panel._puerta_de(estado))
+
+    def test_si_github_no_dice_que_exige_no_se_empieza(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        with mock.patch.object(puerta, "situacion", return_value=puerta.Situacion(puerta.NO_SE_SABE, "yo/demo", motivo="sin sesión en gh")):
+            estado, datos = self.aprobar(punta)
+        self.assertEqual((estado, "sin sesión en gh" in datos["error"]), (409, True))
+        self.assertIsNone(self.panel.fusiones.leer(self.CORTO))
+
+    def test_borrar_el_agente_olvida_su_fusion(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        self.aprobar(punta)
+        self.panel.fusiones.paso(self.CORTO)
+        self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "borrar", "id": self.CORTO})[0], 200)
+        self.assertIsNone(self.panel.fusiones.leer(self.CORTO))
 
     def test_solo_se_ensenan_los_ficheros_y_los_commits_que_calcula_el_servidor(self):
         base, punta = self.con_rama()

@@ -149,7 +149,8 @@ To use one:
 
 2. **Press “Launch agent”** on that task and choose the model.
 3. **Read its report** when it finishes. The task will have gone from `#auto` to `#revisar` (to review).
-4. **Review its branch** in “Changes”, next to the report, and merge it yourself, if it convinces you.
+4. **Review its branch** in “Changes”, next to the report, and press “Approve and merge”, if it convinces you: it merges by
+   itself when CI passes, and tells you if it doesn't.
 
 With Claude Code, first open `claude` once in the project's folder and once in the vault's, and accept the
 trust prompt: otherwise it refuses to launch the agent.

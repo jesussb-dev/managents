@@ -149,7 +149,8 @@ Para usar um:
 
 2. **Clique em “Launch agent”** nessa tarefa e escolha o modelo.
 3. **Leia o relatório** quando ele terminar. A tarefa terá passado de `#auto` para `#revisar`.
-4. **Revise a branch dele** em “Changes”, ao lado do relatório, e faça o merge você mesmo, se ela convencer você.
+4. **Revise a branch dele** em “Changes”, ao lado do relatório, e clique em “Approve and merge”, se ela convencer você: o
+   merge é feito sozinho quando a CI passar, e você é avisado se não passar.
 
 Com o Claude Code, abra antes `claude` uma vez na pasta do projeto e outra na do cofre, e aceite o aviso de
 confiança: sem isso, ele se recusa a lançar o agente.

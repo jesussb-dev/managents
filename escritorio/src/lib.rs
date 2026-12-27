@@ -11,6 +11,7 @@ pub mod dialogo;
 pub mod encuentro;
 pub mod escena;
 pub mod flujo;
+pub mod fusion;
 pub mod http;
 pub mod identidad;
 pub mod idioma;

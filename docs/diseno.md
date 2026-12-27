@@ -60,6 +60,7 @@ Principios:
 | `managents/servicios.py` | docker compose y unidades de systemd de usuario |
 | `managents/agentes.py`, `informe.py` | Agente autónomo de Claude Code e informe de cualquier agente |
 | `managents/cambios.py` | Las líneas que cambió un agente en su rama, leídas de git |
+| `managents/fusion.py` | Lleva hasta la rama principal el trabajo que la persona aprueba, cuando pasa la CI |
 | `managents/guardian.py`, `reglas.py` | Hacen cumplir las reglas de las skills ([diseño](diseno-reglas.md)) |
 | `managents/libro.py`, `cuota.py`, `linea_de_estado.py` | Libro de coste y cuota restante |
 | `managents/herramientas/` | La interfaz común de las herramientas y lo propio de cada una |
@@ -248,7 +249,8 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   aunque el panel esté cerrado. Si no se puede poner el tope, el agente se para.
 - **Controles.** Si el proyecto tiene activadas las [reglas](diseno-reglas.md), el agente de Claude Code las lleva
   con `--settings`; el de OpenCode solo encuentra los ganchos de git.
-- **Revisión humana.** El panel no mezcla ramas: el trabajo del agente se revisa a mano.
+- **Revisión humana.** Nada del agente llega a la rama principal sin que la persona lo apruebe en «Cambios», y aun así
+  tiene que pasar la CI ([cómo](#aprobar-y-fusionar)).
 
 Cada herramienta lo hace a su manera. Con Claude Code es una sesión en segundo plano (`claude --bg -w`)
 y un temporizador que ejecuta `claude stop`. Con OpenCode es una unidad de systemd con el tope incluido
@@ -279,8 +281,8 @@ transcripción para distinguir «Ha terminado» de «Parado sin acabar».
 
 ### Los cambios de su rama
 
-En la ventana del informe, «Cambios» enseña los ficheros que cambió el agente y, al abrir cada uno, sus líneas. Es solo
-para leer: ni comenta, ni mezcla, ni sube nada.
+En la ventana del informe, «Cambios» enseña los ficheros que cambió el agente y, al abrir cada uno, sus líneas. Las líneas
+son solo para leer; encima va el botón de aprobarlas.
 
 - **Qué se compara.** El commit del que salió la rama con el último del agente. Mientras trabaja se miran cada vez; cuando
   acaba son los que apuntó su informe, para que los dos digan lo mismo. Los commits posteriores y los ficheros que dejó
@@ -295,6 +297,31 @@ para leer: ni comenta, ni mezcla, ni sube nada.
 El informe lleva en su cabecera los dos commits (`base` y `punta`), no el diff: la bóveda no copia el repo. Por eso los
 cambios de un informe conservado se ven aunque se borre la rama, mientras git tenga esos commits. Uno conservado antes de
 la versión que los apunta solo los enseña si su agente sigue en la lista.
+
+### Aprobar y fusionar
+
+«Aprobar y fusionar», en «Cambios», se pulsa una vez y se confirma sabiendo qué va a pasar. Lo que se aprueba es un commit,
+el que se está viendo. Lo demás lo lleva el servidor (`managents/fusion.py`): sube la rama, abre la PR, espera a la CI y
+fusiona. Si algo lo impide no fusiona: la PR queda abierta, la tarjeta del agente dice por qué, sale un aviso de escritorio
+y «Volver a intentarlo» sigue con la misma PR sin aprobarla de nuevo.
+
+- **Cuándo se puede.** El agente ha terminado y su rama tiene commits, sin nada posterior a su sesión ni sin commit: lo que
+  se aprueba es lo que se ve entero. Si la rama ya no está en ese commit, 409.
+- **Qué exige.** Todas las comprobaciones de la PR en verde, no solo las obligatorias, y ninguna ejecución abierta de ese
+  commit: un trabajo que depende de otro no sale en la PR hasta que el otro acaba. Cancelada no es verde. Con la
+  [puerta local](diseno-reglas.md#la-puerta-local-de-fusión) vale lo que ella pide.
+- **Solo lo aprobado.** Se fusiona con `--match-head-commit`. Otro commit en la PR la para, salvo la mezcla con la rama
+  principal que hace GitHub al ponerla al día, y entonces la CI empieza otra vez. Tampoco se sube la rama si sale de
+  commits que aún no están en GitHub: la PR llevaría más de lo que se ha visto.
+- **Sin CI.** Si la rama no trae flujos y tras 3 minutos no sale ninguna comprobación, se fusiona; la confirmación lo avisa.
+  Si los trae y no corre ninguno, se para.
+- **Sin GitHub.** Se mezcla en la carpeta del proyecto, solo si está en `main` o `master` y sin cambios; si hay conflictos, se
+  deja como estaba.
+- **Lo que tarda.** El estado se guarda en `fusiones/`, en la carpeta de datos: con ManAgents cerrado no avanza, y al
+  abrirlo sigue por donde iba. Un corte de red se reintenta sin avisar. A la hora sin acabar, se para y se dice.
+- **Al fusionarse.** Conserva el informe, marca la tarea y hace `git fetch`; la carpeta de la persona no se toca. No borra la
+  rama ni el agente.
+- **Qué se publica.** El título y el texto de la PR son los asuntos de sus commits, nada de la bóveda, que es privada.
 
 ### Conservar y borrar
 
@@ -472,7 +499,7 @@ Todas las rutas de `/api/` exigen la llave. Las de la terminal están en el docu
 | `GET /api/servicios?nombre=`, `POST /api/servicio` | Estado de los servicios; arrancar o parar |
 | `GET /api/registro?nombre=&servicio=` | Registro de un servicio |
 | `GET /api/agentes?nombre=`, `GET /api/agente?nombre=&id=` | Agentes de un proyecto; registro de uno |
-| `POST /api/agente` | `lanzar`, `parar`, `adjuntar`, `conservar` o `borrar` |
+| `POST /api/agente` | `lanzar`, `parar`, `adjuntar`, `conservar`, `borrar` o, con el `commit` que se aprueba, `fusionar` |
 | `GET /api/informe?nombre=&id=` (o `&fichero=`) | Informe de un agente, o uno guardado |
 | `GET /api/cambios?nombre=&id=` (o `&fichero=`) | Ficheros que cambió un agente en su rama; con `&ruta=&base=&punta=`, las líneas de uno |
 | `GET /api/textos` | El catálogo del idioma de ahora, para la aplicación de escritorio |

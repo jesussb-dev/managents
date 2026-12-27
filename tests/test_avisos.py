@@ -247,6 +247,18 @@ class CuandoSeAvisa(unittest.TestCase):
                     self.dichos(), [("agente:a1", f"Puerto · {que}", f"«Validar»\n{detalle}", ("proyecto", "Puerto"))]
                 )
 
+    def test_una_fusion_dice_si_ha_entrado_y_si_no_por_que(self):
+        for estado, que, detalle in (
+            ({"paso": "fusionada", "con_ci": True}, "Trabajo fusionado", "Ha pasado la CI y ya está en «main»."),
+            ({"paso": "fusionada"}, "Trabajo fusionado", "Ya está en «main». No consta que haya pasado una CI."),
+            ({"paso": "fusionada", "repo": ""}, "Trabajo fusionado", "Está mezclado en la carpeta del proyecto. Sin GitHub no ha pasado ninguna CI."),
+            ({"paso": "fallida", "motivo": "La CI no ha pasado: Lint."}, "No se ha fusionado", "La CI no ha pasado: Lint."),
+        ):
+            with self.subTest(que=que, detalle=detalle):
+                self.escritorio.mostrar.reset_mock()
+                self.avisos.de_fusion({"agente": "a1", "proyecto": "Puerto", "repo": "yo/puerto", "principal": "main", **estado}, "Validar")
+                self.assertEqual(self.dichos(), [("fusion:a1", f"Puerto · {que}", f"«Validar»\n{detalle}", ("proyecto", "Puerto"))])
+
     def test_de_un_agente_en_un_estado_que_no_interesa_no_se_avisa(self):
         self.avisos.de_agente("Puerto", {"id": "a1", "tarea": "Validar", "estado": "desconocido", "desde": LANZADO})
         self.assertEqual(self.dichos(), [])

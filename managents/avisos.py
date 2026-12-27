@@ -83,6 +83,13 @@ DE_AGENTE = {
         marca("Abre su registro para ver por qué."),
     ),
 }
+# De una fusión que la persona aprobó: cómo ha acabado. Si no ha entrado, el detalle es su motivo.
+DE_FUSION = {
+    "con_ci": (marca("Trabajo fusionado"), marca("Ha pasado la CI y ya está en «{principal}».")),
+    "fusionada": (marca("Trabajo fusionado"), marca("Ya está en «{principal}». No consta que haya pasado una CI.")),
+    "aqui": (marca("Trabajo fusionado"), marca("Está mezclado en la carpeta del proyecto. Sin GitHub no ha pasado ninguna CI.")),
+    "fallida": (marca("No se ha fusionado"), None),
+}
 
 
 def aplicacion_instalada():
@@ -286,6 +293,15 @@ class Avisos:
         lleva = self._lleva(agente)
         detalle = t(con_tiempo, tiempo=informe._lapso(lleva)) if lleva is not None else t(sin_tiempo)
         self._avisar("agente", agente["id"], proyecto, t(que), agente["tarea"], detalle, proyecto)
+
+    def de_fusion(self, estado, tarea):
+        """`estado`, de `fusion.Fusiones`: lo que la persona aprobó ya está dentro, o se ha parado y por qué."""
+        como = estado["paso"]
+        if como == "fusionada":
+            como = "aqui" if not estado["repo"] else "con_ci" if estado.get("con_ci") else como
+        que, detalle = DE_FUSION[como]
+        detalle = t(detalle, principal=estado["principal"]) if detalle else estado["motivo"]
+        self._avisar("fusion", estado["agente"], estado["proyecto"], t(que), tarea, detalle, estado["proyecto"])
 
     def _lleva(self, agente):
         """Segundos desde que se lanzó; None si no se sabe cuándo, o si acabó antes de que lo parase el tope."""

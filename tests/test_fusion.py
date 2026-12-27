@@ -1,0 +1,471 @@
+"""Aprobar y fusionar la rama de un agente: con git de verdad y un GitHub que contesta con la forma del real."""
+import json
+import subprocess
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from managents import fusion, guardian, puerta, servicios
+
+AGENTE = "cb35fa6e"
+RAMA = "worktree-auto-cola"
+SIN_RED = servicios.Resultado(1, "", 'Post "https://api.github.com/graphql": dial tcp: connect: connection refused')
+
+
+def comprobacion(conclusion="SUCCESS", nombre="Pruebas", flujo="CI"):
+    estado = "COMPLETED" if conclusion else "IN_PROGRESS"
+    return {"__typename": "CheckRun", "name": nombre, "workflowName": flujo, "status": estado, "conclusion": conclusion}
+
+
+class Veredicto(unittest.TestCase):
+    def test_solo_es_bien_si_alguna_ha_pasado_y_ninguna_falla_ni_falta(self):
+        for esperado, conclusiones in (
+            ("bien", ["SUCCESS", "SKIPPED", "NEUTRAL"]), ("nada", []), ("nada", ["SKIPPED"]),
+            ("pendiente", ["SUCCESS", ""]), ("mal", ["SUCCESS", "FAILURE"]), ("mal", ["CANCELLED", ""]),
+            ("mal", ["TIMED_OUT"]), ("mal", ["ACTION_REQUIRED", "SUCCESS"]), ("mal", ["STALE"]),
+        ):
+            with self.subTest(conclusiones):
+                self.assertEqual(fusion.veredicto([comprobacion(una) for una in conclusiones])[0], esperado)
+
+    def test_entiende_los_estados_sueltos_de_otros_servicios(self):
+        for esperado, dicho in (("bien", "SUCCESS"), ("mal", "FAILURE"), ("mal", "ERROR"), ("pendiente", "PENDING"), ("pendiente", "EXPECTED")):
+            with self.subTest(dicho):
+                self.assertEqual(fusion.veredicto([{"__typename": "StatusContext", "context": "otro/ci", "state": dicho}])[0], esperado)
+
+    def test_dice_cuales(self):
+        self.assertEqual(fusion.veredicto([comprobacion(), comprobacion("FAILURE", "Lint")]), ("mal", ["Lint"]))
+
+
+class GitHub:
+    """El remoto es un repo de git de verdad; las PR, un diccionario. Contesta a lo que pide `fusion`."""
+
+    def __init__(self, remoto):
+        self.remoto, self.pr, self.ordenes = remoto, None, []
+        self.comprobaciones, self.estado, self.ejecuciones = [comprobacion()], "CLEAN", []
+        self.fallos = {}  # («pr», «merge») → lo que contesta
+        self.cola = False
+        self.antes_de = {}  # («pr», «merge») → qué pasa justo antes
+        self.quien = ("web-flow", True)
+
+    def git(self, *orden):
+        return subprocess.run(["git", "-C", str(self.remoto), *orden], capture_output=True, text=True, check=True).stdout.strip()
+
+    def ejecutar(self, orden, directorio=None, espera=None, soltar=False):
+        if orden[0] != "gh":
+            hecho = subprocess.run(orden, cwd=directorio, capture_output=True, text=True, check=False)
+            if "push" in orden:
+                self.ordenes.append(("push",))
+            return servicios.Resultado(hecho.returncode, hecho.stdout, hecho.stderr)
+        clave = tuple(orden[1:3])
+        self.ordenes.append(tuple(orden[1:]))
+        self.antes_de.pop(clave, lambda: None)()
+        if clave in self.fallos:
+            return self.fallos[clave]
+        contesta = getattr(self, "_".join(clave[:1] if clave[0] == "api" else clave).replace("-", "_"))(orden)
+        return contesta if isinstance(contesta, servicios.Resultado) else servicios.Resultado(0, contesta if isinstance(contesta, str) else json.dumps(contesta), "")
+
+    def cabeza(self):
+        return self.pr.get("fija") or self.git("rev-parse", f"refs/heads/{RAMA}")
+
+    def pr_list(self, orden):
+        return [{"number": 7, "state": self.pr["state"], "headRefOid": self.cabeza(), "url": self.pr["url"]}] if self.pr else []
+
+    def pr_create(self, orden):
+        self.pr = {"state": "OPEN", "url": "https://github.com/yo/demo/pull/7", "titulo": orden[orden.index("--title") + 1], "cuerpo": orden[orden.index("--body") + 1]}
+        return self.pr["url"] + "\n"
+
+    def pr_view(self, orden):
+        return {"number": 7, "state": self.pr["state"], "url": self.pr["url"], "headRefOid": self.cabeza(), "statusCheckRollup": self.comprobaciones,
+                "mergeable": "CONFLICTING" if self.estado == "DIRTY" else "MERGEABLE", "mergeStateStatus": self.estado}
+
+    def pr_update_branch(self, orden):
+        self.mezclar(RAMA, "main")
+        self.estado, self.comprobaciones = "BLOCKED", [comprobacion("")]
+        return ""
+
+    def mezclar(self, en, que, de_mas=None):
+        """Mezcla dentro del remoto, sin carpeta de trabajo."""
+        arbol = self.git("merge-tree", "--write-tree", en, de_mas or que).splitlines()[0]
+        nuevo = self.git("-c", "user.name=G", "-c", "user.email=g@example.com", "commit-tree", arbol, "-p", en, "-p", que, "-m", "Merge")
+        self.git("update-ref", f"refs/heads/{en}", nuevo)
+        return nuevo
+
+    def pr_merge(self, orden):
+        if orden[orden.index("--match-head-commit") + 1] != self.cabeza():
+            return servicios.Resultado(1, "", "Head branch was modified. Review and try the merge again.")
+        if not self.cola:
+            self.mezclar("main", RAMA)
+            self.pr["state"] = "MERGED"
+        return ""
+
+    def run_list(self, orden):
+        return self.ejecuciones
+
+    def repo_view(self, orden):
+        return {"mergeCommitAllowed": True, "squashMergeAllowed": True, "rebaseMergeAllowed": True}
+
+    def api(self, orden):
+        que = orden[2].removeprefix("repos/yo/demo/")
+        if que.startswith("commits/"):
+            padres = self.git("rev-list", "--parents", "-n", "1", que.removeprefix("commits/")).split()[1:]
+            return {"parents": [{"sha": padre} for padre in padres], "committer": {"login": self.quien[0]}, "commit": {"verification": {"verified": self.quien[1]}}}
+        de, a = que.removeprefix("compare/").split("...")
+        dentro = subprocess.run(["git", "-C", str(self.remoto), "merge-base", "--is-ancestor", de, a], check=False).returncode == 0
+        return {"status": "ahead" if dentro else "diverged"}
+
+    def veces(self, *principio):
+        return sum(orden[: len(principio)] == principio for orden in self.ordenes)
+
+
+class ConRama(unittest.TestCase):
+    CASO = puerta.SERVIDOR
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.raiz = Path(tmp.name)
+        self.repo, remoto = self.raiz / "Demo", self.raiz / "remoto.git"
+        subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remoto)], check=True)
+        subprocess.run(["git", "init", "-q", "-b", "main", str(self.repo)], check=True)
+        self.git("config", "user.name", "Demo")
+        self.git("config", "user.email", "demo@example.com")
+        self.git("remote", "add", "origin", str(remoto))
+        self.base = self.commit("a.txt", "uno\n", "Base")
+        self.git("push", "-q", "origin", "main")
+        self.git("checkout", "-q", "-b", RAMA)
+        self.commit("cola.py", "1\n", "La cola")
+        self.punta = self.commit("cola.py", "2\n", "La cola, con su prueba")
+        self.git("checkout", "-q", "main")
+        self.github = GitHub(remoto)
+        self.ahora, self.puerta, self.acabadas = 1000.0, None, []
+        self.fusiones = self.otras()
+
+    def otras(self):
+        una = fusion.Fusiones(self.raiz / "datos", self.github.ejecutar, lambda _: self.puerta, self.acabadas.append, reloj=lambda: self.ahora)
+        una.arrancar = lambda: None  # los pasos los da la prueba
+        return una
+
+    def git(self, *orden):
+        return subprocess.run(["git", "-C", str(self.repo), *orden], capture_output=True, text=True, check=True).stdout.strip()
+
+    def commit(self, fichero, texto, asunto):
+        (self.repo / fichero).write_text(texto, encoding="utf-8")
+        self.git("add", fichero)
+        self.git("commit", "-q", "-m", asunto)
+        return self.git("rev-parse", "HEAD")
+
+    def aprobar(self, commit=None):
+        self.fusiones.empezar(AGENTE, "Demo", self.repo, RAMA, self.base, commit or self.punta, puerta.Situacion(self.CASO, "yo/demo", "main"))
+
+    def paso(self, pasan=15):
+        self.ahora += pasan
+        self.fusiones.paso(AGENTE)
+        return self.fusiones.leer(AGENTE)
+
+    def fallida(self, estado, motivo):
+        self.assertEqual(estado["paso"], "fallida", estado)
+        self.assertIn(motivo, estado["motivo"])
+        self.assertEqual(self.github.veces("pr", "merge"), 0)
+        self.assertEqual([una["paso"] for una in self.acabadas], ["fallida"])
+
+    def en_main(self, commit):
+        return subprocess.run(["git", "-C", str(self.github.remoto), "merge-base", "--is-ancestor", commit, "main"], check=False).returncode == 0
+
+
+class ConGitHub(ConRama):
+    def test_no_fusiona_hasta_que_pasa_la_ci(self):
+        self.github.comprobaciones, self.github.estado = [comprobacion(), comprobacion("", "Lenta")], "BLOCKED"
+        self.aprobar()
+        for _ in range(3):
+            estado = self.paso()
+            self.assertEqual((estado["paso"], estado["esperando"], estado["pr"]["numero"]), ("pruebas", ["Lenta"], 7))
+        self.assertEqual((self.github.veces("pr", "merge"), self.en_main(self.punta), self.acabadas), (0, False, []))
+        self.github.comprobaciones, self.github.estado = [comprobacion(), comprobacion("", "Lenta") | {"status": "COMPLETED", "conclusion": "SUCCESS"}], "CLEAN"
+        self.assertEqual(self.paso()["paso"], "fusionada")
+        self.assertTrue(self.en_main(self.punta))
+        self.assertEqual([una["paso"] for una in self.acabadas], ["fusionada"])
+        (orden,) = [orden for orden in self.github.ordenes if orden[:2] == ("pr", "merge")]
+        self.assertEqual(orden, ("pr", "merge", "7", "--merge", "--match-head-commit", self.punta, "-R", "yo/demo"))
+        self.assertEqual(self.git("rev-parse", "origin/main"), self.github.git("rev-parse", "main"))
+        self.assertEqual(self.git("rev-parse", "main"), self.base)  # la carpeta de la persona no se toca
+
+    def test_si_la_ci_no_pasa_se_para_y_dice_cual(self):
+        self.github.comprobaciones, self.github.estado = [comprobacion(), comprobacion("FAILURE", "Lint")], "UNSTABLE"
+        self.aprobar()
+        self.fallida(self.paso(), "La CI no ha pasado: Lint.")
+        self.paso()
+        self.assertEqual(len(self.acabadas), 1)  # un aviso, no uno por vuelta
+        self.assertEqual(self.github.pr["state"], "OPEN")
+
+    def test_una_que_no_es_obligatoria_tambien_cuenta(self):
+        self.github.comprobaciones = [comprobacion(), comprobacion("FAILURE", "Aplicación")]
+        self.aprobar()
+        self.fallida(self.paso(), "Aplicación")
+
+    def test_con_trabajos_por_salir_no_se_da_por_acabada(self):
+        self.github.ejecuciones = [{"status": "in_progress", "workflowName": "CI"}]
+        self.aprobar()
+        estado = self.paso()
+        self.assertEqual((estado["paso"], estado["esperando"], self.github.veces("pr", "merge")), ("pruebas", ["CI"], 0))
+        self.github.ejecuciones = [{"status": "completed", "workflowName": "CI"}]
+        self.assertEqual(self.paso()["paso"], "fusionada")
+
+    def test_con_flujos_y_sin_comprobaciones_se_para(self):
+        self.git("checkout", "-q", RAMA)
+        (self.repo / ".github/workflows").mkdir(parents=True)
+        self.punta = self.commit(".github/workflows/ci.yml", "on: push\n", "CI")
+        self.git("checkout", "-q", "main")
+        self.github.comprobaciones = []
+        self.aprobar()
+        self.assertEqual(self.paso()["paso"], "pruebas")
+        self.fallida(self.paso(300), "Ninguna comprobación")
+
+    def test_sin_ci_en_el_repo_fusiona_tras_esperar_por_si_acaso(self):
+        self.github.comprobaciones = []
+        self.aprobar()
+        self.assertEqual(self.paso()["paso"], "pruebas")
+        self.assertEqual(self.paso(300)["paso"], "fusionada")
+
+    def test_una_ci_que_no_acaba_nunca_no_deja_la_tarjeta_muda(self):
+        self.github.comprobaciones = [comprobacion("", "Eterna")]
+        self.aprobar()
+        self.paso()
+        self.fallida(self.paso(fusion.PLAZO + 1), "Eterna")
+
+    def test_con_la_rama_atrasada_la_pone_al_dia_y_espera_otra_vez_la_ci(self):
+        self.github.estado = "BEHIND"
+        self.git("commit", "-q", "--allow-empty", "-m", "De otra persona")
+        self.git("push", "-q", "origin", "main")
+        self.aprobar()
+        self.assertEqual(self.paso()["paso"], "pruebas")
+        self.assertEqual((self.github.veces("pr", "update-branch"), self.github.veces("pr", "merge")), (1, 0))
+        estado = self.paso()
+        self.assertNotEqual(estado["punta"], self.punta)
+        self.assertEqual((estado["paso"], estado["punta"], estado["commit"]), ("pruebas", self.github.cabeza(), self.punta))
+        self.github.comprobaciones, self.github.estado = [comprobacion()], "CLEAN"
+        self.assertEqual(self.paso()["paso"], "fusionada")
+
+    def test_con_conflictos_se_para(self):
+        self.github.estado = "DIRTY"
+        self.aprobar()
+        self.fallida(self.paso(), "conflictos con «main»")
+
+    def test_un_commit_que_no_se_aprobo_no_entra(self):
+        self.github.comprobaciones = [comprobacion("")]
+        self.aprobar()
+        self.paso()
+        self.git("checkout", "-q", RAMA)
+        self.commit("otra.py", "x\n", "De más")
+        self.git("push", "-q", "origin", RAMA)
+        self.github.comprobaciones = [comprobacion()]
+        self.fallida(self.paso(), "no aprobaste")
+
+    def test_una_mezcla_solo_vale_si_la_hizo_github_con_la_principal(self):
+        for caso in ("de otra persona", "sin firmar", "con otra rama", "con un commit de más debajo"):
+            with self.subTest(caso):
+                self.setUp()
+                self.github.comprobaciones = [comprobacion("")]
+                self.aprobar()
+                self.paso()
+                self.github.quien = {"de otra persona": ("alguien", True), "sin firmar": ("web-flow", False)}.get(caso, ("web-flow", True))
+                if caso == "con otra rama":
+                    self.github.git("update-ref", "refs/heads/otra", self.github.git(
+                        "-c", "user.name=G", "-c", "user.email=g@example.com", "commit-tree", f"{self.base}^{{tree}}", "-p", self.base, "-m", "x"))
+                if caso == "con un commit de más debajo":
+                    self.github.mezclar(RAMA, RAMA)
+                self.github.mezclar(RAMA, "otra" if caso == "con otra rama" else "main")
+                self.github.comprobaciones = [comprobacion()]
+                self.fallida(self.paso(), "no aprobaste")
+
+    def test_si_la_pr_cambia_justo_al_fusionar_github_la_rechaza_y_no_entra(self):
+        self.aprobar()
+
+        def colar():
+            self.git("checkout", "-q", RAMA)
+            self.colado = self.commit("otra.py", "x\n", "De más")
+            self.git("push", "-q", "origin", RAMA)
+
+        self.github.antes_de[("repo", "view")] = colar  # entre mirar la PR y fusionarla
+        self.paso()
+        estado = self.paso()
+        self.assertEqual(estado["paso"], "fallida")
+        self.assertIn("no aprobaste", estado["motivo"])
+        self.assertFalse(self.en_main(self.colado) or self.en_main(self.punta))
+
+    def test_la_rama_tiene_que_seguir_en_lo_aprobado(self):
+        self.git("checkout", "-q", RAMA)
+        self.commit("otra.py", "x\n", "Después de aprobar")
+        self.aprobar()
+        self.fallida(self.paso(), "ya no está en el commit que aprobaste")
+        self.assertEqual(self.github.veces("push"), 0)
+
+    def test_no_publica_commits_de_la_persona_que_aun_no_estan_en_github(self):
+        self.base = self.commit("mio.txt", "sin subir\n", "Mío, sin subir")
+        self.git("checkout", "-q", "-B", RAMA)
+        self.punta = self.commit("cola.py", "3\n", "Del agente")
+        self.aprobar()
+        self.fallida(self.paso(), "aún no están en «main»")
+        self.assertEqual((self.github.veces("push"), self.github.pr), (0, None))
+
+    def test_la_pr_solo_dice_lo_que_ya_dicen_los_commits(self):
+        self.aprobar()
+        self.paso()
+        self.assertEqual((self.github.pr["titulo"], self.github.pr["cuerpo"]), ("La cola, con su prueba", "- La cola\n- La cola, con su prueba"))
+
+    def test_sin_red_se_sigue_intentando_sin_avisar(self):
+        self.github.comprobaciones = [comprobacion("")]
+        self.aprobar()
+        self.paso()
+        for que in (("pr", "view"), ("run", "list")):
+            self.github.fallos, self.github.comprobaciones = {que: SIN_RED}, [comprobacion()]
+            estado = self.paso()
+            self.assertEqual((estado["paso"], self.acabadas), ("pruebas", []))
+            self.assertIn("no contesta", estado["aviso"])
+        self.github.fallos = {}
+        self.assertEqual(self.paso()["paso"], "fusionada")
+
+    def test_al_reabrir_sigue_por_donde_iba_con_la_misma_pr(self):
+        self.github.comprobaciones = [comprobacion("")]
+        self.aprobar()
+        self.paso()
+        self.fusiones = self.otras()
+        self.assertEqual(self.fusiones.activas(), [AGENTE])
+        self.github.comprobaciones = [comprobacion()]
+        self.assertEqual(self.paso()["paso"], "fusionada")
+        self.assertEqual((self.github.veces("pr", "create"), self.github.veces("push")), (1, 1))
+        self.assertEqual(self.fusiones.activas(), [])
+
+    def test_reintentar_tras_un_fallo_sigue_con_la_misma_pr(self):
+        self.github.comprobaciones = [comprobacion("FAILURE")]
+        self.aprobar()
+        self.paso()
+        self.github.comprobaciones = [comprobacion()]
+        self.aprobar()
+        self.assertEqual(self.paso()["paso"], "fusionada")
+        self.assertEqual(self.github.veces("pr", "create"), 1)
+
+    def test_no_se_empieza_dos_veces(self):
+        self.github.comprobaciones = [comprobacion("")]
+        self.aprobar()
+        self.paso()
+        self.assertRaises(fusion.YaEnMarcha, self.aprobar)
+        self.github.comprobaciones = [comprobacion()]
+        self.paso()
+        self.assertRaises(fusion.YaEnMarcha, self.aprobar)
+
+    def test_si_alguien_la_fusiona_a_mano_se_da_por_hecha_y_si_la_cierra_se_dice(self):
+        for estado_de_la_pr, paso in (("MERGED", "fusionada"), ("CLOSED", "fallida")):
+            with self.subTest(estado_de_la_pr):
+                self.setUp()
+                self.github.comprobaciones = [comprobacion("")]
+                self.aprobar()
+                self.paso()
+                self.github.pr["state"] = estado_de_la_pr
+                self.assertEqual((self.paso()["paso"], self.github.veces("pr", "merge")), (paso, 0))
+
+    def test_en_una_cola_de_fusion_no_se_da_por_hecha_antes_de_tiempo(self):
+        self.github.cola = True
+        self.aprobar()
+        for _ in range(3):
+            self.assertEqual(self.paso()["paso"], "fusionando")
+        self.assertEqual((self.github.veces("pr", "merge"), self.acabadas), (1, []))
+        self.github.pr["state"] = "MERGED"
+        self.assertEqual(self.paso()["paso"], "fusionada")
+
+    def test_en_verde_pero_bloqueada_espera_un_poco_y_lo_dice(self):
+        self.github.estado = "BLOCKED"
+        self.aprobar()
+        self.assertEqual(self.paso()["paso"], "pruebas")
+        self.fallida(self.paso(fusion.BLOQUEADA + 1), "falte una revisión")
+
+    def test_si_github_no_la_fusiona_lo_dice_a_la_tercera(self):
+        self.github.fallos = {("pr", "merge"): servicios.Resultado(1, "", "the base branch policy prohibits the merge")}
+        self.aprobar()
+        self.assertEqual([self.paso()["paso"] for _ in range(3)], ["pruebas", "pruebas", "fallida"])
+        self.assertIn("policy prohibits", self.fusiones.leer(AGENTE)["motivo"])
+
+
+class ConPuertaLocal(ConRama):
+    CASO = puerta.LOCAL
+
+    def exigir(self, **que):
+        self.puerta = guardian.Puerta(self.raiz / "propia", "yo/demo")
+        self.puerta.guardar(activa=True, principal="main", **que)
+
+    def test_cuenta_solo_el_flujo_que_dijo_la_persona(self):
+        self.exigir(ci=["CI"])
+        self.github.comprobaciones = [comprobacion(flujo="Revisión", nombre="Bot")]
+        self.aprobar()
+        self.assertEqual(self.paso()["paso"], "pruebas")  # un verde suelto de otro flujo no vale
+        self.github.comprobaciones = [comprobacion(), comprobacion("FAILURE", "Bot", "Revisión")]
+        self.assertEqual(self.paso()["paso"], "fusionada")
+
+    def test_valen_sus_ordenes_de_prueba_sobre_ese_commit(self):
+        self.exigir(ordenes=["make prueba"])
+        self.aprobar()
+        self.fallida(self.paso(), "Faltan 1 órdenes de prueba")
+        self.puerta.apuntar(self.punta, "make prueba")
+        self.aprobar()
+        self.assertEqual(self.paso()["paso"], "fusionada")
+
+    def test_sin_decir_que_pruebas_valen_no_se_fusiona(self):
+        self.exigir()
+        self.aprobar()
+        self.fallida(self.paso(), "Falta decir qué pruebas valen")
+
+
+class SinGitHub(ConRama):
+    CASO = puerta.SIN_GITHUB
+
+    def test_mezcla_en_la_carpeta(self):
+        self.aprobar()
+        self.assertEqual(self.paso()["paso"], "fusionada")
+        self.assertEqual((self.repo / "cola.py").read_text(encoding="utf-8"), "2\n")
+        self.assertEqual(self.github.ordenes, [])
+
+    def test_no_toca_una_carpeta_con_cambios_ni_en_otra_rama(self):
+        (self.repo / "a.txt").write_text("a medias\n", encoding="utf-8")
+        self.aprobar()
+        self.fallida(self.paso(), "cambios sin commit")
+        self.assertEqual((self.repo / "a.txt").read_text(encoding="utf-8"), "a medias\n")
+        self.git("checkout", "-q", "a.txt")
+        self.git("checkout", "-q", "-b", "otra")
+        self.acabadas.clear()
+        self.aprobar()
+        self.fallida(self.paso(), "rama «otra»")
+
+    def test_con_conflictos_la_deja_como_estaba(self):
+        antes = self.commit("cola.py", "otra cosa\n", "Mío")
+        self.aprobar()
+        self.fallida(self.paso(), "se ha dejado como estaba")
+        self.assertEqual((self.git("rev-parse", "HEAD"), self.git("status", "--porcelain")), (antes, ""))
+
+
+class ElHilo(ConRama):
+    def test_las_lleva_hasta_el_final_y_una_que_revienta_no_para_a_las_demas(self):
+        listas = threading.Event()
+        self.fusiones = fusion.Fusiones(self.raiz / "datos", self.github.ejecutar, al_acabar=lambda estado: listas.set())
+        self.addCleanup(self.fusiones.parar)
+        de_verdad = self.fusiones.paso
+        with mock.patch("traceback.print_exc") as traza:
+            self.fusiones.paso = lambda agente: de_verdad(agente) if agente == AGENTE else 1 / 0
+            (self.raiz / "datos/fusiones").mkdir(parents=True)
+            (self.raiz / "datos/fusiones/aaaaaaaa.json").write_text('{"paso": "pruebas"}', encoding="utf-8")
+            self.aprobar()
+            self.assertTrue(listas.wait(20))
+            self.assertTrue(traza.called)
+        self.assertEqual(self.fusiones.leer(AGENTE)["paso"], "fusionada")
+
+    def test_un_identificador_que_no_lo_es_no_lee_ficheros(self):
+        self.aprobar()
+        self.fusiones._fichero(AGENTE).rename(self.raiz / "datos/x.json")
+        (self.raiz / "datos/fusiones/a").mkdir()
+        (self.raiz / "datos/fusiones/a/b.json").write_text('{"paso": "pruebas"}', encoding="utf-8")
+        for malo in ("../x", "", None, "a/b"):
+            self.assertIsNone(self.fusiones.leer(malo))
+
+
+if __name__ == "__main__":
+    unittest.main()

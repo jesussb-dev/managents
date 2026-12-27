@@ -309,6 +309,42 @@ pub struct Agente {
     /// Su informe está en `Informes/`.
     #[serde(default)]
     pub conservado: bool,
+    /// Si la persona aprobó su trabajo, por dónde va.
+    #[serde(default)]
+    pub fusion: Option<Fusion>,
+}
+
+/// La fusión de un trabajo aprobado. La lleva el servidor (`managents/fusion.py`), que espera a la CI.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Fusion {
+    pub paso: String,
+    /// El que se aprobó.
+    pub commit: String,
+    pub pr: Option<Pr>,
+    /// Por qué se paró.
+    pub motivo: Option<String>,
+    pub aviso: Option<String>,
+    /// Las comprobaciones que faltan.
+    #[serde(default)]
+    pub esperando: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Pr {
+    pub numero: u64,
+    pub url: String,
+}
+
+/// Si se puede aprobar lo que hizo un agente, por qué no, y qué pasaría.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Aprobar {
+    pub proyecto: String,
+    pub id: String,
+    pub puede: bool,
+    pub porque: Option<String>,
+    pub github: bool,
+    pub ci: bool,
+    pub estado: Option<Fusion>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -359,6 +395,9 @@ pub struct Cambios {
     pub sin_commit: Option<u64>,
     pub ficheros: Vec<Cambiado>,
     pub aviso: Option<String>,
+    /// De un informe guardado no lo hay.
+    #[serde(default)]
+    pub aprobar: Option<Aprobar>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

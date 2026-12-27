@@ -20,7 +20,7 @@ use crate::piezas::{
     bajado, boton, boton_con, columna, dar_el_teclado, etiqueta, fila, icono, parrafo, trazos, vaciar, Renglones, CORAL, TINTA_3,
     VERDE,
 };
-use crate::ventana::pedir;
+use crate::ventana::{pedir, Acciones};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum De {
@@ -124,6 +124,7 @@ pub struct Registro {
     dialogo: Dialogo,
     pie: gtk::Label,
     cliente: Arc<Cliente>,
+    acciones: Acciones,
     /// Lo que se está leyendo; con la lista de guardados, nada.
     lectura: RefCell<Option<Lectura>>,
     /// Lo último que se ha puesto; `None` mientras no llega nada.
@@ -138,7 +139,12 @@ pub struct Registro {
 
 impl Registro {
     /// La abre vacía. `al_cerrar`, cuando se va.
-    pub fn nuevo(ventana: &adw::ApplicationWindow, cliente: Arc<Cliente>, al_cerrar: impl Fn() + 'static) -> Rc<Registro> {
+    pub fn nuevo(
+        ventana: &adw::ApplicationWindow,
+        cliente: Arc<Cliente>,
+        acciones: &Acciones,
+        al_cerrar: impl Fn() + 'static,
+    ) -> Rc<Registro> {
         let dialogo = Dialogo::de_alto("", 1088, 740);
         dialogo.desplaza.set_max_content_height(620);
         let cerrar = dialogo.boton_de_cerrar(&t("Cerrar"));
@@ -150,6 +156,7 @@ impl Registro {
             dialogo,
             pie,
             cliente,
+            acciones: acciones.clone(),
             lectura: RefCell::default(),
             puesto: RefCell::default(),
             apuntes: RefCell::default(),
@@ -233,7 +240,8 @@ impl Registro {
         self.puesto.replace(None);
         // De un registro interesa el final; un informe se lee desde el principio.
         self.al_final.set(matches!(lectura.de, De::Servicio | De::Agente));
-        self.rama.replace((lectura.de == De::Cambios).then(|| DeRama::nueva(self.cliente.clone(), &lectura.ruta)));
+        self.rama
+            .replace((lectura.de == De::Cambios).then(|| DeRama::nueva(self.cliente.clone(), &self.acciones, &lectura.ruta)));
         self.dialogo.desplaza.vadjustment().set_value(0.0);
         self.lectura.replace(Some(lectura));
         let suyo = self.clone();

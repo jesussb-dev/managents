@@ -150,7 +150,8 @@ Para usarlo:
 
 2. **Pulsa «Lanzar agente»** en esa tarea y elige con qué modelo.
 3. **Lee su informe** cuando termine. La tarea habrá pasado de `#auto` a `#revisar`.
-4. **Revisa su rama** en «Cambios», junto al informe, y mézclala tú, si te convence.
+4. **Revisa su rama** en «Cambios», junto al informe, y pulsa «Aprobar y fusionar», si te convence: se fusiona sola cuando
+   pase la CI, y si no pasa te avisa.
 
 Con Claude Code, abre antes `claude` una vez en la carpeta del proyecto y otra en la de la bóveda, y acepta
 el aviso de confianza: sin eso se niega a lanzar el agente.

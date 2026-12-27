@@ -93,9 +93,9 @@ impl Panel {
             }
         }
         let toca = {
-            let marcha = self.marcha.borrow();
-            let vivo = marcha.agentes.as_ref().is_none_or(|agentes| agentes.iter().any(|agente| agente.vivo));
-            vivo || self.registro.borrow().is_some() || self.sin_agentes.get() >= VUELTAS_SIN_AGENTES
+            self.marcha.borrow().hay_que_preguntar_por_agentes()
+                || self.registro.borrow().is_some()
+                || self.sin_agentes.get() >= VUELTAS_SIN_AGENTES
         };
         self.sin_agentes.set(if toca { 0 } else { self.sin_agentes.get() + 1 });
         if existe && toca {
@@ -194,9 +194,13 @@ impl Panel {
             self.marcha.borrow_mut().borrando = None;
         }
         self.pintar_proyecto();
+        let aprobado = self.un_agente(&id).and_then(|agente| agente.fusion).map(|fusion| fusion.commit);
         let panel = self.clone();
         glib::spawn_future_local(async move {
-            let cuerpo = json!({ "proyecto": proyecto, "accion": que, "id": id });
+            let mut cuerpo = json!({ "proyecto": proyecto, "accion": que, "id": id });
+            if que == "fusionar" {
+                cuerpo["commit"] = json!(aprobado); // el mismo: no hay que volver a aprobarlo
+            }
             let contestado = mandar::<DelAgente>(&panel.cliente, "/api/agente", cuerpo).await;
             panel.marcha.borrow_mut().ocupados.remove(&clave);
             let bien = contestado.is_ok();
@@ -209,6 +213,7 @@ impl Panel {
                     }
                     panel.avisar(&match que {
                         "adjuntar" => t("Sesión abierta en una terminal."),
+                        "fusionar" => t("Aprobado. Te aviso cuando se fusione, o si no se puede."),
                         "parar" => t("Sesión parada. Su conversación y su rama se conservan."),
                         "conservar" => {
                             let donde = conservado.unwrap_or_default();
@@ -308,7 +313,7 @@ impl Panel {
             return;
         }
         let suyo = Rc::downgrade(self);
-        let abierto = Registro::nuevo(&self.ventana, self.cliente.clone(), move || {
+        let abierto = Registro::nuevo(&self.ventana, self.cliente.clone(), &self.acciones, move || {
             let ido = suyo.upgrade().and_then(|panel| panel.registro.take());
             drop(ido);
         });

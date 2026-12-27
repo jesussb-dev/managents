@@ -20,6 +20,7 @@ import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+GITHUB = Path(os.environ["MANAGENTS_DEMO_GITHUB"]) if os.environ.get("MANAGENTS_DEMO_GITHUB") else None
 RAIZ = Path(os.environ.get("MANAGENTS_DEMO_RAIZ", "/no-existe"))
 # Lo que dice y escribe el agente, en el idioma de las reglas que recibe.
 TEXTOS = {
@@ -58,7 +59,7 @@ class Pagina(unittest.TestCase):
 
 
 def arrancar(argumentos):
-    from managents import agentes, demo, servicios, servidor
+    from managents import agentes, demo, fusion, servicios, servidor
 
     preparar = demo.preparar
 
@@ -69,6 +70,8 @@ def arrancar(argumentos):
         for orden in (["init", "-q", "-b", "main"], ["config", "user.name", "Demo"], ["config", "user.email", "demo@example.com"],
                       ["add", "."], ["commit", "-q", "-m", "Faro"]):
             subprocess.run(["git", "-C", str(repo), *orden], check=True)
+        if GITHUB:
+            con_github(repo)
         ruta = Path(raiz) / "claude-con-agente"
         ruta.write_text(
             f"#!/bin/sh\nexport MANAGENTS_DEMO_RAIZ={shlex.quote(str(raiz))} MANAGENTS_DEMO_CLAUDE={shlex.quote(claude)}\n"
@@ -77,11 +80,74 @@ def arrancar(argumentos):
         return configuracion, str(ruta)
 
     demo.preparar = con_agente
+    fusion.CADA = 1
     agentes.orden_de_tope = lambda *_: ["true"]  # el agente simulado acaba solo: sin temporizador de systemd
     # El diario de systemd guarda lo de las grabaciones anteriores con el mismo nombre de unidad: solo lo de esta.
     consultar, desde = servicios.Operador._consultar, f"--since=@{int(time.time())}"
     servicios.Operador._consultar = lambda self, orden, *mas: consultar(self, [*orden, desde] if orden[0] == "journalctl" else orden, *mas)
     servidor.main(argumentos)
+
+
+def con_github(repo):
+    """Un remoto en `MANAGENTS_DEMO_GITHUB` y un `gh` de mentira. Su CI está como diga el fichero `ci` de esa carpeta:
+    `espera` (al empezar), `mal` o `bien`."""
+    remoto = GITHUB / "github.com" / "yo" / "faro.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remoto)], check=True)
+    flujo = repo / ".github" / "workflows" / "ci.yml"
+    flujo.parent.mkdir(parents=True)
+    flujo.write_text("on: pull_request\n", encoding="utf-8")
+    for orden in (["add", "."], ["commit", "-q", "-m", "CI"], ["remote", "add", "origin", str(remoto)], ["push", "-q", "origin", "main"]):
+        subprocess.run(["git", "-C", str(repo), *orden], check=True)
+    (GITHUB / "ci").write_text("espera", encoding="utf-8")
+    gh = GITHUB / "bin" / "gh"
+    gh.parent.mkdir()
+    gh.write_text(f'#!/bin/sh\nexec {shlex.join([sys.executable, str(Path(__file__).resolve())])} gh "$@"\n', encoding="utf-8")
+    gh.chmod(0o755)
+    os.environ["PATH"] = f"{gh.parent}:{os.environ['PATH']}"
+
+
+def hacer_de_gh(orden):
+    """Lo que `managents/fusion.py` y `managents/puerta.py` le piden, con la forma en que contesta el de verdad."""
+    remoto, ficha = GITHUB / "github.com" / "yo" / "faro.git", GITHUB / "pr.json"
+    pr = json.loads(ficha.read_text(encoding="utf-8")) if ficha.exists() else None
+
+    def git(*que):
+        return subprocess.run(["git", "-C", str(remoto), *que], capture_output=True, text=True, check=True).stdout.strip()
+
+    def valor(nombre):
+        return orden[orden.index(nombre) + 1]
+
+    que = " ".join(orden[:2])
+    if pr:
+        pr["headRefOid"] = git("rev-parse", pr["rama"])
+    if que == "repo view":
+        dicho = {"defaultBranchRef": {"name": "main"}, "mergeCommitAllowed": True}
+    elif orden[0] == "api":
+        dicho = [{"type": "required_status_checks"}] if "/rules/" in orden[1] else {}
+    elif que == "run list":
+        dicho = []
+    elif que == "pr list":
+        dicho = [pr] if pr else []
+    elif que == "pr create":
+        pr = {"number": 7, "state": "OPEN", "url": "https://github.com/yo/faro/pull/7", "rama": valor("--head")}
+        ficha.write_text(json.dumps(pr), encoding="utf-8")
+        print(pr["url"])
+        return
+    elif que == "pr view":
+        ci = (GITHUB / "ci").read_text(encoding="utf-8").strip()
+        fin = {"bien": "SUCCESS", "mal": "FAILURE"}.get(ci, "")
+        dicho = {**pr, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN" if ci == "bien" else "BLOCKED", "statusCheckRollup": [
+            {"name": "Pruebas", "workflowName": "CI", "status": "COMPLETED" if fin else "IN_PROGRESS", "conclusion": fin},
+            {"name": "Lint", "workflowName": "CI", "status": "COMPLETED", "conclusion": "SUCCESS"}]}
+    elif que == "pr merge" and valor("--match-head-commit") == pr["headRefOid"]:
+        arbol = git("merge-tree", "--write-tree", "main", pr["rama"])
+        git("update-ref", "refs/heads/main", git(
+            "-c", "user.name=Demo", "-c", "user.email=demo@example.com", "commit-tree", arbol, "-p", "main", "-p", pr["rama"], "-m", "Merge"))
+        ficha.write_text(json.dumps({**pr, "state": "MERGED"}), encoding="utf-8")
+        return
+    else:
+        sys.exit(f"gh de mentira: no sé hacer {orden}")
+    print(json.dumps(dicho))
 
 
 def apuntar(agente):
@@ -203,6 +269,8 @@ elif sys.argv[1] == "--escritorio":  # la arranca la aplicación, con `MANAGENTS
     arrancar(sys.argv[1:])
 elif sys.argv[1] == "trabajar":
     trabajar(*sys.argv[2:])
+elif sys.argv[1] == "gh":
+    hacer_de_gh(sys.argv[2:])
 elif sys.argv[1] == "agents":
     lista = RAIZ / "agente.json"
     print(lista.read_text(encoding="utf-8") if lista.exists() else "[]")

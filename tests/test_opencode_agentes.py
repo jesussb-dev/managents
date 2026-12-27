@@ -19,7 +19,7 @@ from managents import agentes, boveda, config, informe, servicios
 from managents.herramientas import FalloDeHerramienta
 from managents.herramientas import opencode_agentes as oa
 from managents.herramientas.opencode import OpenCode
-from tests.test_opencode import ESQUEMA_1_19_6, crear_base
+from tests.test_opencode import ESQUEMA_1_19_6, PARTES, crear_base
 from tests.test_servicios import Maquina
 from tests.test_servidor import ID, TAREAS, ConServidor
 
@@ -31,16 +31,6 @@ MODELO = "opencode/deepseek-v4.1-flash-free"
 BASE = "44d3187e93e673e2817f93b8e1de8b522d391d31"
 SES = "ses_d66909c62ffe7J3FB9M69eZzGQ"
 DESDE = 1797870000.0  # 2026-12-21T16:20:00Z
-# La tabla `part`, tal como la crea OpenCode 1.19.6 (copiada de una base real).
-PARTES = """
-CREATE TABLE `part` (
-  `id` text PRIMARY KEY, `message_id` text NOT NULL, `session_id` text NOT NULL,
-  `time_created` integer NOT NULL, `time_updated` integer NOT NULL, `data` text NOT NULL,
-  CONSTRAINT `fk_part_message_id_message_id_fk` FOREIGN KEY (`message_id`) REFERENCES `message`(`id`) ON DELETE CASCADE
-);
-"""
-
-
 def poner_partes(datos, partes):
     """`partes`: (mensaje, papel, creada_ms, actualizada_ms, data) de la sesión SES."""
     with contextlib.closing(sqlite3.connect(Path(datos) / "opencode.db")) as base, base:

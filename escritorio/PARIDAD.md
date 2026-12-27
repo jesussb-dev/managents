@@ -29,7 +29,7 @@ escribirlo. Lo que cambie a propósito se dice aquí.
 - [x] Barra de carga mientras la herramienta instala lo de sus plugins, con cancelar
 - [x] Terminal a todo lo ancho
 - [x] Modelo y rama en la cabecera; tras `/clear`, la terminal pasa a ser la de la sesión nueva
-- [ ] La sesión de OpenCode, con todo lo anterior. Falta reanudar una conversación suya de verdad: lo demás, visto con la 1.19.6
+- [x] La sesión de OpenCode, con todo lo anterior, también reanudar una conversación suya: visto con la 1.19.6
 
 Cambia a propósito:
 

@@ -72,6 +72,10 @@ class OpenCode:
             return [*orden, "-s", reanudar]
         return [*orden, "--continue"] if continuar else orden
 
+    def antes_de_reanudar(self, sesion):
+        """Lo que ya había en esa conversación, para que «En vivo» no salga vacío: (contexto, modelo, archivos tocados)."""
+        return opencode_base.antes_de(self.datos, sesion)
+
     def orden_de_precalentar(self):
         """Deja instalado lo que necesitan los plugins de las sesiones del panel, sin abrir la interfaz
         ni hablar con ningún modelo: la primera carga de un plugin instala `@opencode-ai/plugin` en la

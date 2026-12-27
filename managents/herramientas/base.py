@@ -13,6 +13,8 @@ llama a lo que está aquí, y `Capacidades` dice qué de todo esto ofrece de ver
     orden_de_definir(proyecto, conf, resumen, hoy, nueva=None, ajustes=None)
                                           la sesión que pregunta y completa las notas de un proyecto recién creado
     preparar_ganchos(conf)                (ajustes, avisos) de «En vivo»; solo si `en_vivo`
+    antes_de_reanudar(sesion)             (contexto, modelo, tocados) de una conversación ya empezada, para «En vivo»; solo si
+                                          `en_vivo` y no tiene `carpeta_de_sesiones` con transcripciones de las que sacarlo
     listar_agentes(proyecto), lanzar_agente(proyecto, conf, tarea, modelo=None),
     parar_agente(proyecto, id), registro_de_agente(conf, sesion), orden_de_adjuntar(id),
     opciones_de_modelo(conf)              solo si `agente`. `lanzar_agente` devuelve `id`, `tope`, `modelo` y las

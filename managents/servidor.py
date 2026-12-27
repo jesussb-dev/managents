@@ -547,7 +547,12 @@ class Panel:
             return self._dentro_con_otra(proyecto, otra, resumen, hoy, titulo or t("Sin título"), False, reanudar)
 
     def _dentro_con_otra(self, proyecto, otra, resumen, hoy, titulo, continuar, reanudar=None):
-        avisos = None
+        avisos = antes = None
+        if reanudar is not None and otra.capacidades.en_vivo:
+            try:
+                antes = otra.antes_de_reanudar(reanudar)
+            except FalloDeHerramienta as error:  # «En vivo» empieza vacío, pero la sesión se abre
+                print(f"managents: {error}", file=sys.stderr)
         try:
             if otra.capacidades.en_vivo:
                 _, avisos = otra.preparar_ganchos(self.configuracion)
@@ -569,7 +574,7 @@ class Panel:
             raise Fallo(500, t("No se pudo abrir la terminal: {error}", error=error)) from error
         if avisos:
             self.vigia.seguir(
-                terminal["id"], avisos, proyecto.ruta, None, sesion=reanudar, aviso=self.configuracion.aviso_contexto
+                terminal["id"], avisos, proyecto.ruta, None, sesion=reanudar, aviso=self.configuracion.aviso_contexto, antes=antes
             )
         return {"terminal": terminal}
 

@@ -48,6 +48,16 @@ CREATE TABLE `message` (
 """
 
 
+# La tabla `part`, tal como la crea OpenCode 1.19.6 (copiada de una base real).
+PARTES = """
+CREATE TABLE `part` (
+  `id` text PRIMARY KEY, `message_id` text NOT NULL, `session_id` text NOT NULL,
+  `time_created` integer NOT NULL, `time_updated` integer NOT NULL, `data` text NOT NULL,
+  CONSTRAINT `fk_part_message_id_message_id_fk` FOREIGN KEY (`message_id`) REFERENCES `message`(`id`) ON DELETE CASCADE
+);
+"""
+
+
 def crear_base(datos, sesiones=(), mensajes=(), esquema=ESQUEMA_1_19_6):
     """Una `opencode.db` en `datos` con esas sesiones (diccionarios con las columnas que cambian) y
     esos mensajes (`(sesion, data, creado_ms)`; `data` es un diccionario o el texto crudo)."""
@@ -67,6 +77,23 @@ def crear_base(datos, sesiones=(), mensajes=(), esquema=ESQUEMA_1_19_6):
                 "INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)",
                 (f"msg_{numero}", sesion, creado, creado, crudo),
             )
+
+
+def poner_herramientas(datos, *usos):
+    """`usos`: `(sesion, tool, state, creado_ms)` o, con el `data` crudo, `(sesion, texto, None, creado_ms)`."""
+    with contextlib.closing(sqlite3.connect(Path(datos) / "opencode.db")) as base, base:
+        base.executescript(PARTES)
+        for numero, (sesion, herramienta, estado, creado) in enumerate(usos):
+            crudo = herramienta if estado is None else json.dumps({"type": "tool", "tool": herramienta, "callID": f"c{numero}", "state": estado})
+            base.execute(
+                "INSERT INTO part (id, message_id, session_id, time_created, time_updated, data) VALUES (?, 'm', ?, ?, ?, ?)",
+                (f"prt_{numero}", sesion, creado, creado, crudo),
+            )
+
+
+def usada(ruta, empezo, estado="completed", **metadatos):
+    """El `state` de una herramienta de ficheros, con la forma de la 1.19.6."""
+    return {"status": estado, "input": {"filePath": ruta}, "metadata": metadatos, "time": {"start": empezo, "end": empezo + 5}}
 
 
 def respuesta(total, acabada=True, coste=0.0, creado=1):
@@ -185,6 +212,57 @@ class LaBase(unittest.TestCase):
         for malo in ("-s", "ses_", "ses_a b", ID, None, "ses_d73bbef65ffeq3bCG7sgHzEyMd\n"):
             with self.subTest(malo=malo):
                 self.assertFalse(sesiones.es_id_de_opencode(malo))
+
+
+class LoDeAntes(unittest.TestCase):
+    """Lo que se lee de una conversación al reanudarla (`opencode_base.antes_de`)."""
+
+    def setUp(self):
+        temporal = tempfile.TemporaryDirectory()
+        self.addCleanup(temporal.cleanup)
+        self.datos = Path(temporal.name)
+
+    def test_el_contexto_y_el_modelo_son_los_de_la_ultima_respuesta_que_vale(self):
+        crear_base(
+            self.datos,
+            [{"id": "a", "directory": "/p"}, {"id": "b", "directory": "/p"}],
+            [("a", {**respuesta(100), "modelID": "viejo"}, 1), ("a", {**respuesta(200), "modelID": "bueno"}, 2),
+             ("a", {**respuesta(0), "modelID": "vacia"}, 3), ("a", {**respuesta(999, acabada=False), "modelID": "a medias"}, 4),
+             ("a", "no es JSON", 5), ("b", {**respuesta(777), "modelID": "de otra"}, 6)],
+        )
+        poner_herramientas(self.datos)
+        self.assertEqual(opencode_base.antes_de(self.datos, "a"), (200, "bueno", []))
+
+    def test_los_archivos_que_salieron_bien_tambien_los_de_sus_subagentes(self):
+        crear_base(self.datos, [
+            {"id": "a", "directory": "/p"}, {"id": "hija", "directory": "/p", "parent_id": "a"}, {"id": "otra", "directory": "/p"},
+        ])
+        sin_hora = {"status": "completed", "input": {"filePath": "/sin-hora"}}
+        poner_herramientas(
+            self.datos,
+            ("a", "edit", usada("/editado", 3_000), 3_001),
+            ("a", "write", usada("/creado", 2_000, exists=False), 2_001),
+            ("hija", "read", usada("/leido", 1_000), 1_001),
+            ("a", "read", sin_hora, 4_000),
+            ("a", "read", usada("/fallido", 5_000, estado="error"), 5_001),
+            ("a", "read", usada("/en-marcha", 5_000, estado="running"), 5_001),
+            ("a", "bash", usada("/con-bash", 5_000), 5_001),
+            ("a", "read", usada(7, 5_000), 5_001),
+            ("a", "no es JSON", None, 5_001),
+            ("otra", "read", usada("/de-otra", 5_000), 5_001),
+        )
+        contexto, modelo, tocados = opencode_base.antes_de(self.datos, "a")
+        self.assertEqual((contexto, modelo), (None, ""))
+        self.assertEqual(
+            tocados,
+            [("Read", "/leido", 1.0, False), ("Write", "/creado", 2.0, True), ("Edit", "/editado", 3.0, False), ("Read", "/sin-hora", 4.0, False)],
+        )
+
+    def test_sin_base_no_hay_nada_y_con_otro_esquema_se_cuenta(self):
+        self.assertEqual(opencode_base.antes_de(self.datos, "a"), (None, "", []))
+        crear_base(self.datos, esquema="CREATE TABLE session (id text);")
+        with self.assertRaises(FalloDeHerramienta):
+            opencode_base.antes_de(self.datos, "a")
 
 
 class Adaptador(unittest.TestCase):
@@ -584,7 +662,7 @@ class ConOpenCode(ConServidor):
             self.datos_opencode,
             [{"id": SES, "directory": str(self.repo), "title": "Con OpenCode", "cost": 0.42, "time_updated": 1_796_000_000_000},
              {"id": "ses_deotracarpeta0000", "directory": str(self.repo.parent / "SinFicha"), "title": "De otra carpeta"}],
-            [(SES, respuesta(8298), 1_796_000_000_000)],
+            [(SES, {**respuesta(8298), "modelID": "deepseek"}, 1_796_000_000_000)],
         )
         self.maquina = Maquina()
         encargado = AgentesDeOpenCode(
@@ -635,6 +713,39 @@ class ConOpenCode(ConServidor):
         self.assertEqual(len(self.abiertas.pedidas), 1)
         self.pedir("POST", "/api/sesion", {"proyecto": "Demo", "reanudar": SES, "fuera": True})
         self.assertEqual(self.lanzamientos[0][1][-2:], ["-s", SES])
+
+    def reanudada(self):
+        """Lo primero que se publica de «En vivo» al reanudar la de OpenCode."""
+        estado, datos = self.pedir("POST", "/api/sesion", {"proyecto": "Demo", "reanudar": SES})
+        self.assertEqual(estado, 200)
+        return self.panel.vigia._seguidas[datos["terminal"]["id"]]
+
+    def test_al_reanudarla_en_vivo_sale_con_lo_de_antes(self):
+        ruta = lambda nombre: str(self.repo / nombre)
+        poner_herramientas(
+            self.datos_opencode,
+            (SES, "read", usada(ruta("LEEME.md"), 5_000), 5_001),
+            (SES, "write", usada(ruta("nuevo.py"), 6_000, exists=False), 6_001),
+            (SES, "edit", usada(ruta("nuevo.py"), 7_000), 7_001),
+            (SES, "write", usada(ruta("viejo.py"), 8_000, exists=True), 8_001),
+        )
+        vivo = self.reanudada().publicado
+        self.assertEqual((vivo["sesion"], vivo["contexto"], vivo["aumento"], vivo["modelo"]), (SES, 8298, None, "deepseek"))
+        self.assertEqual(
+            [(a["ruta"], a["estado"], a["veces"], a["ultimo"], a["antes"]) for a in vivo["archivos"]["lista"]],
+            [("viejo.py", "editado", 1, 8, True), ("nuevo.py", "creado", 2, 7, True), ("LEEME.md", "leido", 1, 5, True)],
+        )
+
+    def test_una_nueva_no_hereda_nada(self):
+        poner_herramientas(self.datos_opencode, (SES, "read", usada("/a", 5_000), 5_001))
+        self.pedir("POST", "/api/sesion", {"proyecto": "Demo", "herramienta": "opencode"})
+        (seguida,) = self.panel.vigia._seguidas.values()
+        self.assertEqual((seguida.publicado["contexto"], seguida.publicado["archivos"]["lista"]), (None, []))
+
+    def test_si_no_se_puede_leer_lo_de_antes_se_reanuda_igual(self):
+        # La base de `setUp` no tiene la tabla `part`, como la de una versión que guardara lo suyo en otro sitio.
+        vivo = self.reanudada().publicado
+        self.assertEqual((vivo["sesion"], vivo["contexto"], vivo["archivos"]["lista"]), (SES, None, []))
 
     def test_reanudar_una_de_claude_en_un_proyecto_de_opencode(self):
         ficha = self.notas / "Ficha.md"

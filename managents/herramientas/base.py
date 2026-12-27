@@ -20,6 +20,10 @@ llama a lo que está aquí, y `Capacidades` dice qué de todo esto ofrece de ver
     opciones_de_modelo(conf)              solo si `agente`. `lanzar_agente` devuelve `id`, `tope`, `modelo` y las
                                           rutas `afirmaciones` (lo que se le pide escribir al acabar) e `informe`;
                                           cada agente de `listar_agentes` puede decir `adjuntable` (si no, se adjunta)
+                                          y `quieto` (tiene proceso, pero no está haciendo nada)
+    poner_tope(id, minutos), renovar_tope(id)
+                                          solo si el agente sigue por su cuenta al cerrar la terminal en la que se
+                                          adjuntó: su tope empieza de nuevo (el primero, lo crea si no lo tenía)
     transcripcion_de_agente(conf, sesion) `managents.informe.Transcripcion` de lo que hizo, o None si ya no está;
                                           solo si `agente` (de ella sale su informe)
     sesiones_de_agentes(proyecto, conf)   las de sus agentes autónomos, solo para el libro de coste (no se

@@ -286,8 +286,9 @@ class Avisos:
         que = t(que, quien=QUIEN.get(terminal.get("herramienta"), "Claude"))
         self._avisar("terminal", terminal["id"], terminal["proyecto"], que, terminal["titulo"], detalle, terminal["id"])
 
-    def de_agente(self, proyecto, agente):
-        if agente["estado"] not in DE_AGENTE:
+    def de_agente(self, proyecto, agente, terminal=None):
+        """`terminal`: la pestaña en la que está adjuntado, si la hay; de la que se está mirando no se avisa."""
+        if agente["estado"] not in DE_AGENTE or (terminal is not None and self._se_mira(terminal)):
             return
         que, con_tiempo, sin_tiempo = DE_AGENTE[agente["estado"]]
         lleva = self._lleva(agente)

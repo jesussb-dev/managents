@@ -30,6 +30,9 @@ node $H/reanudada.mjs $T            # la lista, la órbita y los archivos antes 
 AGENTE_DE_MENTIRA=1 RUTA_DEL_PROYECTO=$T/repo python3 $H/lanzar.py falso 8791 $T/datos-falso > $T/managents-falso.log 2>&1 &
 CARPETA_DE_SESIONES=$(echo $T/repo | sed 's/[^A-Za-z0-9]/-/g') node $H/falso-5-conservar.mjs $T
                                     # borrador, «Conservar», «Informes guardados» y su registro, borrar una conversación y el agente
+# Adjuntar un agente en una pestaña (otro ManAgents, con otro `datos-falso`)
+AGENTE_DE_MENTIRA=1 RUTA_DEL_PROYECTO=$T/repo python3 $H/lanzar.py falso 8791 $T/datos-falso > $T/managents-falso.log 2>&1 &
+node $H/adjuntar-agente.mjs $T      # la pestaña, su contexto, volver a ella, no borrar con ella abierta, cerrar de una vez y Konsole
 # Los cambios de la rama de un agente (otro ManAgents: `$T/repo` no puede existir, lo crea él con su rama)
 AGENTE_DE_MENTIRA=1 CON_CAMBIOS=1 RUTA_DEL_PROYECTO=$T/repo python3 $H/lanzar.py falso 8791 $T/datos-falso > $T/managents-falso.log 2>&1 &
 node $H/cambios-agente.mjs $T       # del informe a los cambios, un fichero de cada clase, la rama que avanza, anchos, conservar y borrar la rama

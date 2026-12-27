@@ -127,7 +127,7 @@ await c.dormir(1000);
 paso(`registro: ${(await c.evaluar(`document.querySelector('${VENTANA} pre').innerText`)).split('\n').slice(0, 8).join(' ¦ ')}`);
 await c.captura(`${SALIDA}/oa-8-registro.png`);
 await cerrar();
-await c.clic(`[data-foco="adjuntar-${doble.id}"]`);
+await c.clic(`[data-foco="adjuntar-fuera-${doble.id}"]`);
 await c.dormir(2500);
 const fuera = (() => { try { return readFileSync(`${DATOS}/fuera.log`, 'utf8').trim(); } catch { return ''; } })();
 paso(`fuera.log: ${fuera}`);

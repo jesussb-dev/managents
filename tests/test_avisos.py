@@ -247,6 +247,15 @@ class CuandoSeAvisa(unittest.TestCase):
                     self.dichos(), [("agente:a1", f"Puerto · {que}", f"«Validar»\n{detalle}", ("proyecto", "Puerto"))]
                 )
 
+    def test_de_un_agente_no_se_avisa_si_se_mira_su_pestana(self):
+        agente = {"id": "a1", "tarea": "Validar", "estado": "esperando", "desde": LANZADO}
+        self.avisos.mirar("web", "T1")
+        self.avisos.de_agente("Puerto", agente, "T1")
+        self.assertEqual(self.dichos(), [])
+        self.avisos.de_agente("Puerto", agente, "T2")
+        self.avisos.de_agente("Puerto", agente)
+        self.assertEqual(len(self.dichos()), 2)
+
     def test_una_fusion_dice_si_ha_entrado_y_si_no_por_que(self):
         for estado, que, detalle in (
             ({"paso": "fusionada", "con_ci": True}, "Trabajo fusionado", "Ha pasado la CI y ya está en «main»."),

@@ -59,6 +59,7 @@ Principios:
 | `managents/avisos.py` | Avisos de escritorio y vigilancia de los agentes que nadie mira |
 | `managents/servicios.py` | docker compose y unidades de systemd de usuario |
 | `managents/agentes.py`, `informe.py` | Agente autónomo de Claude Code e informe de cualquier agente |
+| `managents/adjuntados.py` | Renueva el tope de los agentes que tienen su pestaña abierta |
 | `managents/cambios.py` | Las líneas que cambió un agente en su rama, leídas de git |
 | `managents/fusion.py` | Lleva hasta la rama principal el trabajo que la persona aprueba, cuando pasa la CI |
 | `managents/guardian.py`, `reglas.py` | Hacen cumplir las reglas de las skills ([diseño](diseno-reglas.md)) |
@@ -257,6 +258,24 @@ y un temporizador que ejecuta `claude stop`. Con OpenCode es una unidad de syste
 y todo el disco en solo lectura, salvo lo que el agente necesita
 ([detalles](herramientas/opencode.md)).
 
+### Adjuntar
+
+«Adjuntar» abre la sesión del agente en una pestaña del panel, para contestarle o seguir con él; si ya tiene una, lleva a
+ella. El botón de al lado la abre en la terminal externa.
+
+- **Cerrar la pestaña no lo para**, y por eso no pide confirmación. Con Claude Code la pestaña es `claude attach`: Ctrl+Z
+  también sale y deja al agente en marcha. La de OpenCode solo se abre cuando el agente ha acabado y es la propia sesión, así
+  que cerrarla sí la acaba y se confirma como las demás.
+- **El tope es para quien trabaja sin nadie delante.** Al adjuntar uno de los que lanza ManAgents empieza de nuevo, y se le
+  pone si ya no tenía: uno parado despierta sin ninguno. Con la pestaña abierta se renueva cada 30 segundos y, al cerrarla,
+  una última vez. Si no se puede poner, no se abre. Lo renueva `systemctl restart`, que no deja un hueco sin tope; si ManAgents
+  se cierra, el último sigue contando.
+- **Parado mientras esperaba una respuesta**, al abrirlo Claude Code lo da por trabajando hasta que se le contesta. Si está
+  quieto y su transcripción dice que el turno acabó, ManAgents lo enseña como «Espera una respuesta».
+- **«En vivo»** enseña lo que hay en su transcripción: contexto, modelo y skills. El agente no lleva los ganchos, así que no
+  salen los archivos que toque desde entonces: están en sus cambios.
+- **No se borra** con su pestaña abierta.
+
 ### El informe
 
 El informe permite saber qué hizo un agente sin fiarse de lo que cuenta. Lo escribe ManAgents y tiene
@@ -424,7 +443,8 @@ Para dejar trabajando a los agentes y las sesiones sin volver a mirar cada rato.
 | Una sesión acaba un turno de más de un minuto | `Seguimiento`, desde lo último que hizo la persona: contestar a una pregunta vuelve a empezar la cuenta |
 | Un turno se corta por un error o por el límite de uso, dure lo que dure | El gancho `StopFailure`, que Claude Code lanza en vez de `Stop`. El de un subagente (trae `agent_id`) no cuenta: la conversación sigue |
 
-- **No se avisa** de la sesión que se tiene delante con la ventana activa, ni del agente que para la persona. Cada ventana
+- **No se avisa** de la sesión que se tiene delante con la ventana activa, ni del agente que para la persona
+  o cuya pestaña se está mirando. Cada ventana
   dice qué sesión mira (`POST /api/mirando`) al cambiar, cada 5 s y al cerrarse; si muere sin decirlo, se olvida a los 15 s.
 - **Uno por sesión o agente**: antes de poner el siguiente se quita el anterior. No se sustituye con `--replace-id`: si
   Plasma ya lo había retirado de la pantalla, cambia el del historial y el nuevo no se ve.
@@ -499,7 +519,7 @@ Todas las rutas de `/api/` exigen la llave. Las de la terminal están en el docu
 | `GET /api/servicios?nombre=`, `POST /api/servicio` | Estado de los servicios; arrancar o parar |
 | `GET /api/registro?nombre=&servicio=` | Registro de un servicio |
 | `GET /api/agentes?nombre=`, `GET /api/agente?nombre=&id=` | Agentes de un proyecto; registro de uno |
-| `POST /api/agente` | `lanzar`, `parar`, `adjuntar`, `conservar`, `borrar` o, con el `commit` que se aprueba, `fusionar` |
+| `POST /api/agente` | `lanzar`, `parar`, `adjuntar` (con `fuera`, en la terminal externa), `conservar`, `borrar` o, con el `commit` que se aprueba, `fusionar` |
 | `GET /api/informe?nombre=&id=` (o `&fichero=`) | Informe de un agente, o uno guardado |
 | `GET /api/cambios?nombre=&id=` (o `&fichero=`) | Ficheros que cambió un agente en su rama; con `&ruta=&base=&punta=`, las líneas de uno |
 | `GET /api/textos` | El catálogo del idioma de ahora, para la aplicación de escritorio |
@@ -620,7 +640,9 @@ explica cómo añadir otro.
 
 - Solo se ha probado en Linux. Los servicios y el tope de los agentes necesitan systemd de usuario.
 - No está pensado para usarse desde otra máquina.
-- «Adjuntar» a un agente abre la terminal externa, no una pestaña del panel.
+- En la aplicación de escritorio, «Adjuntar» a un agente abre todavía la terminal externa.
+- En la pestaña de un agente, ← lleva a la lista de sesiones en segundo plano de Claude Code, con las de todos los proyectos.
+- A un agente ya terminado se le puede encargar más desde su pestaña, pero al acabar no sale un aviso de escritorio.
 - El formato de los registros de Codex sale de fuentes de la comunidad y no se ha contrastado con una
   cuenta real.
 - Las integraciones dependen de opciones y formatos que cambian entre versiones de cada herramienta.

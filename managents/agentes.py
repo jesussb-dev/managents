@@ -278,6 +278,9 @@ def _agente(dato, proyecto):
         "desde": _fecha(dato.get("startedAt")),
         "rama": rama_de(nombre, proyecto),
         "sesion": dato.get("sessionId") if sesiones.es_id(dato.get("sessionId")) else None,
+        # Tiene proceso y no está haciendo nada. Al adjuntar una que se paró esperando una respuesta, claude la da por
+        # «working» hasta que se le contesta (visto en la 2.1.358): quien lista decide con su transcripción.
+        "quieto": dato.get("status") == "idle",
     }
 
 
@@ -424,6 +427,19 @@ class Agentes:
             "afirmaciones": str(afirmaciones),
             "informe": str(guardado),
         }
+
+    def renovar_tope(self, identificador):
+        """Su tope empieza a contar de nuevo. Dice si lo tenía: si no (saltó, o se paró al agente), no lo crea."""
+        _exigir_id(identificador)
+        return self._correr(["systemctl", "--user", "restart", f"{unidad_de_tope(identificador)}.timer"]).codigo == 0
+
+    def poner_tope(self, identificador, minutos):
+        """Tope entero desde ahora, lo tuviera o no: al adjuntar uno parado, despierta sin ninguno."""
+        if self.renovar_tope(identificador):
+            return
+        tope = self._correr(orden_de_tope(identificador, minutos, self.claude, self.camino))
+        if tope.codigo != 0:
+            raise Fallo(t("no se pudo poner el tope de tiempo ({motivo})", motivo=servicios.motivo(tope)))
 
     def parar(self, proyecto, identificador):
         _exigir_id(identificador)

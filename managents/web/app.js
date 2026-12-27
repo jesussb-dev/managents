@@ -1016,6 +1016,22 @@ const TRABAJOS = {
   desconocido: { nombre: t('No se sabe'), tono: 'text-tinta-3', luz: 'bg-tinta-3/50' },
 };
 
+// «Adjuntar» abre su sesión en una pestaña del panel, o lleva a la que ya la tiene; el de al lado, en Konsole.
+function botonesDeAdjuntar(agente, ocupado) {
+  const espera = 'disabled:cursor-wait disabled:opacity-50';
+  const dentro = h('button', {
+    clase: `${BOTON} min-w-0 flex-1 justify-center ${espera}`, type: 'button', disabled: ocupado, 'data-foco': `adjuntar-${agente.id}`,
+  }, icono(TERMINAL, 13), t('Adjuntar'));
+  dentro.addEventListener('click', () => abrirDentro(dentro, '/api/agente', { accion: 'adjuntar', id: agente.id }));
+  const fuera = h('button', {
+    clase: `${BOTON_ICONO} ${espera}`, type: 'button', disabled: ocupado, 'data-foco': `adjuntar-fuera-${agente.id}`,
+    title: t('Adjuntar en Konsole'), 'aria-label': t('Adjuntar en Konsole'),
+  }, icono(FUERA, 13));
+  fuera.addEventListener('click', () =>
+    lanzar(fuera, '/api/agente', { accion: 'adjuntar', id: agente.id, fuera: true }, t('Sesión abierta en una terminal.')));
+  return h('span', { clase: 'flex items-center gap-1.5' }, dentro, fuera);
+}
+
 function filaDeAgente(agente) {
   const aspecto = TRABAJOS[agente.estado] || TRABAJOS.desconocido;
   const ocupado = estado.ocupados.has(`${estado.elegido}/agente/${agente.id}`);
@@ -1028,7 +1044,7 @@ function filaDeAgente(agente) {
   }, icono(trazos, 13), texto);
   // Uno de OpenCode no se adjunta mientras trabaja: se abre su sesión cuando acaba.
   const acciones = [
-    agente.adjuntable !== false && boton('adjuntar', TERMINAL, t('Adjuntar')),
+    agente.adjuntable !== false && botonesDeAdjuntar(agente, ocupado),
     h('button', {
       clase: ANCHO, type: 'button', 'data-foco': `registro-${agente.id}`,
       on: {
@@ -1309,17 +1325,14 @@ async function accionarAgente(agente, accion) {
   pintarAgentes();
   try {
     const datos = await api('/api/agente', { proyecto, accion, id: agente.id });
-    if (accion === 'adjuntar') avisar(t('Sesión abierta en una terminal.'));
-    else {
-      if (estado.elegido === proyecto) ponerAgentes({ agentes: datos.agentes, tope: estado.tope });
-      avisar({
-        parar: t('Sesión parada. Su conversación y su rama se conservan.'),
-        conservar: t('Informe y registro conservados en {conservado}.', { conservado: datos.conservado }),
-        borrar: t('Agente borrado: su sesión, su worktree y su conversación.'),
-      }[accion]);
-      // Conservar y borrar cambian los informes guardados y el informe que abre cada tarea.
-      if (accion !== 'parar' && estado.elegido === proyecto) cargar().catch(fallo);
-    }
+    if (estado.elegido === proyecto) ponerAgentes({ agentes: datos.agentes, tope: estado.tope });
+    avisar({
+      parar: t('Sesión parada. Su conversación y su rama se conservan.'),
+      conservar: t('Informe y registro conservados en {conservado}.', { conservado: datos.conservado }),
+      borrar: t('Agente borrado: su sesión, su worktree y su conversación.'),
+    }[accion]);
+    // Conservar y borrar cambian los informes guardados y el informe que abre cada tarea.
+    if (accion !== 'parar' && estado.elegido === proyecto) cargar().catch(fallo);
   } catch (error) {
     fallo(error);
   } finally {

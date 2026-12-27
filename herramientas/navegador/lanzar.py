@@ -16,7 +16,7 @@ REPO = Path(__file__).resolve().parents[2]
 PROYECTO = Path(os.environ.get("RUTA_DEL_PROYECTO", REPO))
 sys.path.insert(0, str(REPO))
 
-from managents import config, idioma, servidor, sesiones  # noqa: E402
+from managents import agentes, config, idioma, servidor, sesiones  # noqa: E402
 
 modo, puerto, raiz = sys.argv[1], sys.argv[2], Path(sys.argv[3])
 ID = "11111111-1111-4111-8111-111111111111"
@@ -101,6 +101,14 @@ def con_cambios(repo, worktree):
 
 
 if modo == "falso":
+    def apuntar_tope(que):
+        """El tope de un agente de mentira no llega a systemd: se apunta."""
+        def hacer(_, *datos):
+            with (raiz / "topes.log").open("a", encoding="utf-8") as registro:
+                registro.write(json.dumps([que, *datos]) + "\n")
+        return hacer
+
+    agentes.Agentes.poner_tope, agentes.Agentes.renovar_tope = apuntar_tope("poner"), apuntar_tope("renovar")
     registros = sesiones.carpeta_de_sesiones(PROYECTO, configuracion.sesiones)
     registros.mkdir(parents=True, exist_ok=True)
     (registros / f"{ID}.jsonl").write_text(

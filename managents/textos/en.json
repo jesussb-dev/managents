@@ -198,6 +198,7 @@
   "No se pudo abrir «{programa}»: {error}": "“{programa}” could not be opened: {error}",
   "«{programa}» acabó con el código {codigo} nada más abrirlo.": "“{programa}” exited with code {codigo} right after opening.",
   "Abrir las notas": "Open the notes",
+  "No hay ninguna orden configurada para abrir las notas.": "There is no command configured to open the notes.",
   "{ruta}: herramienta desconocida «{nombre}». Claude Code siempre está; además valen: {validas}": "{ruta}: unknown tool “{nombre}”. Claude Code is always there; these are also valid: {validas}",
   "{ruta}: «{nombre}» solo admite «modelo» y «ejecutable»": "{ruta}: “{nombre}” only accepts “modelo” and “ejecutable”",
   "{ruta}: «{clave}» debe ser una ruta entre comillas": "{ruta}: “{clave}” must be a path in quotes",

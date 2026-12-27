@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import urlencode
 
-from managents import agentes, avisos, boveda, config, guardian, idioma, informe, puerta, reglas, servicios, servidor, sesiones, terminales, vivo
+from managents import agentes, avisos, boveda, config, editor, guardian, idioma, informe, puerta, reglas, servicios, servidor, sesiones, terminales, vivo
 from tests.test_reglas import REGLA
 from tests.test_servicios import Maquina, contenedor
 
@@ -555,6 +555,54 @@ class Sesiones(ConServidor):
         self.assertEqual(estado, 200)
         self.assertIn("terminal", datos)
         self.assertEqual(self.lanzamientos, [])
+
+
+class AbrirLasNotas(ConServidor):
+    def editor(self, nombre="Demo"):
+        return self.pedir("GET", f"/api/proyecto?nombre={nombre}")[1]["editor"]
+
+    def test_el_boton_sale_hecho(self):
+        self.configuracion.editor = "vscode://file{ruta}"
+        self.assertEqual(self.editor(), {"texto": "Abrir las notas", "enlace": f"vscode://file{self.notas}/Ficha.md"})
+
+    def test_la_carpeta_de_las_notas_sigue_saliendo(self):
+        # Con ella compone su enlace la aplicación hasta la v0.5.1, que puede hablar con este servidor.
+        self.assertEqual(self.pedir("GET", "/api/proyecto?nombre=Demo")[1]["notas"], str(self.notas))
+
+    def test_sin_editor_o_sin_ficha_no_hay_boton(self):
+        self.assertIsNone(self.editor())
+        self.configuracion.editor = ["kate", "{ruta}"]
+        self.assertEqual(self.editor(), {"texto": "Abrir las notas", "enlace": None})
+        self.assertIsNone(self.editor("SinFicha"))
+
+    def test_la_orden_es_la_de_la_configuracion_y_no_la_que_llegue(self):
+        salida, otra = self.repo / "salida", self.repo / "otra"
+        self.configuracion.editor = ["sh", "-c", 'printf %s "$1" > "$2"', "x", "{ruta}", str(salida)]
+        cuerpo = {"proyecto": "Demo", "editor": ["touch", str(otra)], "ruta": "/etc/passwd"}
+        self.assertEqual(self.pedir("POST", "/api/notas", cuerpo), (200, {"abierto": True}))
+        self.assertEqual(salida.read_text(encoding="utf-8"), f"{self.notas}/Ficha.md")
+        self.assertFalse(otra.exists())
+
+    def test_sin_llave_no_se_ejecuta_nada(self):
+        salida = self.repo / "salida"
+        self.configuracion.editor = ["sh", "-c", 'touch "$1"', "x", str(salida), "{ruta}"]
+        self.assertEqual(self.pedir("POST", "/api/notas", {"proyecto": "Demo"}, token=None)[0], 403)
+        self.assertFalse(salida.exists())
+        self.assertEqual(self.pedir("POST", "/api/notas", {"proyecto": "Demo"})[0], 200)
+        self.assertTrue(salida.exists())
+
+    def test_si_no_se_puede_dice_por_que(self):
+        for editor, estado, motivo in (
+            (None, 409, "ninguna orden"),
+            ("vscode://file{ruta}", 409, "ninguna orden"),
+            (["no-existe-este-editor", "{ruta}"], 500, "no-existe-este-editor"),
+        ):
+            with self.subTest(editor):
+                self.configuracion.editor = editor
+                contestado, datos = self.pedir("POST", "/api/notas", {"proyecto": "Demo"})
+                self.assertEqual(contestado, estado)
+                self.assertIn(motivo, datos["error"])
+        self.assertIn("ficha", self.pedir("POST", "/api/notas", {"proyecto": "SinFicha"})[1]["error"])
 
 
 class CrearProyecto(ConServidor):
@@ -1399,6 +1447,24 @@ class Parada(unittest.TestCase):
         self.assertIs(panel.call_args.kwargs["detectadas"], detectadas)
         imprimir.assert_any_call("managents: no se encuentra «/o/oc»", file=sys.stderr)
 
+    def test_al_arrancar_se_busca_obsidian_solo_si_no_se_ha_elegido_editor(self):
+        for elegido, encontrado, esperado in (
+            (None, editor.OBSIDIAN, editor.OBSIDIAN), (None, None, None), (["kate", "{ruta}"], editor.OBSIDIAN, ["kate", "{ruta}"]),
+        ):
+            configuracion = config.Configuracion(datos=Path("/no/existe"), editor=elegido)
+            with (
+                self.subTest(elegido=elegido, encontrado=encontrado),
+                mock.patch("managents.idioma._actual", "es"),
+                mock.patch.dict(servidor.os.environ, {"LC_ALL": "es_ES.UTF-8", "XDG_RUNTIME_DIR": ""}),
+                mock.patch.object(servidor.config, "cargar", return_value=configuracion),
+                mock.patch.object(servidor.detectar, "detectar", return_value=([], [])),
+                mock.patch.object(servidor.editor, "detectar", return_value=encontrado),
+                mock.patch.object(servidor, "Panel", return_value=mock.Mock()) as panel,
+                mock.patch.object(servidor.ThreadingHTTPServer, "serve_forever", side_effect=KeyboardInterrupt),
+                mock.patch("builtins.print"),
+            ):
+                servidor.main(["--no-abrir"])
+                self.assertEqual(panel.call_args.args[0].editor, esperado)
 
     def test_al_arrancar_se_pone_el_idioma_recordado_y_si_no_lo_hay_el_del_sistema(self):
         with tempfile.TemporaryDirectory() as datos:

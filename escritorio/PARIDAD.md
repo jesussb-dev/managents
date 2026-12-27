@@ -63,6 +63,7 @@ Cambia a propósito:
 - [x] Cuota de la herramienta en uso: ventanas, reinicio, aviso al 85 %, y columnas por media hora en OpenCode
 - [x] Servicios: estado, puerto, contenedores, arrancar, parar y registro que se sigue leyendo
 - [x] Agentes: elegir modelo y lanzar, estado, tope, parar, adjuntar, registro y borrar
+- [x] Uno por tarea: «Lanzando…» y cómo va su agente en lugar del botón, hasta que se borra
 - [x] Informes: borrador, conservar, guardados con su registro, marcas ✓ ✗ —
 - [x] Los cambios de la rama de un agente, junto a su informe
 - [x] Avisos de escritorio: encenderlos y apagarlos, y no avisar de la sesión que se tiene delante; «Abrir» trae la aplicación a ella

@@ -3,7 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use gtk::prelude::*;
@@ -23,6 +23,9 @@ use crate::ventana::{Accion, Acciones};
 pub const SIN_CONTESTAR: Duration = Duration::from_secs(30);
 const A_LA_VISTA: usize = 3;
 
+#[derive(Debug, Default)]
+pub struct Lanzadores(RefCell<Vec<Weak<Lanzador>>>);
+
 /// Lo que el proyecto tiene en marcha, tal como se supo la última vez.
 #[derive(Debug, Default)]
 pub struct Marcha {
@@ -37,6 +40,8 @@ pub struct Marcha {
     pub anteriores: bool,
     /// El que se ha pedido borrar y espera el sí.
     pub borrando: Option<String>,
+    /// Los botones de lanzar que hay a la vista, para que se repasen cuando cambia lo de arriba.
+    pub lanzadores: Lanzadores,
 }
 
 impl Marcha {
@@ -55,12 +60,21 @@ impl Marcha {
         self.servicios.iter().flatten().any(de_paso) || self.agentes.iter().flatten().any(Agente::trabaja)
     }
 
-    /// Alguno puede haber dejado algo escrito en la bóveda desde `antes`: el que trabajaba y ya no o, la primera vez que se
+    /// El agente de una tarea, si lo tiene: trabaja en la rama que lleva su nombre.
+    fn agente_de(&self, rama: Option<&str>) -> Option<&Agente> {
+        let rama = rama?;
+        self.agentes.iter().flatten().find(|agente| agente.auto && agente.rama.as_deref() == Some(rama))
+    }
+
+    /// Alguno puede haber dejado algo escrito en la bóveda desde `antes`: el que no había acabado y ya sí o, la primera vez que se
     /// pregunta, el que acabó sin nadie mirando y tiene su tarea sin informe.
     pub fn hay_que_releer(&self, antes: Option<&[Agente]>, tareas: &[Tarea]) -> bool {
         let ahora = self.agentes.as_deref().unwrap_or_default();
         match antes {
-            Some(antes) => antes.iter().filter(|a| a.trabaja()).any(|a| ahora.iter().any(|b| b.id == a.id && !b.trabaja())),
+            Some(antes) => antes
+                .iter()
+                .filter(|a| a.sin_acabar())
+                .any(|a| ahora.iter().any(|b| b.id == a.id && b.estado != a.estado && !b.trabaja())),
             None => {
                 tareas.iter().any(|tarea| tarea.revisar && tarea.informe.is_none() && tarea.borrador.is_none())
                     && ahora.iter().any(|agente| agente.auto && !agente.trabaja())
@@ -76,6 +90,10 @@ pub fn clave(proyecto: &str, de: &str, id: &str) -> String {
 impl Agente {
     pub fn trabaja(&self) -> bool {
         self.estado == "trabajando"
+    }
+
+    fn sin_acabar(&self) -> bool {
+        self.trabaja() || self.estado == "esperando"
     }
 }
 
@@ -285,54 +303,116 @@ fn pregunta(agente: &Agente, acciones: &Acciones) -> gtk::Widget {
 }
 
 /// El botón de una tarea `#auto`. Lanzar un agente gasta tokens y trabaja solo: pulsarlo no lanza, abre la elección de
-/// modelo, y es elegir uno lo que lo lanza.
+/// modelo, y es elegir uno lo que lo lanza. Con un agente en su tarea no hay botón, sino cómo va: solo se lanza otro cuando
+/// ese se borra.
 pub fn boton_de_lanzar(proyecto: &str, tarea: &Tarea, marcha: &Rc<RefCell<Marcha>>, acciones: &Acciones) -> gtk::Widget {
     let caja = columna(6, &[]);
     caja.set_halign(gtk::Align::Start);
     let suyo = Rc::new(Lanzador {
         caja: caja.clone(),
         nombre: format!("agente-{}", tarea.linea),
-        clave: clave(proyecto, "tarea", &tarea.linea.to_string()),
+        clave: clave(proyecto, "tarea", &tarea.texto),
+        rama: tarea.rama.clone(),
         linea: tarea.linea,
         texto: tarea.texto.clone(),
         marcha: marcha.clone(),
         acciones: acciones.clone(),
         veces: Cell::new(0),
+        eligiendo: Cell::new(false),
     });
     suyo.reposo();
+    marcha.borrow().lanzadores.0.borrow_mut().push(Rc::downgrade(&suyo));
     // La caja es la dueña: se va con ella.
     let dueno = RefCell::new(Some(suyo));
     caja.connect_destroy(move |_| drop(dueno.take()));
     caja.upcast()
 }
 
+/// Ha cambiado lo que hay en marcha: cada botón se pone al día, sin cerrar la elección que esté abierta en otro.
+pub fn repasar(marcha: &Rc<RefCell<Marcha>>) {
+    let vivos: Vec<Rc<Lanzador>> = marcha.borrow().lanzadores.0.borrow().iter().filter_map(Weak::upgrade).collect();
+    *marcha.borrow().lanzadores.0.borrow_mut() = vivos.iter().map(Rc::downgrade).collect();
+    for uno in vivos {
+        uno.repasar();
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Puede {
+    Lanzar,
+    /// Aún no se sabe si ya tiene uno, y no se ofrece.
+    NoSeSabe,
+    Lanzando,
+    /// Ya tiene uno, en este estado.
+    Tiene(String),
+}
+
+fn puede(marcha: &Marcha, clave: &str, rama: Option<&str>) -> Puede {
+    if marcha.ocupados.contains(clave) {
+        Puede::Lanzando
+    } else if let Some(suyo) = marcha.agente_de(rama) {
+        Puede::Tiene(suyo.estado.clone())
+    } else if marcha.agentes.is_none() {
+        Puede::NoSeSabe
+    } else {
+        Puede::Lanzar
+    }
+}
+
 struct Lanzador {
     caja: gtk::Box,
     nombre: String,
     clave: String,
+    rama: Option<String>,
     linea: u32,
     texto: String,
     marcha: Rc<RefCell<Marcha>>,
     acciones: Acciones,
     /// Cuántas veces se ha abierto la elección: cada una caduca por su lado.
     veces: Cell<u32>,
+    eligiendo: Cell<bool>,
 }
 
 impl Lanzador {
+    fn puede(&self) -> Puede {
+        puede(&self.marcha.borrow(), &self.clave, self.rama.as_deref())
+    }
+
+    /// Con la elección abierta solo se cierra si ya no se puede lanzar.
+    fn repasar(self: &Rc<Self>) {
+        if !self.eligiendo.get() || self.puede() != Puede::Lanzar {
+            self.volver();
+        }
+    }
+
     fn reposo(self: &Rc<Self>) {
         self.veces.set(self.veces.get() + 1);
+        self.eligiendo.set(false);
         vaciar(&self.caja);
-        let enviando = self.marcha.borrow().ocupados.contains(&self.clave);
-        let texto = if enviando { t("Enviando la orden…") } else { t("Lanzar agente") };
+        let puede = self.puede();
+        if let Puede::Tiene(estado) = &puede {
+            let (nombre, tono, encendida, clase) = aspecto(estado);
+            let punto = luz(8, tono, encendida);
+            punto.set_valign(gtk::Align::Center);
+            let dicho = etiqueta(&nombre, &["chico", "negrita", clase]);
+            dicho.set_widget_name(&self.nombre);
+            self.caja.append(&fila(7, &[punto.upcast_ref(), dicho.upcast_ref()]));
+            if !matches!(estado.as_str(), "trabajando" | "esperando") {
+                self.caja.append(&parrafo(&t("Para lanzar otro, borra antes este agente."), &["menor"]));
+            }
+            return;
+        }
+        let texto = if puede == Puede::Lanzando { t("Lanzando…") } else { t("Lanzar agente") };
         let suyo = Rc::downgrade(self);
         let lanzar = boton(Some(trazos::AGENTE), &texto, &["boton", "lanzar"], move || {
-            if let Some(suyo) = suyo.upgrade().filter(|suyo| !suyo.marcha.borrow().ocupados.contains(&suyo.clave)) {
+            if let Some(suyo) = suyo.upgrade().filter(|suyo| suyo.puede() == Puede::Lanzar) {
                 suyo.elegir();
             }
         });
         lanzar.set_tooltip_text(Some(&t("Abre un agente en segundo plano, en su propio worktree, para esta tarea")));
         lanzar.set_widget_name(&self.nombre);
         lanzar.set_halign(gtk::Align::Start);
+        lanzar.set_sensitive(puede == Puede::Lanzar);
         self.caja.append(&lanzar);
     }
 
@@ -345,6 +425,7 @@ impl Lanzador {
     }
 
     fn elegir(self: &Rc<Self>) {
+        self.eligiendo.set(true);
         vaciar(&self.caja);
         let marcha = self.marcha.borrow();
         let modelos = if marcha.modelos.is_empty() {
@@ -438,12 +519,34 @@ mod pruebas {
     }
 
     #[test]
+    fn solo_se_ofrece_lanzar_si_la_tarea_no_tiene_agente() {
+        let con = |agentes| Marcha { agentes, ..Default::default() };
+        let suyo = |estado: &str, auto| Agente { rama: Some("worktree-auto-x".into()), auto, ..uno("a", estado, false) };
+        let mira = |marcha: &Marcha| puede(marcha, "Faro/tarea/x", Some("worktree-auto-x"));
+        assert_eq!(mira(&con(None)), Puede::NoSeSabe);
+        assert_eq!(mira(&con(Some(vec![]))), Puede::Lanzar);
+        for estado in ["trabajando", "esperando", "terminado", "parado", "desconocido"] {
+            assert_eq!(mira(&con(Some(vec![suyo(estado, true)]))), Puede::Tiene(estado.into()));
+        }
+        assert_eq!(mira(&con(Some(vec![uno("a", "trabajando", true)]))), Puede::Lanzar, "el agente es de otra tarea");
+        assert_eq!(mira(&con(Some(vec![suyo("trabajando", false)]))), Puede::Lanzar, "esa sesión no la lanzó ManAgents");
+        let mut lanzando = con(Some(vec![]));
+        lanzando.ocupados.insert("Faro/tarea/x".into());
+        assert_eq!(mira(&lanzando), Puede::Lanzando);
+    }
+
+    #[test]
     fn se_relee_la_boveda_cuando_un_agente_acaba() {
         let con = |estado| Marcha { agentes: Some(vec![uno("a", estado, true)]), ..Default::default() };
         let antes = [uno("a", "trabajando", true)];
         assert!(con("terminado").hay_que_releer(Some(&antes), &[]));
         assert!(!con("trabajando").hay_que_releer(Some(&antes), &[]));
         assert!(!con("terminado").hay_que_releer(Some(&[uno("a", "parado", false)]), &[]), "ya no trabajaba");
+        let esperaba = [uno("a", "esperando", true)];
+        assert!(con("terminado").hay_que_releer(Some(&esperaba), &[]), "acabó sin volver a verse trabajando");
+        assert!(
+            !con("esperando").hay_que_releer(Some(&esperaba), &[]) && !con("trabajando").hay_que_releer(Some(&esperaba), &[])
+        );
 
         // Al preguntar por primera vez: solo si hay una tarea por revisar que aún no enlaza su informe.
         let tarea = |borrador: Option<&str>| Tarea {
@@ -453,6 +556,7 @@ mod pruebas {
             hecha: false,
             auto: false,
             revisar: true,
+            rama: None,
             informe: None,
             borrador: borrador.map(Into::into),
         };

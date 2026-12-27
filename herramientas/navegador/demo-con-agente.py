@@ -11,6 +11,8 @@ import json
 import os
 import re
 import shlex
+import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -96,10 +98,31 @@ def lanzar(argumentos):
         "id": uuid.uuid4().hex[:8], "kind": "background", "state": "working", "pid": 1, "startedAt": int(time.time() * 1000),
         "sessionId": str(uuid.uuid4()), "name": valor("-n"), "cwd": str(Path.cwd() / ".claude" / "worktrees" / valor("-w")),
     }
+    time.sleep(float(os.environ.get("MANAGENTS_DEMO_TARDA", 0)))  # lo que tarda `claude --bg` en volver
     apuntar(agente)
-    subprocess.Popen([sys.executable, __file__, "trabajar", valor("--append-system-prompt-file"), argumentos[-1]],
-                     start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    trabaja = subprocess.Popen(
+        [sys.executable, __file__, "trabajar", valor("--append-system-prompt-file"), argumentos[-1]],
+        start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    (RAIZ / "agente.pid").write_text(str(trabaja.pid), encoding="utf-8")
     print(f"backgrounded · {agente['id']} · {agente['name']}")
+
+
+def parar(borrar=False):
+    """`claude stop` y `claude rm`: lo deja a medias donde esté y, con `borrar`, quita su worktree y su rama."""
+    agente = json.loads((RAIZ / "agente.json").read_text(encoding="utf-8"))[0]
+    if agente["state"] == "working":
+        try:
+            os.killpg(int((RAIZ / "agente.pid").read_text(encoding="utf-8")), signal.SIGKILL)
+        except ProcessLookupError:
+            pass  # acaba de terminar
+        agente.pop("pid")
+        apuntar({**agente, "state": "stopped"})
+    if borrar:
+        worktree, repo = Path(agente["cwd"]), Path(agente["cwd"]).parents[2]
+        shutil.rmtree(worktree, ignore_errors=True)
+        for orden in (["worktree", "prune"], ["branch", "-q", "-D", f"worktree-{worktree.name}"]):
+            subprocess.run(["git", "-C", str(repo), *orden], check=False, stderr=subprocess.DEVNULL)
+        (RAIZ / "agente.json").unlink()
 
 
 def trabajar(instrucciones, encargo):
@@ -112,7 +135,7 @@ def trabajar(instrucciones, encargo):
     rama = f"worktree-{worktree.name}"
     subprocess.run(["git", "worktree", "add", "-q", "-b", rama, str(worktree)], check=True)
     transcripcion = RAIZ / "claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(worktree)) / f"{agente['sessionId']}.jsonl"
-    transcripcion.parent.mkdir(parents=True)
+    transcripcion.parent.mkdir(parents=True, exist_ok=True)
     inicio = time.time()
 
     def apunta(tipo, **mas):
@@ -183,6 +206,8 @@ elif sys.argv[1] == "trabajar":
 elif sys.argv[1] == "agents":
     lista = RAIZ / "agente.json"
     print(lista.read_text(encoding="utf-8") if lista.exists() else "[]")
+elif sys.argv[1] in ("stop", "rm"):
+    parar(borrar=sys.argv[1] == "rm")
 elif "--bg" in sys.argv:
     lanzar(sys.argv[1:])
 else:

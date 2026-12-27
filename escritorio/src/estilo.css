@@ -157,6 +157,8 @@ button.cierre.seguro:hover, button.de-cabecera.seguro:hover { background: alpha(
 /* El texto ya trae aire en su línea y el botón no: con esto queda lo mismo encima y debajo de cada raya. */
 .tarea { padding: 11px 8px 12px; }
 .tarea .lanzar { margin-bottom: 2px; }
+/* Dice «Lanzando…»: se tiene que leer, y el tema ya apaga lo de dentro. */
+.tarea .lanzar:disabled { opacity: 1; }
 .tarea.con-raya { border-top: 1px solid alpha(#a8b8ff, 0.14); }
 .hecha { color: #7f8ab2; text-decoration: line-through; }
 .turno { min-width: 19px; min-height: 19px; border-radius: 99px; background: alpha(#f2c14e, 0.15); border: 1px solid alpha(#f2c14e, 0.4); color: #f2c14e; font-size: 15.1px; line-height: 19px; font-weight: 700; margin-top: 1px; }

@@ -154,6 +154,9 @@ pub struct Tarea {
     pub hecha: bool,
     pub auto: bool,
     pub revisar: bool,
+    /// En la que trabaja, o trabajaría, su agente: así se sabe cuál es de la lista de agentes.
+    #[serde(default)]
+    pub rama: Option<String>,
     /// De una por revisar, el informe conservado de su agente (su fichero) o, si aún no lo está, el agente que lo dejó.
     #[serde(default)]
     pub informe: Option<String>,

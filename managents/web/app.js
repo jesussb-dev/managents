@@ -702,8 +702,8 @@ const ARRANCABLES = ['parado', 'fallido', 'incompleto', 'desconocido'];
 const PARABLES = ['en_marcha', 'arrancando', 'parando', 'incompleto'];
 const DE_PASO = ['arrancando', 'parando'];
 
-function luz(aspecto) {
-  return h('span', { clase: 'relative mt-1.5 grid size-2.5 flex-none place-items-center' },
+function luz(aspecto, bajada = 'mt-1.5') {
+  return h('span', { clase: `relative ${bajada} grid size-2.5 flex-none place-items-center` },
     aspecto.late && h('span', { clase: `absolute size-full rounded-full opacity-70 motion-safe:animate-ping ${aspecto.luz}` }),
     h('span', { clase: `relative size-2.5 rounded-full ${aspecto.luz}` }));
 }
@@ -1226,16 +1226,21 @@ function pintarAgentes() {
   if (foco) bloqueAgentes.querySelector(`[data-foco="${foco}"]`)?.focus();
 }
 
+// Los que aún no han acabado: al dejar de estarlo pueden haber escrito en la bóveda.
+const SIN_ACABAR = ['trabajando', 'esperando'];
+
 function ponerAgentes(datos) {
+  if (!datos.agentes) return; // lo pedido se ha hecho, pero no se ha podido leer cómo quedan: se vuelve a preguntar
   const antes = estado.agentes;
   estado.tope = datos.tope;
   if (datos.modelos) estado.modelos = datos.modelos;
   if (JSON.stringify(datos.agentes) === JSON.stringify(antes)) return;
   estado.agentes = datos.agentes;
   pintarAgentes();
+  repasarBotonesDeAgente();
   // Un agente que acaba deja escritas la bitácora y la tarea: se vuelve a leer la bóveda.
-  const acabo = (antes || []).some((previo) => previo.estado === 'trabajando'
-    && datos.agentes.some((agente) => agente.id === previo.id && agente.estado !== 'trabajando'));
+  const acabo = (antes || []).some((previo) => SIN_ACABAR.includes(previo.estado)
+    && datos.agentes.some((agente) => agente.id === previo.id && agente.estado !== previo.estado && agente.estado !== 'trabajando'));
   // Un agente que acabó con el panel cerrado deja su borrador en esta primera consulta, después de
   // leer el proyecto: la tarea que lo abre se vuelve a leer una vez.
   const sinSuInforme = antes === null
@@ -1271,46 +1276,80 @@ async function accionarAgente(agente, accion) {
   }
 }
 
+// El agente de una tarea, si lo tiene: trabaja en la rama que lleva su nombre.
+const agenteDe = (tarea) => (estado.agentes || []).find((agente) => agente.auto && agente.rama === tarea.rama);
+
+function repasarBotonesDeAgente() {
+  for (const caja of document.querySelectorAll('[data-lanzador]')) caja.repasar();
+}
+
 // Lanzar un agente gasta tokens y trabaja solo: el botón no lanza, abre la elección de modelo,
-// y es elegir uno lo que lo lanza.
+// y es elegir uno lo que lo lanza. Con un agente en su tarea no hay botón, sino cómo va: solo se lanza otro
+// cuando ese se borra. Lo que se está lanzando se apunta en `estado`, porque la lista de tareas se repinta.
 function botonDeAgente(tarea) {
-  const caja = h('div', { clase: 'flex flex-wrap items-center gap-1.5' });
+  const caja = h('div', { clase: 'flex flex-wrap items-center gap-1.5', 'data-lanzador': tarea.rama });
   const foco = `agente-${tarea.linea}`;
+  const clave = `${estado.detalle.nombre}/tarea/${tarea.rama}`;
   let reloj;
+  let eligiendo = false;
 
   const reposo = (enfocar) => {
     clearTimeout(reloj);
+    eligiendo = false;
+    const lanzando = estado.ocupados.has(clave);
+    const suyo = !lanzando && agenteDe(tarea);
+    if (suyo) {
+      const aspecto = TRABAJOS[suyo.estado] || TRABAJOS.desconocido;
+      caja.replaceChildren(
+        luz(aspecto, ''),
+        h('span', { clase: `text-xs font-semibold ${aspecto.tono}` }, aspecto.nombre),
+        ...(SIN_ACABAR.includes(suyo.estado) ? [] : [
+          h('span', { clase: 'text-xs text-tinta-3' }, t('Para lanzar otro, borra antes este agente.'))]));
+      return;
+    }
     const boton = h('button', {
-      clase: `${BOTON}`, type: 'button', 'data-foco': foco,
+      clase: `${BOTON} disabled:cursor-wait disabled:opacity-50`, type: 'button', 'data-foco': foco,
+      disabled: lanzando || estado.agentes === null, // sin saber aún si ya tiene uno, no se ofrece
       title: t('Abre un agente en segundo plano, en su propio worktree, para esta tarea'),
       on: { click: elegir },
-    }, icono(AGENTE, 13), t('Lanzar agente'));
+    }, icono(AGENTE, 13), lanzando ? t('Lanzando…') : t('Lanzar agente'));
     caja.replaceChildren(boton);
     if (enfocar) boton.focus();
   };
 
+  // Con la elección abierta solo se cierra si ya no se puede lanzar.
+  caja.repasar = () => {
+    if (!eligiendo || estado.ocupados.has(clave) || agenteDe(tarea)) reposo(caja.contains(document.activeElement));
+  };
+
   const lanzar = async (modelo) => {
-    clearTimeout(reloj);
-    for (const boton of caja.querySelectorAll('button')) boton.disabled = true;
+    if (estado.ocupados.has(clave)) return;
     const proyecto = estado.elegido;
+    estado.ocupados.add(clave);
+    reposo(false);
     const cuerpo = { proyecto, accion: 'lanzar', linea: tarea.linea, texto: tarea.texto };
     if (modelo.id) cuerpo.modelo = modelo.id;
     if (modelo.herramienta) cuerpo.herramienta = modelo.herramienta;
     const conQue = deOtraHerramienta(modelo) ? `${nombreDeHerramienta(modelo.herramienta)} (${modelo.nombre})` : modelo.id ? modelo.nombre : '';
     try {
       const datos = await api('/api/agente', cuerpo);
-      if (estado.elegido === proyecto) ponerAgentes({ agentes: datos.agentes, tope: datos.tope });
+      if (estado.elegido === proyecto) {
+        if (datos.agentes) ponerAgentes({ agentes: datos.agentes, tope: datos.tope });
+        else estado.agentes = null; // está lanzado: hasta que se sepa cómo va, no se ofrece otro
+      }
       avisar(`${conQue ? t('Agente lanzado con {modelo}.', { modelo: conQue }) : t('Agente lanzado.')} ${t('Trabaja en su rama y se parará solo a los {tope} minutos.', { tope: datos.tope })}`);
     } catch (error) {
       fallo(error);
       if (error.estado === 409) cargar().catch(fallo);
     } finally {
-      reposo(caja.contains(document.activeElement));
+      estado.ocupados.delete(clave);
+      repasarBotonesDeAgente(); // la caja de ahora puede ser otra
       vigilar();
     }
   };
 
   function elegir() {
+    eligiendo = true;
     const modelos = estado.modelos || [{ id: null, nombre: t('Lanzar'), nota: '', defecto: true }];
     // Los de otra herramienta llevan su nombre delante: «OpenCode · su modelo».
     const opciones = modelos.map((modelo) => h('button', {

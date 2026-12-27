@@ -233,8 +233,11 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
 
 ### Límites
 
-- **Aislamiento.** Trabaja en un worktree propio (`.claude/worktrees/auto-<tarea>`) y en su rama. Si
-  esa tarea ya tiene un worktree, no se lanza otro.
+- **Aislamiento.** Trabaja en un worktree propio (`.claude/worktrees/auto-<tarea>`) y en su rama.
+- **Uno por tarea.** Mientras su agente siga en la lista, aunque haya acabado, la tarea enseña cómo va en lugar del
+  botón: para lanzar otro hay que borrarlo. Se emparejan por la rama, que sale del título de la tarea. Lo decide el
+  servidor, que contesta 409 al segundo aunque lleguen a la vez desde la web y la aplicación. Tampoco se lanza si queda
+  el worktree de uno que ya no está en la lista.
 - **Reglas.** No hace `git push`, ni merge, ni PR. Si falta una decisión o la tarea toca un área de
   revisión manual, deja la pregunta y termina. Al acabar hace commit en su rama, sin firmarlo como
   suyo (ni `Co-Authored-By` ni nada parecido), y cambia `#auto` por `#revisar`, sin marcar la casilla.

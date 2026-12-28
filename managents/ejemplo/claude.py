@@ -63,7 +63,18 @@ def gancho(suceso, **mas):
         if grupo.get("matcher") and not re.fullmatch(grupo["matcher"], mas.get("tool_name", "")):
             continue
         for uno in grupo["hooks"]:
-            subprocess.run(uno["command"], shell=True, input=aviso, text=True, check=False)
+            subprocess.run(uno["command"], shell=True, input=aviso, text=True, check=False, stdout=subprocess.DEVNULL)
+
+
+def ponerse_nombre():
+    """Con su primer turno, como la sesión de verdad (`managents/nombrar.py`); si ya lo tiene, no."""
+    if not AJUSTES:
+        return
+    with open(AJUSTES, encoding="utf-8") as fichero:
+        ruta = json.load(fichero).get("env", {}).get("MANAGENTS_NOMBRE")
+    if ruta and not os.path.exists(ruta):
+        with open(ruta, "w", encoding="utf-8") as fichero:
+            fichero.write(t("Un umbral para cada puerto"))
 
 
 def transcripcion():
@@ -95,6 +106,7 @@ def turno(peticion):
     global contexto
     gancho("UserPromptSubmit", prompt=peticion)
     transcribir({"type": "user", "message": {"role": "user", "content": peticion}}, respuesta())
+    ponerse_nombre()
     for herramienta, dato, segundos in PASOS:
         entrada = {"skill": dato} if herramienta == "Skill" else {"file_path": os.path.join(os.getcwd(), dato)}
         identificador = f"toolu_{uuid.uuid4().hex}"

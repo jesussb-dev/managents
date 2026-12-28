@@ -1,14 +1,17 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { conectar } from './cdp.mjs';
 
 // Lanzar un agente una sola vez: «Lanzando…», su estado en la tarea, que repintar la lista no devuelva el botón, el
 // segundo lanzamiento rechazado, y el botón otra vez al borrarlo. Con el agente simulado de la demostración:
-//   LC_ALL=es_ES.UTF-8 MANAGENTS_DEMO_TARDA=3 python3 demo-con-agente.py > <carpeta>/demo.log
+//   LC_ALL=es_ES.UTF-8 MANAGENTS_DEMO_PASO=<carpeta>/paso python3 demo-con-agente.py > <carpeta>/demo.log
+// El agente no avanza hasta que este guion se lo dice en `paso`: así da igual lo que tarden las capturas.
 // Uso: node lanzar-agente.mjs <carpeta> [puerto de Chrome]
 const P = process.argv[2];
 if (!P) throw new Error('Falta la carpeta de trabajo (ver LEEME.md)');
 const SALIDA = process.env.CAPTURAS || P;
 const [, base, token] = readFileSync(`${P}/demo.log`, 'utf8').match(/(http:\/\/127\.0\.0\.1:\d+)\/\S*#t=([\w-]+)/);
+if (!existsSync(`${P}/paso`)) throw new Error('La demostración tiene que arrancar con MANAGENTS_DEMO_PASO=<carpeta>/paso');
+const paso = (cual) => writeFileSync(`${P}/paso`, cual);
 const comprobar = (cierto, que) => {
   if (!cierto) throw new Error(`No se cumple: ${que}`);
   console.log(`✓ ${que}`);
@@ -51,8 +54,9 @@ comprobar(await c.evaluar('window.__mandado.length') === 1, 'dos clics mandan un
 const otra = `(async () => { const [ruta, mas] = window.__mandado[0]; const r = await fetch(ruta, mas); return r.status + ' ' + (await r.json()).error; })()`;
 comprobar(/^409 .*ya se está lanzando/.test(await c.evaluar(otra)), 'otra ventana que lo pida a la vez recibe un 409');
 
-// 2. En marcha
+// 2. En marcha, y sin acabar hasta que se le diga
 await c.evaluar(`${OTRA}.querySelector('button').click()`);
+paso('trabajar'); // con la otra elección ya abierta
 await c.hasta(`${dice} === 'Trabajando…'`, 15000, 'su estado en la tarea');
 comprobar(await c.evaluar(ELIGE_OTRA), 'la elección abierta en otra tarea no se cierra');
 comprobar(await c.evaluar(`!${boton}`), 'con el agente en marcha no hay botón');
@@ -74,6 +78,7 @@ comprobar(await c.evaluar(dice) === 'Lanzar agente', 'borrado el agente, se pued
 // 4. Hasta el final
 await lanzar();
 await c.hasta(`${dice} === 'Trabajando…'`, 15000, 'en marcha otra vez');
+paso('acabar');
 await c.hasta(`!${CAJA} && document.body.innerText.includes('por revisar') && document.body.innerText.includes('Ha terminado')`, 30000, 'acaba');
 comprobar(await c.evaluar(`[...document.querySelectorAll('[data-lanzador]')].some((caja) => caja.offsetParent && caja.innerText.includes('Lanzar agente'))`), 'la otra tarea conserva su botón');
 comprobar(true, 'al acabar, la tarea pasa a «por revisar» sin recargar');

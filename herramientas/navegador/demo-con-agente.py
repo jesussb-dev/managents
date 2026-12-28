@@ -21,6 +21,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 GITHUB = Path(os.environ["MANAGENTS_DEMO_GITHUB"]) if os.environ.get("MANAGENTS_DEMO_GITHUB") else None
+PASO = Path(os.environ["MANAGENTS_DEMO_PASO"]) if os.environ.get("MANAGENTS_DEMO_PASO") else None
 RAIZ = Path(os.environ.get("MANAGENTS_DEMO_RAIZ", "/no-existe"))
 # Lo que dice y escribe el agente, en el idioma de las reglas que recibe.
 TEXTOS = {
@@ -74,9 +75,12 @@ def arrancar(argumentos):
             subprocess.run(["git", "-C", str(repo), *orden], check=True)
         if GITHUB:
             con_github(repo)
+        if PASO:
+            PASO.write_text("lanzar", encoding="utf-8")
         ruta = Path(raiz) / "claude-con-agente"
         ruta.write_text(
-            f"#!/bin/sh\nexport MANAGENTS_DEMO_RAIZ={shlex.quote(str(raiz))} MANAGENTS_DEMO_CLAUDE={shlex.quote(claude)}\n"
+            f"#!/bin/sh\nexport MANAGENTS_DEMO_RAIZ={shlex.quote(str(raiz))} MANAGENTS_DEMO_CLAUDE={shlex.quote(claude)}"
+            f" MANAGENTS_DEMO_PID={os.getpid()}\n"
             f'exec {shlex.join([sys.executable, str(Path(__file__).resolve())])} "$@"\n', encoding="utf-8")
         ruta.chmod(0o755)
         return configuracion, str(ruta)
@@ -164,6 +168,15 @@ def apuntar(agente):
     provisional.replace(RAIZ / "agente.json")
 
 
+def esperar_paso(punto):
+    """Con `MANAGENTS_DEMO_PASO`, se queda en `punto` mientras ese fichero lo diga: `lanzar` (al empezar: `claude --bg` no
+    vuelve) o `trabajar` (lanzado, sin avanzar). Lo cambia el guion cuando ya ha mirado lo que quería; con un tiempo fijo,
+    en un equipo lento el agente acababa antes. Vacío es que lo está escribiendo."""
+    while PASO and PASO.read_text(encoding="utf-8") in (punto, ""):
+        os.kill(int(os.environ["MANAGENTS_DEMO_PID"]), 0)  # si la demostración ya no está, falla y no se queda esperando
+        time.sleep(0.05)
+
+
 def lanzar(argumentos):
     def valor(nombre):
         return argumentos[argumentos.index(nombre) + 1]
@@ -172,7 +185,7 @@ def lanzar(argumentos):
         "id": uuid.uuid4().hex[:8], "kind": "background", "state": "working", "pid": 1, "startedAt": int(time.time() * 1000),
         "sessionId": str(uuid.uuid4()), "name": valor("-n"), "cwd": str(Path.cwd() / ".claude" / "worktrees" / valor("-w")),
     }
-    time.sleep(float(os.environ.get("MANAGENTS_DEMO_TARDA", 0)))  # lo que tarda `claude --bg` en volver
+    esperar_paso("lanzar")
     apuntar(agente)
     trabaja = subprocess.Popen(
         [sys.executable, __file__, "trabajar", valor("--append-system-prompt-file"), valor("--settings"), argumentos[-1]],
@@ -246,6 +259,7 @@ def trabajar(instrucciones, ajustes, encargo):
     apunta("user", message={"content": encargo})
     Path(json.loads(Path(ajustes).read_text(encoding="utf-8"))["env"]["MANAGENTS_NOMBRE"]).write_text(textos["nombre"], encoding="utf-8")
     dice(textos["miro"])
+    esperar_paso("trabajar")
     usa("Read", {"file_path": str(worktree / "index.html")})
     escribe("Write", "tests/test_pagina.py", PRUEBA)
     probar = "python3 -m unittest tests/test_pagina.py"

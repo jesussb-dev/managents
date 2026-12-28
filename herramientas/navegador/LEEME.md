@@ -40,8 +40,8 @@ node $H/adjuntar-agente.mjs $T      # la pestaña, su contexto, volver a ella, n
 # Los cambios de la rama de un agente (otro ManAgents: `$T/repo` no puede existir, lo crea él con su rama)
 AGENTE_DE_MENTIRA=1 CON_CAMBIOS=1 RUTA_DEL_PROYECTO=$T/repo python3 $H/lanzar.py falso 8791 $T/datos-falso > $T/managents-falso.log 2>&1 &
 node $H/cambios-agente.mjs $T       # del informe a los cambios, un fichero de cada clase, la rama que avanza, anchos, conservar y borrar la rama
-# Lanzar un agente una sola vez (otro ManAgents: la demostración, con un agente simulado que tarda 2 s en lanzarse)
-LC_ALL=es_ES.UTF-8 MANAGENTS_DEMO_TARDA=2 python3 $H/demo-con-agente.py > $T/demo.log 2>&1 &
+# Lanzar un agente una sola vez (otro ManAgents: la demostración, con un agente simulado que espera a que el guion le dé paso)
+LC_ALL=es_ES.UTF-8 MANAGENTS_DEMO_PASO=$T/paso python3 $H/demo-con-agente.py > $T/demo.log 2>&1 &
 node $H/lanzar-agente.mjs $T         # «Lanzando…», el segundo rechazado, su estado en la tarea, parar, borrar y hasta que acaba
 # Aprobar su trabajo (otro ManAgents: la demostración, con un GitHub de mentira; `$T/github` no puede existir, lo crea él)
 LC_ALL=es_ES.UTF-8 MANAGENTS_DEMO_GITHUB=$T/github python3 $H/demo-con-agente.py > $T/demo.log 2>&1 &

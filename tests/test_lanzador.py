@@ -93,12 +93,16 @@ class EntornoDeSesion(unittest.TestCase):
             "HOME": "/home/alguien",
             "CLAUDECODE": "1",
             "CLAUDE_CODE_CHILD_SESSION": "1",
+            "CLAUDE_CODE_CHILD_NOTES_DIR": "/tmp/x/started",
             "CLAUDE_CODE_ENTRYPOINT": "cli",
             "CLAUDE_CODE_EXECPATH": "/x/claude",
             "CLAUDE_CODE_MESSAGING_SOCKET": "/run/x.sock",
             "CLAUDE_CODE_MESSAGING_TOKEN": "secreto",
             "CLAUDE_CODE_SESSION_ATTENDED": "1",
             "CLAUDE_CODE_SESSION_ID": ID,
+            "CLAUDE_CODE_STARTER_READS_FOLDER_SETTINGS": "0",
+            "CLAUDE_CODE_STARTER_SAVES_NOTHING": "1",
+            "CLAUDE_EFFORT": "high",
             "CLAUDE_PID": "1989",
             "AI_AGENT": "claude-code",
         }
@@ -110,7 +114,7 @@ class EntornoDeSesion(unittest.TestCase):
             "ANTHROPIC_API_KEY": "clave",
             "CLAUDE_CONFIG_DIR": "/c",
             "CLAUDE_CODE_USE_BEDROCK": "1",
-            "CLAUDE_EFFORT": "high",
+            "CLAUDE_CODE_EFFORT_LEVEL": "high",
         }
         self.assertEqual(lanzador.entorno_de_sesion(suyo), suyo)
 

@@ -99,7 +99,8 @@ systemd ejecuta `claude stop <id>` al cumplirse el tope.
 - **Carpeta del agente.** Su sesión tiene como carpeta el worktree, no el repo. ManAgents pide todas las
   sesiones y filtra las del proyecto.
 - **Sesiones dentro de sesiones.** Claude Code marca el entorno de lo que lanza. Una sesión que hereda esas
-  marcas no guarda su transcripción, así que ManAgents las quita.
+  marcas no guarda su transcripción, así que ManAgents las quita de su propio entorno al arrancar: ni las
+  sesiones, ni la terminal externa, ni el editor, ni los agentes las reciben.
 - **Borrar un agente.** Sin remoto, `claude rm` se niega si la rama tiene commits, aunque ya estén mezclados.
   ManAgents los descarta solo si están también en otra rama y no quedan cambios sin commit.
 - **Servicio de fondo.** `stop` y `rm` pueden necesitarlo y no lo arrancan. Si falta, lo arranca ManAgents.

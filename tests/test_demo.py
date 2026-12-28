@@ -89,7 +89,8 @@ class ClaudeDeMentira(ConDemo):
         herramienta = ClaudeCode(claude=self.claude)
         self.assertEqual(herramienta.listar_agentes(proyecto), [])
         tarea = next(t for t in boveda.leer_tareas(boveda.leer(proyecto.notas / "Tareas.md")) if t.auto)
-        with self.assertRaisesRegex(agentes.Fallo, "demostración"):
+        sin_bwrap = mock.patch.object(agentes.aislamiento, "comprobar", side_effect=agentes.aislamiento.NoSePuede("falta «bwrap»"))
+        with sin_bwrap, self.assertRaisesRegex(agentes.Fallo, "demostración"):  # no se le manda instalar nada para probarla
             herramienta.lanzar_agente(proyecto, self.configuracion, tarea)
 
     def test_la_sesion_ensena_el_resumen_y_se_cierra_con_exit(self):

@@ -20,6 +20,7 @@ from managents.herramientas.base import FalloDeHerramienta
 from managents.idioma import largo, marca, t
 
 LARGO_DEL_TITULO = 60
+CLAUDE_DE_MENTIRA = "claude-de-mentira"  # el ejecutable de la demostración, que a lanzar un agente contesta que no puede
 ESPERA_DE_LANZAMIENTO = 30  # segundos; `claude --bg` vuelve en uno o dos
 VENTANA_DE_REGISTRO = 8 * sesiones.VENTANA  # las transcripciones llevan líneas muy largas
 # Lo que `claude agents` llama `state`. «stopped» es una sesión parada (a mano o por el tope); a
@@ -401,7 +402,8 @@ class Agentes:
         fichero.write_text(texto, encoding="utf-8")
 
         try:
-            aislamiento.comprobar(self.ejecutar)
+            if Path(self.claude).name != CLAUDE_DE_MENTIRA:
+                aislamiento.comprobar(self.ejecutar)
         except aislamiento.NoSePuede as error:
             raise Fallo(str(error)) from error
         try:

@@ -920,6 +920,7 @@
   "El nombre no puede pasar de {n} caracteres.": "The name cannot be longer than {n} characters.",
   "El nombre vale para esta pestaña, pero no se pudo guardar.": "The name works for this tab, but it could not be saved.",
   "No se pudo guardar el nombre.": "The name could not be saved.",
+  "managents: los nombres de las sesiones no se entienden; se apartan en {ruta}": "managents: the session names cannot be understood; they are set aside in {ruta}",
   "managents: no se pudo guardar el nombre de la sesión: {error}": "managents: could not save the session name: {error}",
   "Ponerle nombre": "Give it a name",
   "Si lo dejas vacío, vuelve el automático.": "Leave it empty to go back to the automatic one.",

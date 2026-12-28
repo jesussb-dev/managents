@@ -6,9 +6,13 @@ conversación y no de la pestaña: siguen ahí al cerrarla y reanudar.
 
 import json
 import os
-import threading
+import sys
 import unicodedata
+import uuid
 from pathlib import Path
+
+from managents import boveda
+from managents.idioma import t
 
 LARGO = 80  # caracteres
 
@@ -22,32 +26,49 @@ def limpiar(texto):
 class Nombres:
     def __init__(self, ruta):
         self.ruta = Path(ruta)
-        self._cierre = threading.Lock()
 
     def todos(self):
-        """`{sesión: nombre}`. Un fichero que no se puede leer es como si no hubiera ninguno."""
+        """`{sesión: nombre}`, para enseñarlos. Un fichero que no se puede leer es como si no hubiera ninguno."""
         try:
-            leido = json.loads(self.ruta.read_text(encoding="utf-8"))
+            return self._leer()
         except (OSError, ValueError):
             return {}
-        if not isinstance(leido, dict):
+
+    def _leer(self):
+        """Los que hay. Solo si no hay fichero son ninguno: si no se puede leer da `OSError`, y si está roto, `ValueError`."""
+        try:
+            leido = json.loads(self.ruta.read_text(encoding="utf-8"))
+        except FileNotFoundError:
             return {}
+        if not isinstance(leido, dict):
+            raise ValueError("no es un objeto")
         return {sesion: nombre for sesion, nombre in leido.items() if isinstance(nombre, str) and nombre}
 
     def de(self, sesion):
         return self.todos().get(sesion, "") if sesion else ""
 
     def poner(self, sesion, nombre):
-        """Con el nombre vacío, se lo quita."""
-        with self._cierre:
-            todos = self.todos()
+        """Con el nombre vacío, se lo quita. Los demás se quedan como estén en el disco, también los que acabe de poner otro
+        ManAgents. Si no se pueden leer da `OSError` y no escribe: lo haría encima de todos."""
+        self.ruta.parent.mkdir(parents=True, exist_ok=True)  # antes de pedir el turno, que sin carpeta no lo hay
+        with boveda.en_exclusiva(self.ruta.parent):
+            roto = False
+            try:
+                todos = self._leer()
+            except ValueError:
+                todos, roto = {}, True
             if todos.get(sesion, "") == nombre:
                 return
+            if roto:
+                self._apartar()
             if nombre:
                 todos[sesion] = nombre
             else:
                 del todos[sesion]
-            self.ruta.parent.mkdir(parents=True, exist_ok=True)
-            provisional = self.ruta.with_name(f"{self.ruta.name}.{os.getpid()}.tmp")
-            provisional.write_text(json.dumps(todos, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-            os.replace(provisional, self.ruta)
+            boveda._escribir(self.ruta, json.dumps(todos, ensure_ascii=False, indent=1) + "\n")
+
+    def _apartar(self):
+        """El fichero roto, a un lado y entero: quizá se pueda recuperar algo a mano."""
+        apartado = self.ruta.with_name(f"{self.ruta.name}.{uuid.uuid4().hex}.roto")
+        os.replace(self.ruta, apartado)
+        print(t("managents: los nombres de las sesiones no se entienden; se apartan en {ruta}", ruta=apartado), file=sys.stderr)

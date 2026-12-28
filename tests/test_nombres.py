@@ -190,18 +190,35 @@ class ElQueProponeElAgente(ConNombres):
                 self.assertEqual(self.en_la_lista(), (sale, sale))
         self.assertEqual(self.abrir(reanudar=ID)["titulo"], "A mano")
 
-    def test_las_sesiones_del_panel_llevan_como_ponerselo_y_las_de_fuera_no(self):
-        with mock.patch.object(self.panel.herramienta, "orden_de_sesion", wraps=self.panel.herramienta.orden_de_sesion) as orden:
-            self.abrir()
-            self.abrir(reanudar=ID)
-            self.assertEqual(self.pedir("POST", "/api/sesion", {"proyecto": "Demo", "fuera": True})[0], 200)
-        textos = [llamada.args[2].read_text(encoding="utf-8") for llamada in orden.call_args_list]
-        self.assertEqual(["nombrar.py" in texto for texto in textos], [True, True, False])
+    def test_se_le_pide_a_la_que_no_tiene_ninguno(self):
+        def se_le_pide(**cuerpo):
+            terminal = self.abrir(**cuerpo)
+            pide = not self.panel.vigia._seguidas[terminal["id"]].fichero_de_nombre.exists()
+            self.cerrar(terminal)
+            return pide
+
+        self.assertTrue(se_le_pide())
+        self.assertTrue(se_le_pide(reanudar=ID))
+        for donde in (self.panel.nombres, self.panel.propuestos):
+            donde.poner(ID, "Pagos")
+            self.assertFalse(se_le_pide(reanudar=ID))
+            donde.poner(ID, "")
+        (fichero,) = self.configuracion.sesiones.rglob(f"{ID}.jsonl")
+        with open(fichero, "a", encoding="utf-8") as registro:
+            registro.write(json.dumps({"type": "custom-title", "customTitle": "A mano"}) + "\n")
+        self.assertFalse(se_le_pide(reanudar=ID))
+
+    def test_a_la_que_redacta_la_ficha_o_define_el_proyecto_no_se_le_pide(self):
+        with mock.patch.object(self.panel.herramienta, "preparar_ganchos", wraps=self.panel.herramienta.preparar_ganchos) as preparar:
+            for abrir in (lambda: self.panel.crear_ficha("SinFicha"), lambda: self.panel.definir_proyecto("Demo")):
+                abrir()
+                self.assertEqual(preparar.call_args.kwargs, {"con_nombre": True})
+                preparar.reset_mock()
 
     def test_lo_que_escribe_la_sesion_llega_a_su_pestana(self):
         terminal = self.abrir(reanudar=ID)
         (seguida,) = self.panel.vigia._seguidas.values()
-        seguida.avisos.with_suffix(".nombre").write_text("Corregir la suma", encoding="utf-8")
+        seguida.fichero_de_nombre.write_text("Corregir la suma", encoding="utf-8")
         self.panel.vigia.paso()
         self.assertEqual((terminal["id"], self.titulo()), (self.abiertas.lista()[-1]["id"], "Corregir la suma"))
 

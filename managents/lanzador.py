@@ -95,8 +95,8 @@ def orden_de_terminal(configuracion, directorio, orden):
 
 
 def guardar_resumen(proyecto, configuracion, nombrar=False):
-    """Escribe el resumen de arranque del proyecto y devuelve su ruta. Con `nombrar`, el de una sesión del panel, que lleva
-    además cómo ponerse nombre: va aparte, porque a la vez se puede abrir otra fuera."""
+    """Escribe el resumen de arranque del proyecto y devuelve su ruta. Con `nombrar`, lleva además cómo
+    ponerse nombre (en Claude Code lo recuerda un gancho): va aparte, porque a la vez se puede abrir otra fuera."""
     reglas = boveda.leer(configuracion.boveda / "Agente" / "Reglas.md")
     lecciones = boveda.lecciones_de(configuracion.boveda)
     texto = boveda.construir_resumen(proyecto.nombre, proyecto.notas, reglas, configuracion.tope_resumen, lecciones)

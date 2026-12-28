@@ -1,4 +1,5 @@
-// Ponerle nombre a una sesión y a un agente: la ventana, la pestaña, la lista, un `/clear`, recargar y quitárselo.
+// Ponerle nombre a una sesión y a un agente: la ventana, la pestaña, la lista, un `/clear`, recargar y quitárselo. Y el que
+// se pone la propia sesión, que queda por debajo del de la persona.
 // Acaba con código 1 si algo va mal.
 // node nombre.mjs <carpeta de trabajo>   (con el `claude` de mentira y AGENTE_DE_MENTIRA=1, recién arrancado; ver LEEME.md)
 import { readFileSync } from 'node:fs';
@@ -81,6 +82,31 @@ await intro();
 await cerrada();
 await hastaPestana(`!== ${JSON.stringify(NOMBRE)}`);
 mira('vacío, vuelve el automático de la conversación nueva', /^ManAgents · \d{4}-\d\d-\d\d$/.test(await pestana()), await pestana());
+
+// El que se pone la sesión (tecla «n» del `claude` de mentira) sale solo; con uno de la persona, no se ve hasta que lo quita.
+await c.tamano(1500, 950);
+const alTerminal = async (tecla, dicho) => {
+  await c.evaluar(`[...document.querySelectorAll('.xterm textarea')].find((t) => t.offsetParent).focus()`);
+  await c.teclear(tecla);
+  await c.dormir(dicho);
+};
+await alTerminal('n', 1500);
+mira('el que se pone la sesión', await pestana() === 'Nombre del agente 1', await pestana());
+await c.captura(`${P}/nombre-propuesto.png`);
+await c.evaluar(`${lapiz}.click()`);
+await c.teclear('El mío');
+await intro();
+await cerrada();
+await alTerminal('n', 1500);
+mira('el de la persona manda', await pestana() === 'El mío', await pestana());
+await c.evaluar(`${lapiz}.click()`);
+await c.tecla('Backspace', 'Backspace', 8);
+await intro();
+await cerrada();
+await hastaPestana(`!== 'El mío'`);
+mira('al quitarlo, el último de la sesión', await pestana() === 'Nombre del agente 2', await pestana());
+await alTerminal('c', 2500);
+mira('tras /clear no se hereda', /^ManAgents · \d{4}-\d\d-\d\d$/.test(await pestana()), await pestana());
 if (c.consola.length) console.log(c.consola.join('\n'));
 c.cerrar();
 process.exit(mal ? 1 : 0);

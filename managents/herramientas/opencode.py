@@ -65,7 +65,7 @@ class OpenCode:
         entorno = []
         if avisos is not None:
             ajustes["plugin"] = list(PLUGINS)
-            entorno += [f"MANAGENTS_AVISOS={avisos}", f"MANAGENTS_MODELO={self.modelo}", f"MANAGENTS_FRENO={t(FRENO)}"]
+            entorno += [f"MANAGENTS_AVISOS={avisos}", f"MANAGENTS_MODELO={self.modelo}", f"MANAGENTS_FRENO={t(FRENO)}", f"MANAGENTS_NOMBRE={vivo.fichero_de_nombre(avisos)}"]
         contenido = json.dumps(ajustes, ensure_ascii=False)
         orden = ["env", f"OPENCODE_CONFIG_CONTENT={contenido}", *entorno, self.ejecutable, "-m", self.modelo]
         if reanudar is not None:

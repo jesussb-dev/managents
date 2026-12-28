@@ -574,8 +574,8 @@ class Panel:
             self.abiertas.nombrar(abierta["id"], nombre)
         return {"agentes": self._como_quedan(proyecto)}
 
-    def _abrir_dentro(self, proyecto, titulo, componer, sesion=None):
-        """Dentro del panel: en una terminal propia, que la página pinta.
+    def _abrir_dentro(self, proyecto, titulo, componer, sesion=None, con_nombre=False):
+        """Dentro del panel: en una terminal propia, que la página pinta. `con_nombre`: ya lo tiene, no se le pide otro.
 
         `componer(ajustes)` da la orden: la sesión lleva sus propios ganchos, que apuntan lo que
         toca para «En vivo»; el vigía la sigue desde ya.
@@ -584,7 +584,7 @@ class Panel:
             raise Fallo(409, t("La carpeta {ruta} no existe. Corrige «ruta» en la ficha.", ruta=proyecto.ruta))
         ajustes = avisos = None
         try:
-            ajustes, avisos = self.herramienta.preparar_ganchos(self.configuracion)
+            ajustes, avisos = self.herramienta.preparar_ganchos(self.configuracion, con_nombre=con_nombre)
             terminal = self.abiertas.abrir(
                 proyecto.nombre,
                 titulo,
@@ -623,7 +623,7 @@ class Panel:
             # página enseña una barra de carga y vuelve a pedirla. En Konsole no hay plugin.
             return {"cargando": {"herramienta": otra.nombre, "segundos": round(segundos)}}
         hoy = self.hoy()
-        resumen = lanzador.guardar_resumen(proyecto, self.configuracion)
+        resumen = lanzador.guardar_resumen(proyecto, self.configuracion, nombrar=not fuera and otra.capacidades.en_vivo)
         if fuera:
             return self._abrir(
                 proyecto, otra.orden_de_sesion(proyecto, self.configuracion, resumen, hoy, continuar=continuar, reanudar=reanudar)
@@ -717,7 +717,7 @@ class Panel:
             raise Fallo(409, t("{herramienta} no sabe continuar la última sesión.", herramienta=herramienta))
         hoy = self.hoy()
         nueva = str(uuid.uuid4()) if reanudar is None and not fuera else None
-        resumen = lanzador.guardar_resumen(proyecto, self.configuracion, nombrar=not fuera)
+        resumen = lanzador.guardar_resumen(proyecto, self.configuracion)
 
         def componer(ajustes=None):
             return self.herramienta.orden_de_sesion(
@@ -732,7 +732,7 @@ class Panel:
             abierta = self.abiertas.de_sesion(reanudar)
             if abierta:
                 return {"terminal": abierta}
-            return self._abrir_dentro(proyecto, self._titulo_de(sesion), componer, sesion=reanudar)
+            return self._abrir_dentro(proyecto, self._titulo_de(sesion), componer, sesion=reanudar, con_nombre=bool(sesion.a_mano or sesion.nombre))
 
     def elegir_idioma(self, codigo):
         """El del ManAgents entero, desde ya y para los próximos arranques. Las sesiones abiertas siguen."""
@@ -844,7 +844,7 @@ class Panel:
         def componer(ajustes=None):
             return self.herramienta.orden_de_definir(proyecto, self.configuracion, resumen, hoy, nueva=nueva, ajustes=ajustes)
 
-        return self._abrir_dentro(proyecto, t("Definir · {proyecto}", proyecto=proyecto.nombre), componer, sesion=nueva)
+        return self._abrir_dentro(proyecto, t("Definir · {proyecto}", proyecto=proyecto.nombre), componer, sesion=nueva, con_nombre=True)
 
     def crear_ficha(self, nombre, fuera=False):
         proyecto = self._buscar(nombre)
@@ -856,7 +856,7 @@ class Panel:
 
         if fuera:
             return self._abrir(proyecto, componer())
-        return self._abrir_dentro(proyecto, t("Ficha · {proyecto}", proyecto=proyecto.nombre), componer)
+        return self._abrir_dentro(proyecto, t("Ficha · {proyecto}", proyecto=proyecto.nombre), componer, con_nombre=True)
 
     def _con_terminal(self, accion, *argumentos):
         try:

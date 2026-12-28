@@ -28,11 +28,12 @@ from pathlib import Path
 
 from managents import sesiones
 from managents.gancho import ESPERAS
-from managents.idioma import t
+from managents.idioma import largo, t
 from managents.informe import segundos_de
 
 GANCHO = Path(__file__).with_name("gancho.py")
 NOMBRAR = Path(__file__).with_name("nombrar.py")
+RECORDAR = Path(__file__).with_name("recordar.py")
 LINEA_DE_ESTADO = Path(__file__).with_name("linea_de_estado.py")
 # Las únicas por las que se lanza el gancho. Las dos últimas preguntan a la persona: su final dice cuándo contestó.
 HERRAMIENTAS = "Read|Edit|Write|NotebookEdit|Skill|Bash|AskUserQuestion|ExitPlanMode"
@@ -55,24 +56,28 @@ def orden_de_nombrar(python=sys.executable):
 
 
 def fichero_de_nombre(avisos):
-    """Dónde deja su nombre la sesión que apunta en `avisos`."""
+    """Dónde deja su nombre la sesión que apunta en `avisos`. Vacío, ya lo tenía al abrirla: no hay que pedírselo."""
     return Path(avisos).with_suffix(".nombre")
 
 
 def ajustes(avisos, python=sys.executable, gancho=GANCHO, linea=None, cuota=None):
-    """Ajustes de Claude Code con los ganchos que apuntan en `avisos` y el permiso para que se ponga nombre.
+    """Ajustes de Claude Code con los ganchos que apuntan en `avisos`, y lo que necesita para ponerse nombre: el gancho
+    que se lo recuerda, dónde dejarlo y el permiso para esa orden.
 
     Con `linea` y `cuota`, también su línea de estado, que guarda en `cuota` lo que queda de la
     cuota de la suscripción."""
     orden = shlex.join([str(python), "-I", "-S", str(gancho), str(avisos)])
     siempre = [{"hooks": [{"type": "command", "command": orden}]}]
     por_herramienta = [{"matcher": HERRAMIENTAS, "hooks": [{"type": "command", "command": orden}]}]
+    nombrar, nombre = orden_de_nombrar(python), str(fichero_de_nombre(avisos))
+    recordar = shlex.join([str(python), "-I", "-S", str(RECORDAR), nombre, largo("ponerse-nombre", orden=nombrar).strip()])
+    con_nombre = [*siempre, {"hooks": [{"type": "command", "command": recordar}]}]
     resultado = {
-        "env": {"MANAGENTS_NOMBRE": str(fichero_de_nombre(avisos))},
-        "permissions": {"allow": [f"Bash({orden_de_nombrar(python)} *)"]},
+        "env": {"MANAGENTS_NOMBRE": nombre},
+        "permissions": {"allow": [f"Bash({nombrar} *)"]},
         "hooks": {
-            "SessionStart": siempre,
-            "UserPromptSubmit": siempre,
+            "SessionStart": con_nombre,
+            "UserPromptSubmit": con_nombre,
             "PreToolUse": por_herramienta,
             "PostToolUse": por_herramienta,
             "PostToolUseFailure": por_herramienta,
@@ -93,14 +98,17 @@ def fichero_de_cuota(cache):
     return Path(cache) / "cuota" / "claude-code.json"
 
 
-def preparar(cache, python=sys.executable):
-    """Escribe los ajustes de una sesión que va a abrirse. Devuelve (ajustes, avisos)."""
+def preparar(cache, python=sys.executable, con_nombre=False):
+    """Escribe los ajustes de una sesión que va a abrirse. Devuelve (ajustes, avisos). A la que ya tiene nombre
+    (`con_nombre`) no se le pide que se ponga otro."""
     carpeta = Path(cache) / "vivo"
     carpeta.mkdir(parents=True, exist_ok=True)
     clave = secrets.token_hex(8)
     avisos = carpeta / f"{clave}.jsonl"
     fichero = carpeta / f"{clave}.json"
     avisos.touch()
+    if con_nombre:
+        fichero_de_nombre(avisos).touch()
     fichero.write_text(
         json.dumps(ajustes(avisos, python, linea=LINEA_DE_ESTADO, cuota=fichero_de_cuota(cache))), encoding="utf-8"
     )

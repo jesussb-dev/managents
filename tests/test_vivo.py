@@ -76,9 +76,9 @@ class Ajustes(unittest.TestCase):
                 "Stop", "StopFailure", "Notification",
             },
         )
-        for grupos in ajustes["hooks"].values():
-            (grupo,) = grupos
-            (gancho,) = grupo["hooks"]
+        for suceso, grupos in ajustes["hooks"].items():
+            self.assertEqual(len(grupos), 2 if suceso in ("SessionStart", "UserPromptSubmit") else 1)  # el otro, el del nombre
+            (gancho,) = grupos[0]["hooks"]
             self.assertEqual(gancho["type"], "command")
             self.assertEqual(
                 shlex.split(gancho["command"]),
@@ -133,6 +133,39 @@ class Ajustes(unittest.TestCase):
         self.assertEqual(shlex.split(orden), ["/con espacio/python3", "-I", "-S", str(vivo.NOMBRAR)])
         self.assertEqual(ajustes["permissions"], {"allow": [f"Bash({orden} *)"]})
         self.assertEqual(ajustes["env"], {"MANAGENTS_NOMBRE": "/cache/vivo/a b.nombre"})
+
+    def test_la_sesion_sin_nombre_recibe_con_cada_mensaje_como_ponerselo(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ajustes, avisos = vivo.preparar(Path(tmp) / "ca ché")
+            ganchos = json.loads(ajustes.read_text(encoding="utf-8"))["hooks"]
+            fichero = vivo.fichero_de_nombre(avisos)
+
+            def avisar(suceso, **mas):
+                aviso = json.dumps({"hook_event_name": suceso, "session_id": SESION, **mas})
+                r = subprocess.run(ganchos[suceso][1]["hooks"][0]["command"], shell=True, input=aviso, text=True, capture_output=True, timeout=20)
+                self.assertEqual((r.returncode, r.stderr), (0, ""))
+                return r.stdout
+
+            dicho = json.loads(avisar("UserPromptSubmit", prompt="Arregla la suma"))["hookSpecificOutput"]
+            self.assertEqual(dicho["hookEventName"], "UserPromptSubmit")
+            self.assertIn(f'`{vivo.orden_de_nombrar()} "', dicho["additionalContext"])
+            fichero.write_text("Arreglar la suma", encoding="utf-8")
+            self.assertEqual(avisar("UserPromptSubmit", prompt="Otra cosa"), "")
+            # Al arrancar o compactar sigue con el suyo; con `/clear` es otra conversación y vuelve a hacer falta.
+            for origen in ("startup", "resume", "compact"):
+                self.assertEqual(avisar("SessionStart", source=origen), "")
+                self.assertTrue(fichero.exists())
+            self.assertEqual(avisar("SessionStart", source="clear"), "")
+            self.assertFalse(fichero.exists())
+            self.assertEqual(avisar("SessionStart", source="clear"), "")
+            self.assertIn("nombrar.py", avisar("UserPromptSubmit", prompt="Lo siguiente"))
+
+    def test_a_la_que_ya_tiene_nombre_no_se_le_pide(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, avisos = vivo.preparar(Path(tmp), con_nombre=True)
+            self.assertEqual(vivo.fichero_de_nombre(avisos).read_bytes(), b"")
+            _, avisos = vivo.preparar(Path(tmp))
+            self.assertFalse(vivo.fichero_de_nombre(avisos).exists())
 
     def test_la_orden_de_nombrar_escribe_donde_se_le_dice_y_nunca_estorba(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -831,6 +864,9 @@ class ElVigia(unittest.TestCase):
         self.vigia = vivo.Vigia(self.publicar, reloj=lambda: self.ahora, pausa=0, nombrar=nombrar)
         self.seguir()
         fichero = self.avisos.with_suffix(".nombre")
+        fichero.touch()  # abierta con nombre: no hay ninguno que decir
+        self.vigia.paso()
+        self.assertEqual(dichos, [])
         entorno = {**os.environ, "MANAGENTS_NOMBRE": str(fichero)}
         for nombre in ("Uno", "Uno", "Falla", "Dos"):
             subprocess.run([sys.executable, "-I", "-S", vivo.NOMBRAR, nombre], env=entorno, check=True, timeout=20)

@@ -1,8 +1,1 @@
-## The name of this session
-
-Once you know what the work is about, name this session with this command, as it is and alone in its call:
-
-`{orden} "the name"`
-
-Two to five words that say what is being worked on, with no personal data or secrets. Do it once and do not mention it.
-Repeat it only if the work becomes something else. For a greeting or a one-off question there is no need.
+This session has no name in ManAgents yet. When you are given a task or a question, name it before answering with this command, as it is and alone in its call: `{orden} "the name"`. Two to five words that say what is being worked on, with no personal data or secrets. Do not mention it in your answer and do not repeat it, unless the work becomes something else. If it is only a greeting, do nothing.

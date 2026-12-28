@@ -1,8 +1,1 @@
-## El nombre de esta sesión
-
-Cuando sepas de qué va el trabajo, ponle nombre a esta sesión con esta orden, tal cual y sola en su llamada:
-
-`{orden} "el nombre"`
-
-De 2 a 5 palabras que digan en qué se trabaja, sin datos personales ni secretos. Hazlo una vez y sin comentarlo.
-Repítelo solo si el trabajo pasa a ser otro. Si te saludan o te hacen una pregunta suelta, no hace falta.
+Esta sesión aún no tiene nombre en ManAgents. Cuando te hagan un encargo o una pregunta, antes de contestar ponle uno con esta orden, tal cual y sola en su llamada: `{orden} "el nombre"`. De 2 a 5 palabras que digan en qué se trabaja, sin datos personales ni secretos. No lo comentes en tu respuesta y no lo repitas, salvo que el trabajo pase a ser otro. Si es solo un saludo, no hagas nada.

@@ -1131,7 +1131,12 @@ function filaDeAgente(agente) {
         clase: `${BOTON} justify-self-start disabled:cursor-wait disabled:opacity-50`, type: 'button', disabled: ocupado,
         'data-foco': `reintentar-${agente.id}`,
         on: { click: () => reintentarFusion(agente) },
-      }, t('Volver a intentarlo'))),
+      }, t('Volver a intentarlo')),
+      fusionEnCurso(agente.fusion) && !agente.fusion.dejando && h('button', {
+        clase: `${BOTON} justify-self-start disabled:cursor-wait disabled:opacity-50`, type: 'button', disabled: ocupado,
+        'data-foco': `dejar-${agente.id}`, title: t('ManAgents ya no lo fusionará. Su rama y su PR, si la tiene, se quedan'),
+        on: { click: () => accionarAgente(agente, 'dejar') },
+      }, t('Dejar de fusionar'))),
     h('div', { clase: 'mt-3 grid grid-cols-2 gap-2' }, acciones),
     estado.borrandoAgente === agente.id && confirmarBorrado({
       clase: 'mt-3',
@@ -1353,9 +1358,10 @@ async function accionarAgente(agente, accion) {
       parar: t('Sesión parada. Su conversación y su rama se conservan.'),
       conservar: t('Informe y registro conservados en {conservado}.', { conservado: datos.conservado }),
       borrar: t('Agente borrado: su sesión, su worktree y su conversación.'),
+      dejar: t('ManAgents deja de fusionarlo. Su rama y su PR, si la tiene, se quedan.'),
     }[accion]);
     // Conservar y borrar cambian los informes guardados y el informe que abre cada tarea.
-    if (accion !== 'parar' && estado.elegido === proyecto) cargar().catch(fallo);
+    if (['conservar', 'borrar'].includes(accion) && estado.elegido === proyecto) cargar().catch(fallo);
   } catch (error) {
     fallo(error);
   } finally {

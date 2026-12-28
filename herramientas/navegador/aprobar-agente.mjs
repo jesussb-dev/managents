@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { conectar } from './cdp.mjs';
 
 // Aprobar el trabajo de un agente: la confirmación, que no se fusione hasta que pase la CI, que diga por qué si no pasa,
-// volver a intentarlo sin aprobarlo otra vez, y lo que queda hecho al fusionarse. Con el agente simulado de la
+// dejarla, volver a intentarlo sin aprobarlo otra vez, y lo que queda hecho al fusionarse. Con el agente simulado de la
 // demostración y un GitHub de mentira en una carpeta que no exista:
 //   LC_ALL=es_ES.UTF-8 MANAGENTS_DEMO_GITHUB=<carpeta>/github python3 demo-con-agente.py > <carpeta>/demo.log
 // Uso: node aprobar-agente.mjs <carpeta> [puerto de Chrome]
@@ -67,6 +67,15 @@ await c.captura(`${SALIDA}/aprobar-3-espera.png`);
 const antes = git('rev-parse', 'main');
 await c.dormir(3000);
 comprobar(git('rev-parse', 'main') === antes, 'sin la CI en verde no se fusiona');
+
+// 3b. Se deja, y se vuelve a intentar con la misma PR
+await pulsar(`dejar-${id}`);
+await c.hasta(`${dice(TARJETA)}.includes('No se ha fusionado PR n.º 7 Lo has dejado: ManAgents ya no lo fusiona.')`, 10000, 'que se ha dejado');
+comprobar(await c.evaluar(`!${TARJETA}.querySelector('[data-foco="dejar-${id}"]') && !!${TARJETA}.querySelector('[data-foco="reintentar-${id}"]')`), 'dejada, ya no se puede dejar pero sí volver a intentar');
+await c.captura(`${SALIDA}/aprobar-3b-dejada.png`);
+await pulsar(`reintentar-${id}`);
+await c.hasta(`${dice(TARJETA)}.includes('PR n.º 7 Falta: Pruebas.') && !!${TARJETA}.querySelector('[data-foco="dejar-${id}"]')`, 20000, 'a la espera de la CI otra vez');
+await c.captura(`${SALIDA}/aprobar-3c-otra-vez.png`);
 
 // 4. La CI falla
 ci('mal');

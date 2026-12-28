@@ -217,6 +217,7 @@ impl Panel {
                     panel.avisar(&match que {
                         "adjuntar" => t("Sesión abierta en una terminal."),
                         "fusionar" => t("Aprobado. Te aviso cuando se fusione, o si no se puede."),
+                        "dejar" => t("ManAgents deja de fusionarlo. Su rama y su PR, si la tiene, se quedan."),
                         "parar" => t("Sesión parada. Su conversación y su rama se conservan."),
                         "conservar" => {
                             let donde = conservado.unwrap_or_default();

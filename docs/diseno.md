@@ -414,9 +414,17 @@ y «Volver a intentarlo» sigue con la misma PR sin aprobarla de nuevo.
 - **Por qué remoto.** `origin` si va a GitHub; si no, el elegido con `gh repo set-default`, o el único que haya de GitHub
   cuando no hay `origin`. Con varios repos y ninguno elegido, no se fusiona y se pide elegir.
 - **Lo que tarda.** El estado se guarda en `fusiones/`, en la carpeta de datos: con ManAgents cerrado no avanza, y al
-  abrirlo sigue por donde iba. Un corte de red se reintenta sin avisar. A la hora sin acabar, se para y se dice.
+  abrirlo sigue por donde iba. A la hora sin acabar, se para y se dice. Un corte de red se reintenta sin avisar, y cualquier
+  otro fallo que no se esperaba también, diciéndolo en la tarjeta; si pasa una hora seguida sin que nada salga, se para con lo
+  que dijera la última orden. Solo cuenta el tiempo en que se estaba intentando: ni con el equipo suspendido ni con ManAgents
+  cerrado. Tampoco se espera más de una hora a que GitHub ponga la PR al día.
   Corte es solo lo que se arregla solo (sin conexión, 408, 429 o 5xx); si falta permiso (403) o falla el certificado, se para con
-  lo que diga git. Se le pide en inglés: traducido no se reconocería.
+  lo que diga git. Se le pide en inglés: traducido no se reconocería. Y sin preguntar nada: `ssh` lo haría en la terminal desde
+  la que se abrió ManAgents, y esperar una respuesta que nadie ve pasaría por un corte.
+- **Dejarla.** «Dejar de fusionar», en la tarjeta, vale en cualquier momento, también sin red, y permite borrar el agente o el
+  proyecto. Si hay una orden en marcha se espera a que acabe y no se empieza ninguna más. La rama y la PR se quedan. Si ya se
+  le había pedido a GitHub que fusionara, puede que entre igual, y se dice. «Volver a intentarlo» sigue con la misma PR.
+- **Quién la lleva.** Con dos ManAgents abiertos, uno solo a la vez.
 - **Al fusionarse.** Hace `git fetch`, conserva el informe y marca la tarea, y solo entonces se da por fusionado: la web y la
   aplicación releen las notas una vez, al verlo. Si se cierra ManAgents entre medias, lo termina al volver a abrirlo. La
   carpeta de la persona no se toca. No borra la rama ni el agente.

@@ -95,14 +95,20 @@ def con_github(repo):
     `espera` (al empezar), `mal` o `bien`."""
     remoto = GITHUB / "github.com" / "yo" / "faro.git"
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remoto)], check=True)
+    # La dirección tiene que ser la de GitHub: una carpeta, aunque lo lleve en el nombre, no cuenta como tal. Quien hace de
+    # `ssh` ejecuta aquí lo que git le pide al servidor, que es lo último que recibe.
+    ssh = GITHUB / "bin" / "ssh"
+    ssh.parent.mkdir()
+    ssh.write_text(f'#!/bin/sh\ncd {shlex.quote(str(remoto.parent.parent))} || exit 1\nfor pedido; do :; done\nexec sh -c "$pedido"\n', encoding="utf-8")
+    ssh.chmod(0o755)
     flujo = repo / ".github" / "workflows" / "ci.yml"
     flujo.parent.mkdir(parents=True)
     flujo.write_text("on: pull_request\n", encoding="utf-8")
-    for orden in (["add", "."], ["commit", "-q", "-m", "CI"], ["remote", "add", "origin", str(remoto)], ["push", "-q", "origin", "main"]):
+    for orden in (["add", "."], ["commit", "-q", "-m", "CI"], ["config", "core.sshCommand", shlex.quote(str(ssh))],
+                  ["remote", "add", "origin", "git@github.com:yo/faro.git"], ["push", "-q", "origin", "main"]):
         subprocess.run(["git", "-C", str(repo), *orden], check=True)
     (GITHUB / "ci").write_text("espera", encoding="utf-8")
     gh = GITHUB / "bin" / "gh"
-    gh.parent.mkdir()
     gh.write_text(f'#!/bin/sh\nexec {shlex.join([sys.executable, str(Path(__file__).resolve())])} gh "$@"\n', encoding="utf-8")
     gh.chmod(0o755)
     os.environ["PATH"] = f"{gh.parent}:{os.environ['PATH']}"

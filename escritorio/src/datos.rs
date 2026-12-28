@@ -344,6 +344,9 @@ pub struct Fusion {
     /// Las comprobaciones que faltan.
     #[serde(default)]
     pub esperando: Vec<String>,
+    /// La persona ha pedido dejarla y falta que acabe lo que estaba en marcha.
+    #[serde(default)]
+    pub dejando: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

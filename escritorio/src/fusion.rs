@@ -14,6 +14,11 @@ impl Fusion {
         matches!(self.paso.as_str(), "subiendo" | "pruebas" | "fusionando")
     }
 
+    /// Aún se puede decir que no siga.
+    pub fn se_puede_dejar(&self) -> bool {
+        self.en_curso() && !self.dejando
+    }
+
     pub fn fallida(&self) -> bool {
         self.paso == "fallida"
     }
@@ -98,6 +103,7 @@ mod pruebas {
             motivo: None,
             aviso: None,
             esperando: vec![],
+            dejando: false,
         };
         assert!(detalles(&fusion("pruebas")).is_empty());
         let esperando =
@@ -108,6 +114,8 @@ mod pruebas {
             [("subiendo", true), ("pruebas", true), ("fusionando", true), ("fusionada", false), ("fallida", false)]
         {
             assert_eq!(fusion(cual).en_curso(), en_curso, "{cual}");
+            assert_eq!(fusion(cual).se_puede_dejar(), en_curso, "{cual}");
+            assert!(!Fusion { dejando: true, ..fusion(cual) }.se_puede_dejar(), "{cual}");
             assert_ne!(paso(cual).0, "No se sabe", "{cual}");
         }
     }

@@ -817,7 +817,7 @@ class Panel:
                 avisos.append(t("Servicio «{servicio}»: {detalle}", servicio=servicio["nombre"], detalle=servicio["detalle"]))
         try:
             for una in self.fusiones.de_proyecto(proyecto.nombre, proyecto.ruta):
-                impedimentos.append(t("Se está fusionando el trabajo de un agente: «{tarea}». Espera a que acabe.", tarea=self._titulo_de_fusion(una)))
+                impedimentos.append(t("Se está fusionando el trabajo de un agente: «{tarea}». Espera a que acabe, o pulsa «Dejar de fusionar».", tarea=self._titulo_de_fusion(una)))
         except OSError as error:
             impedimentos.append(t("No se sabe si se está fusionando algo suyo: {error}", error=error.strerror or error))
         return impedimentos, avisos
@@ -1168,8 +1168,8 @@ class Panel:
     @_usa_la_carpeta
     def actuar_sobre_agente(self, nombre, identificador, accion, commit=None, fuera=False, texto=""):
         """`texto`: con «nombrar», el nombre."""
-        if accion not in ("parar", "adjuntar", "conservar", "borrar", "fusionar", "nombrar"):
-            raise Fallo(400, t("La acción debe ser «lanzar», «parar», «adjuntar», «conservar», «fusionar», «nombrar» o «borrar»."))
+        if accion not in ("parar", "adjuntar", "conservar", "borrar", "fusionar", "dejar", "nombrar"):
+            raise Fallo(400, t("La acción debe ser «lanzar», «parar», «adjuntar», «conservar», «fusionar», «dejar», «nombrar» o «borrar»."))
         proyecto = self._buscar(nombre)
         agente = self._agente(proyecto, identificador)
         if accion == "conservar":
@@ -1178,6 +1178,8 @@ class Panel:
             return self._borrar_agente(proyecto, agente)
         if accion == "fusionar":
             return self._aprobar(proyecto, agente, commit)
+        if accion == "dejar":
+            return self._dejar_de_fusionar(proyecto, agente)
         if accion == "nombrar":
             return self._nombrar_agente(proyecto, agente, texto)
         herramienta = self._de_agentes(agente["herramienta"])
@@ -1286,7 +1288,7 @@ class Panel:
         if agente["estado"] == "trabajando":
             raise Fallo(409, t("El agente sigue trabajando: páralo antes de borrarlo."))
         if self.fusiones.en_curso(agente["id"]):
-            raise Fallo(409, t("Su trabajo se está fusionando: espera a que acabe para borrarlo."))
+            raise Fallo(409, t("Su trabajo se está fusionando: para borrarlo, espera a que acabe o pulsa «Dejar de fusionar»."))
         if self._pestana_de(agente):
             raise Fallo(409, t("Su sesión está abierta en una pestaña: ciérrala antes de borrarlo."))
         herramienta = self._de_agentes(agente["herramienta"])
@@ -1534,6 +1536,15 @@ class Panel:
             self.fusiones.empezar(agente["id"], proyecto.nombre, proyecto.ruta, rama.nombre, rama.base, commit, situacion)
         except fusion.YaEnMarcha:
             raise Fallo(409, t("Su trabajo ya está aprobado.")) from None
+        except OSError as error:
+            raise Fallo(500, t("No se pudo guardar: {error}", error=error.strerror or error)) from error
+        return {"agentes": self._como_quedan(proyecto)}
+
+    def _dejar_de_fusionar(self, proyecto, agente):
+        try:
+            self.fusiones.dejar(agente["id"])
+        except fusion.NoEstaEnCurso:
+            raise Fallo(409, t("Su trabajo ya no se está fusionando.")) from None
         except OSError as error:
             raise Fallo(500, t("No se pudo guardar: {error}", error=error.strerror or error)) from error
         return {"agentes": self._como_quedan(proyecto)}

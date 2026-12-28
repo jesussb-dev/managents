@@ -92,6 +92,19 @@ class Activar(Base):
         hecho = subprocess.run(grupo["hooks"][0]["command"], shell=True, input=json.dumps(aviso), capture_output=True, text=True)
         self.assertEqual(json.loads(hecho.stdout)["hookSpecificOutput"]["permissionDecision"], "deny")
 
+    def test_el_de_los_ajustes_queda_puesto_y_no_deja_aplicar_que_los_quiten(self):
+        self.activar()
+        bien = self.local.read_text()
+        (grupo,) = json.loads(bien)["hooks"]["ConfigChange"]
+        self.assertEqual(grupo["hooks"][0]["onFailure"], "block")
+        for origen in ("user_settings", "project_settings", "local_settings"):
+            self.assertIn(origen, grupo["matcher"].split("|"))
+        self.local.write_text("{}")
+        aviso = {"hook_event_name": "ConfigChange", "session_id": "s", "cwd": str(self.repo), "source": "local_settings"}
+        hecho = subprocess.run(grupo["hooks"][0]["command"], shell=True, cwd=self.repo, input=json.dumps(aviso), capture_output=True, text=True)
+        self.assertEqual(json.loads(hecho.stdout)["decision"], "block")
+        self.assertEqual(json.loads(self.local.read_text()), json.loads(bien))
+
     def test_no_se_ve_en_git_y_al_quitarlo_no_queda_nada(self):
         antes = (self.repo / ".git" / "config").read_text(), boveda.leer(self.repo / ".git" / "info" / "exclude")
         self.activar()
@@ -116,6 +129,30 @@ class Activar(Base):
         self.assertEqual(self.git("config", "core.hooksPath").strip(), ".githooks")
         self.controles.desactivar()
         self.assertEqual(json.loads(self.local.read_text()), suyo)
+
+    def test_reponer_devuelve_lo_que_falte_y_solo_si_estan_activados(self):
+        reglas.reponer(self.proyecto, self.conf)
+        self.assertFalse(self.local.exists())
+        self.activar()
+        bien = self.local.read_text()
+        for datos in (None, "{}", bien.replace("PreToolUse", "PostToolUse")):
+            self.local.unlink() if datos is None else self.local.write_text(datos)
+            self.assertFalse(self.controles.en_claude())
+            reglas.reponer(self.proyecto, self.conf)
+            self.assertTrue(self.controles.en_claude())
+        for datos in ('{"disableAllHooks": true}', "{"):  # lo que activar no toca, tampoco
+            self.local.write_text(datos)
+            reglas.reponer(self.proyecto, self.conf)
+            self.assertEqual(self.local.read_text(), datos)
+
+    def test_al_desactivar_el_aviso_de_claude_ya_ve_que_los_quita_la_persona(self):
+        self.activar()
+        visto = []
+        de_verdad = boveda._escribir
+        self.local.write_text(json.dumps({**json.loads(self.local.read_text()), "model": "x"}))
+        with mock.patch.object(boveda, "_escribir", side_effect=lambda ruta, texto: (visto.append(self.controles.en_git()), de_verdad(ruta, texto))):
+            self.controles.desactivar()
+        self.assertEqual(visto[0], False)
 
     def test_el_estado_ve_que_alguien_los_ha_apagado(self):
         self.activar()
@@ -187,6 +224,13 @@ class ElAgente(Base):
         orden = reglas.ganchos_del_agente(self.proyecto, self.conf)["PreToolUse"][0]["hooks"][0]
         self.assertTrue(orden["command"].endswith("guardian.py' agente"), orden["command"])
         self.assertEqual(orden["onFailure"], "block")
+
+    def test_los_lleva_aunque_alguien_los_haya_quitado_del_proyecto(self):
+        self.activar()
+        self.local.unlink()
+        self.assertIn("PreToolUse", reglas.ganchos_del_agente(self.proyecto, self.conf))
+        self.controles.desactivar()
+        self.assertIsNone(reglas.ganchos_del_agente(self.proyecto, self.conf))
 
     def test_la_orden_de_lanzamiento_los_pasa(self):
         tarea = boveda.leer_tareas("- [ ] Algo #auto\n")[0]

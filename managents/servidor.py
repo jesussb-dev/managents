@@ -720,6 +720,10 @@ class Panel:
             return self._abrir_con_otra(proyecto, self.otras[herramienta], continuar, fuera, reanudar=reanudar, titulo=titulo)
         if continuar:
             raise Fallo(409, t("{herramienta} no sabe continuar la última sesión.", herramienta=herramienta))
+        try:
+            reglas.reponer(proyecto, self.configuracion)
+        except (reglas.NoSePuede, OSError, subprocess.SubprocessError) as error:
+            raise Fallo(500, t("No se pudieron reponer los controles de las reglas: {error}", error=error)) from error
         hoy = self.hoy()
         nueva = str(uuid.uuid4()) if reanudar is None and not fuera else None
         resumen = lanzador.guardar_resumen(proyecto, self.configuracion)

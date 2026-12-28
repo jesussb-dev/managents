@@ -14,6 +14,7 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
 from managents import agentes, boveda, config, informe, servicios, vivo
 from managents.herramientas import FalloDeHerramienta
@@ -312,6 +313,41 @@ class Lanzar(Base):
              ["git", "-C", str(self.repo), "branch", "-D", RAMA]],
         )
         self.assertEqual(list(self.carpeta.iterdir()), [])
+
+
+    def test_tambien_si_systemd_falta_o_no_contesta_o_falla_algo_antes(self):
+        deshecho = [["git", "-C", str(self.repo), "worktree", "remove", "--force", str(self.worktree)], ["git", "-C", str(self.repo), "branch", "-D", RAMA]]
+        for respuesta in (FileNotFoundError(2, "No existe"), servicios.Resultado(None, "", "")):
+            with self.subTest(respuesta):
+                self.maquina.ordenes.clear()
+                self.maquina.responder(["systemd-run"], respuesta)
+                with self.assertRaises(FalloDeHerramienta):
+                    self.lanzar()
+                self.assertEqual([o for o in (p["orden"] for p in self.maquina.ordenes) if o in deshecho], deshecho)
+                self.assertEqual(list(self.carpeta.iterdir()), [])
+                # Que no contestara no quiere decir que no arrancara: antes de quitarle la carpeta, se para.
+                (parada,) = self.lanzadas("systemctl", "--user", "kill")
+                self.assertLess([p["orden"] for p in self.maquina.ordenes].index(parada), [p["orden"] for p in self.maquina.ordenes].index(deshecho[0]))
+        self.maquina.ordenes.clear()
+        with mock.patch.object(oa, "configuracion_del_agente", side_effect=OSError("disco lleno")), self.assertRaises(OSError):
+            self.lanzar()
+        self.assertEqual([o for o in (p["orden"] for p in self.maquina.ordenes) if o in deshecho], deshecho)
+
+    def test_si_git_se_corta_creando_el_worktree_no_deja_restos_ni_pierde_una_rama_de_antes(self):
+        self.maquina.responder(["git", "-C", str(self.repo), "worktree", "add"], servicios.Resultado(None, "", ""))
+        with self.assertRaisesRegex(FalloDeHerramienta, "no ha contestado a tiempo"):
+            self.lanzar()
+        self.assertEqual(
+            self.lanzadas("git", "-C", str(self.repo), "worktree", "remove") + self.lanzadas("git", "-C", str(self.repo), "branch"),
+            [["git", "-C", str(self.repo), "worktree", "remove", "--force", str(self.worktree)], ["git", "-C", str(self.repo), "branch", "-d", RAMA]],
+        )
+
+    def test_si_quitar_el_worktree_falla_se_sigue_con_lo_demas(self):
+        self.maquina.responder(["systemd-run"], servicios.Resultado(1, "", "no"))
+        self.maquina.responder(["git", "-C", str(self.repo), "worktree", "remove"], servicios.Resultado(None, "", ""))
+        with self.assertRaisesRegex(FalloDeHerramienta, "No se pudo arrancar su unidad de systemd: no"):
+            self.lanzar()
+        self.assertEqual(self.lanzadas("git", "-C", str(self.repo), "branch"), [["git", "-C", str(self.repo), "branch", "-D", RAMA]])
 
 
 class Lista(Base):

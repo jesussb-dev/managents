@@ -613,6 +613,29 @@ class Lanzar(Base):
         self.assertIn("tope", str(error.exception))
         self.assertEqual([paso["orden"] for paso in self.maquina.lanzadas(["claude", "stop"])], [["claude", "stop", ID]])
 
+    def test_tampoco_sigue_si_systemd_falta_o_no_contesta(self):
+        for respuesta in (FileNotFoundError(2, "No existe"), servicios.Resultado(None, "", "")):
+            with self.subTest(respuesta):
+                self.maquina.ordenes.clear()
+                self.maquina.responder(["systemd-run"], respuesta)
+                with self.assertRaisesRegex(agentes.Fallo, "así que el agente se ha parado"):
+                    self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
+                self.assertEqual(len(self.maquina.lanzadas(["claude", "stop", ID])), 1)
+
+    def test_si_tampoco_se_deja_parar_se_insiste_y_se_dice_que_sigue(self):
+        self.maquina.responder(["systemd-run"], servicios.Resultado(1, "", "no\n"))
+        self.maquina.responder(["claude", "stop"], [servicios.Resultado(1, "", "ocupado\n"), servicios.Resultado(0, "", "")])
+        with self.assertRaisesRegex(agentes.Fallo, "así que el agente se ha parado"):
+            self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
+        self.maquina.responder(["claude", "stop"], servicios.Resultado(1, "", "ocupado\n"))
+        with self.assertRaisesRegex(agentes.Fallo, f"SIGUE TRABAJANDO sin tope.*claude stop {ID}"):
+            self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
+
+    def test_nadie_le_apaga_los_controles_desde_los_ajustes_del_proyecto(self):
+        self.assertNotIn("disableAllHooks", json.loads(self.ajustes().read_text(encoding="utf-8")))
+        with mock.patch.object(agentes.reglas, "ganchos_del_agente", return_value=reglas.ganchos(self.configuracion, "agente")):
+            self.assertIs(json.loads(self.ajustes().read_text(encoding="utf-8"))["disableAllHooks"], False)
+
     def test_si_claude_no_dice_que_sesion_abrio_es_un_fallo(self):
         self.maquina.responder(["claude", "--bg"], servicios.Resultado(0, "algo inesperado\n", ""))
         with self.assertRaises(agentes.Fallo):

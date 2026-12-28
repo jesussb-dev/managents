@@ -141,6 +141,8 @@ y la rama en el mismo sitio que los de Claude Code. Las reglas, el informe y el 
 
 ### Tope, parada y final
 
+- Si algo falla entre crear su worktree y arrancar la unidad, se deshace todo. Que `systemd-run` no conteste a tiempo no quiere decir
+  que no arrancara: antes de quitarle la carpeta se para la unidad.
 - El tope va en la unidad (`RuntimeMaxSec`). OpenCode no se detiene con SIGTERM, así que a los 5 segundos
   systemd mata todo su grupo de procesos.
 - «Parar» envía SIGKILL directamente. Con `systemctl stop`, el final no se distinguiría del tope.

@@ -552,8 +552,132 @@ class LosControles(ConSkills):
         enlace.symlink_to(self.skills / "git-github")
         self.assertEqual(self.bash(f"rm {enlace}/reglas.json")[0], "ask")
 
+    def con_controles(self):
+        for ruta in (".claude/settings.local.json", ".git/config", "sub/a.txt", ".claude/worktrees/x/a.txt", "otro/.claude/settings.json"):
+            (self.repo / ruta).parent.mkdir(parents=True, exist_ok=True)
+            (self.repo / ruta).write_text("{}")
+
+    def test_no_se_cambian_desde_otra_carpeta_ni_con_la_carpeta_entera(self):
+        self.con_controles()
+        for orden in (
+            "cd .claude && echo x > settings.local.json", "cd .claude && rm settings.local.json", "cd sub; cd ../.claude; rm settings.local.json",
+            "(cd sub && ls) && rm .claude/settings.local.json", "pushd .claude && rm settings.local.json", "bash -c 'cd .claude && rm settings.local.json'",
+            "cd sub && rm -rf ../.claude", "rm -rf .claude", "rm -rf .claude/", "rm -rf ./.claude", f"rm -rf {self.repo}", "rm .claude/*", "rm .claude/settings*",
+            "mv .claude x", "mv ./.claude ./x", "mv .claude/settings.local.json x", "cp /tmp/settings.local.json .claude/", "cp -t .claude /tmp/settings.local.json",
+            "cp --target-directory=.claude /tmp/settings.local.json", "install -m 644 /tmp/config .git", "cp -r otro/.claude .", "cp -r otro/. .", "cp -rT otro/.claude .claude",
+            "rsync -a otro/ ./", "rsync -a --delete sub/ .claude/", "ln -sf /tmp/settings.local.json .claude/", "find .claude/settings.local.json -delete",
+            "find .claude -type f -delete", "find . -name 'settings*' -exec rm {} +", "find . -name .claude -exec rm -rf {} +", "chmod -R 000 .claude",
+            f"rm -rf {self.propia}", f"rm -rf {self.skills}/git-github", f"cd {self.propia} && rm guardian.py", "dd if=/dev/null of=.claude/settings.local.json",
+        ):
+            for modo, esperado in (("claude", "ask"), ("agente", "deny")):
+                with self.subTest(orden, modo=modo):
+                    self.assertEqual(self.bash(orden, modo=modo)[0], esperado)
+
+    def test_lo_que_no_los_toca_pasa_tambien_en_el_agente(self):
+        self.con_controles()
+        (self.raiz / "lejos/.git").mkdir(parents=True)
+        for orden in (
+            "cd .claude && ls", "cat .claude/settings.local.json", "find . -name '*.pyc' -delete", "find . -name __pycache__ -exec rm -rf {} +",
+            "find .claude -name '*.md' -exec cat {} +", "find . -type f -exec grep x {} +", "rm -rf sub", "rm -rf .claude/worktrees/x", "mv sub sub2", "cp -r sub otro",
+            "cp a.txt .", "cp -r sub .", "cp notas.md .claude/", "rsync -a sub/ copia/", f"rm -rf {self.raiz}/lejos", f"rm -rf {self.raiz}/lejos/.git", "mkdir -p .claude/worktrees/y",
+            "(cd .claude && ls); rm config", 'D=$(mktemp -d); cd "$D" && git init -q .; cd - && rm -rf "$D"', "cd .claude && for d in *; do ls $d; done", "cp -r . /tmp/copia", "git add .", "python3 -m unittest discover -s tests -t .", "tar czf /tmp/x.tgz .",
+        ):
+            with self.subTest(orden):
+                self.assertEqual(self.bash(orden, modo="agente"), (None, ""))
+
     def test_una_pregunta_no_tapa_un_rechazo_que_viene_despues(self):
         self.assertEqual(self.bash("rm .claude/settings.json; gh pr merge 3")[0], "deny")
+
+
+class SiCambianLosAjustes(ConSkills):
+    """Claude Code relee sus ajustes a media sesión y, si ya no están los ganchos, deja de llamar al guardián. Con su suceso
+    `ConfigChange` se le dice que no los aplique. Visto con el real, 2.1.358."""
+
+    def setUp(self):
+        super().setUp()
+        self.casa = self.raiz / "casa"
+        self.local, self.del_repo = (self.repo / ".claude" / n for n in ("settings.local.json", "settings.json"))
+        self.guion = self.propia / "guardian.py"
+        self.ganchos = {"PreToolUse": [{"hooks": [{"type": "command", "command": f"python3 {self.guion} claude"}]}]}
+        ajustes = json.loads((self.propia / "ajustes.json").read_text())
+        (self.propia / "ajustes.json").write_text(json.dumps({**ajustes, "ganchos": self.ganchos}))
+        limpio = {k: v for k, v in os.environ.items() if not k.startswith(("GIT_", "CLAUDE"))}
+        entorno = mock.patch.dict(os.environ, {**limpio, "HOME": str(self.casa), "CLAUDE_PROJECT_DIR": str(self.repo)}, clear=True)
+        entorno.start()
+        self.addCleanup(entorno.stop)
+        subprocess.run(["git", "init", "-q", str(self.repo)], check=True)
+        self.git("hook.managents.command", f"python3 {self.guion} git")
+        self.suyo = {"permissions": {"allow": ["Bash(ls)"]}, "hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "mio"}]}]}}
+        self.bien = {**self.suyo, "hooks": {"PreToolUse": [*self.suyo["hooks"]["PreToolUse"], *self.ganchos["PreToolUse"]]}}
+        self.local.parent.mkdir()
+        self.poner(self.bien)
+
+    def git(self, *orden):
+        subprocess.run(["git", "config", "--local", *orden], cwd=self.repo, check=True)
+
+    def poner(self, datos, donde=None):
+        donde = donde or self.local
+        donde.parent.mkdir(parents=True, exist_ok=True)
+        donde.write_text(datos if isinstance(datos, str) else json.dumps(datos))
+
+    def cambia(self, origen="local_settings", modo="claude"):
+        aviso = {"hook_event_name": "ConfigChange", "session_id": SESION, "cwd": str(self.repo), "source": origen}
+        salida = io.StringIO()
+        self.assertEqual(guardian.main([modo], io.StringIO(json.dumps(aviso)), salida, self.propia), 0)
+        return bool(salida.getvalue()) and json.loads(salida.getvalue())["decision"] == "block"
+
+    def test_un_cambio_que_no_los_quita_se_aplica(self):
+        for origen in ("local_settings", "project_settings", "user_settings"):
+            self.assertFalse(self.cambia(origen), origen)
+        self.assertEqual(json.loads(self.local.read_text()), self.bien)
+
+    def test_quitarlos_no_se_aplica_y_vuelven_con_lo_demas_que_hubiera(self):
+        for como, datos, queda in (
+            ("sin los suyos", self.suyo, self.bien), ("vacío", {}, {"hooks": self.ganchos}),
+            ("apagados", {**self.bien, "disableAllHooks": True}, self.bien),
+            ("cambiados", {"hooks": {"PreToolUse": [{"matcher": "Nada", **self.ganchos["PreToolUse"][0]}]}}, {"hooks": self.ganchos}),
+        ):
+            with self.subTest(como):
+                self.poner(datos)
+                self.assertTrue(self.cambia())
+                self.assertEqual(json.loads(self.local.read_text()), queda)
+                self.assertFalse(self.cambia(), "lo que se acaba de reponer sí se aplica")
+
+    def test_tambien_si_desaparece_la_carpeta(self):
+        shutil.rmtree(self.local.parent)
+        self.assertTrue(self.cambia())
+        self.assertEqual(json.loads(self.local.read_text()), {"hooks": self.ganchos})
+
+    def test_unos_que_no_se_entienden_no_se_aplican_ni_se_pisan(self):
+        for texto in ("{", "[]", '{"hooks": 3}'):
+            with self.subTest(texto):
+                self.poner(texto)
+                self.assertTrue(self.cambia())
+                self.assertEqual(self.local.read_text(), texto)
+
+    def test_apagarlos_desde_otros_ajustes_tampoco(self):
+        for origen, donde in (("project_settings", self.del_repo), ("user_settings", self.casa / ".claude" / "settings.json")):
+            with self.subTest(origen):
+                self.poner({"disableAllHooks": True}, donde)
+                self.assertTrue(self.cambia(origen))
+                self.poner({**self.bien, "disableAllHooks": False})  # los locales mandan sobre esos
+                self.assertFalse(self.cambia(origen))
+                self.poner(self.bien)
+                donde.unlink()
+
+    def test_si_la_persona_los_ha_quitado_se_aplica(self):
+        self.git("--remove-section", "hook.managents")
+        self.poner(self.suyo)
+        self.assertFalse(self.cambia())
+        self.assertEqual(json.loads(self.local.read_text()), self.suyo)
+
+    def test_en_el_agente_no_se_aplica_ninguno(self):
+        self.assertTrue(self.cambia("project_settings", modo="agente"))
+        self.assertEqual(json.loads(self.local.read_text()), self.bien)
+
+    def test_si_el_guardian_falla_no_se_aplica(self):
+        (self.propia / "ajustes.json").write_text("{")
+        self.assertTrue(self.cambia())
 
 
 class LasComprobaciones(ConSkills):
@@ -562,6 +686,16 @@ class LasComprobaciones(ConSkills):
 
     def git(self, *orden, carpeta=None):
         subprocess.run(["git", "-c", "user.name=p", "-c", "user.email=p@example.invalid", *orden], cwd=carpeta or self.repo, check=True, capture_output=True)
+
+    def test_se_mira_en_la_carpeta_a_la_que_va_la_orden(self):
+        vistas = []
+        regla = {**FUSION, "id": "mira", "patron": "^npx ", "comprobacion": "npx_sin_dependencia", "salta": ["npx a"], "no_salta": ["b"]}
+        with mock.patch.dict(guardian.COMPROBACIONES, {"npx_sin_dependencia": lambda orden, carpeta: vistas.append(carpeta)}):
+            reglas = guardian.Reglas({}, [guardian.Regla("x", regla)])
+            suyo = guardian.Guardian(reglas, self.memoria, self.skills, self.propia, "claude")
+            for linea in ("npx a", "cd sub && npx a", "(cd sub && ls); npx a", "bash -c 'cd sub'; npx a", "(cd sub; npx a)"):
+                suyo.antes({"tool_name": "Bash", "tool_input": {"command": linea}, "cwd": "/r"})
+        self.assertEqual(vistas, ["/r", "/r/sub", "/r", "/r", "/r/sub"])
 
     def test_un_worktree_con_ficheros_ignorados(self):
         self.git("init", "-q")

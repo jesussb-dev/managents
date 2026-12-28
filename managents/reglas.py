@@ -24,7 +24,7 @@ from managents.idioma import marca, t
 GUION = Path(guardian.__file__)
 VERSION_MINIMA = (2, 1, 295)  # de Claude Code: la primera con `onFailure`
 ESPERA_DE_GANCHO = 60  # segundos; al pasarse, la acción se rechaza
-_AJUSTES = ".claude/settings.local.json"
+_AJUSTES = guardian.AJUSTES_LOCALES
 _APUNTE = "# ManAgents: los controles de las reglas son de este equipo"
 
 
@@ -54,7 +54,7 @@ def instalar(configuracion):
     """Copia el guardián y le dice dónde están las skills. Se repite sin daño."""
     donde = carpeta(configuracion)
     donde.mkdir(parents=True, exist_ok=True)
-    datos = {"skills": str(skills(configuracion)), "idioma": idioma.actual()}
+    datos = {"skills": str(skills(configuracion)), "idioma": idioma.actual(), "ganchos": ganchos(configuracion)}
     boveda._escribir(donde / "ajustes.json", json.dumps(datos, ensure_ascii=False))
     boveda._escribir(donde / "guardian.py", GUION.read_text(encoding="utf-8"))
 
@@ -74,23 +74,13 @@ def ganchos(configuracion, modo="claude"):
         "PostToolUse": [{"matcher": "Skill|Read", "hooks": [orden]}],
         "UserPromptExpansion": [{"hooks": [orden]}],
         "SessionStart": [{"hooks": [orden]}],
+        # Claude Code relee sus ajustes a media sesión: sin esto, quitarlos del disco bastaría para que dejara de llamarnos.
+        "ConfigChange": [{"matcher": "user_settings|project_settings|local_settings", "hooks": [{**orden, "onFailure": "block"}]}],
     }
 
 
-def _sin_los_nuestros(ajustes, configuracion):
-    """Los mismos ajustes sin nuestros ganchos, reconocidos por la ruta del guardián."""
-    nuestro = str(carpeta(configuracion) / "guardian.py")
-    limpios = {}
-    for suceso, grupos in (ajustes.get("hooks") or {}).items():
-        quedan = []
-        for grupo in grupos:
-            suyos = [g for g in grupo.get("hooks", []) if nuestro not in str(g.get("command"))]
-            if suyos:
-                quedan.append({**grupo, "hooks": suyos})
-        if quedan:
-            limpios[suceso] = quedan
-    resto = {clave: valor for clave, valor in ajustes.items() if clave != "hooks"}
-    return {**resto, "hooks": limpios} if limpios else resto
+def _guion(configuracion):
+    return carpeta(configuracion) / "guardian.py"
 
 
 def _leer_ajustes(ruta):
@@ -138,11 +128,7 @@ class Controles:
 
     def en_claude(self):
         """Si sus ajustes llevan nuestros ganchos tal como se pondrían ahora y nada los apaga."""
-        ajustes = _leer_ajustes(self.ajustes)
-        puestos = ajustes.get("hooks") or {}
-        return not ajustes.get("disableAllHooks") and all(
-            all(grupo in puestos.get(suceso, []) for grupo in grupos) for suceso, grupos in ganchos(self.configuracion).items()
-        )
+        return guardian.lleva_los_nuestros(_leer_ajustes(self.ajustes), ganchos(self.configuracion))
 
     def en_git(self):
         """Lo dice git, no lo que se escribió: así cuenta también si se ha apagado o si ese git no los admite."""
@@ -239,12 +225,9 @@ class Controles:
             raise
 
     def _enganchar_claude(self, ajustes):
-        limpios = _sin_los_nuestros(ajustes, self.configuracion)
-        juntos = dict(limpios.get("hooks") or {})
-        for suceso, grupos in ganchos(self.configuracion).items():
-            juntos[suceso] = [*juntos.get(suceso, []), *grupos]
+        juntos = guardian.con_los_nuestros(ajustes, ganchos(self.configuracion), _guion(self.configuracion))
         self.ajustes.parent.mkdir(exist_ok=True)
-        boveda._escribir(self.ajustes, json.dumps({**limpios, "hooks": juntos}, ensure_ascii=False, indent=2) + "\n")
+        boveda._escribir(self.ajustes, json.dumps(juntos, ensure_ascii=False, indent=2) + "\n")
         if self._git("check-ignore", "-q", _AJUSTES, bien=(0, 1)).codigo == 1:
             exclude = self._exclude()
             exclude.parent.mkdir(exist_ok=True)
@@ -255,14 +238,14 @@ class Controles:
 
     def desactivar(self):
         ajustes = _leer_ajustes(self.ajustes)
-        limpios = _sin_los_nuestros(ajustes, self.configuracion)
+        # Primero en git, que es donde el guardián mira si los quita la persona. 5 y 128: no estaba.
+        self._git("config", "--local", "--remove-section", "hook.managents", bien=(0, 5, 128))
+        limpios = guardian.sin_los_nuestros(ajustes, _guion(self.configuracion))
         if limpios:
             if limpios != ajustes:
                 boveda._escribir(self.ajustes, json.dumps(limpios, ensure_ascii=False, indent=2) + "\n")
         else:
             self.ajustes.unlink(missing_ok=True)
-        # 5 y 128: no estaba.
-        self._git("config", "--local", "--remove-section", "hook.managents", bien=(0, 5, 128))
         self._quitar_puerta()
         exclude = self._exclude()
         texto = boveda.leer(exclude)
@@ -274,10 +257,25 @@ def ganchos_del_agente(proyecto, configuracion):
     """Los ganchos para el agente autónomo, o None si el proyecto no tiene las reglas activadas.
 
     Trabaja en un worktree, donde los ajustes locales del proyecto pueden no estar, y sin nadie delante."""
-    ajustes = _leer_ajustes(Path(proyecto.ruta) / _AJUSTES)
-    if _sin_los_nuestros(ajustes, configuracion) == ajustes:
+    ajustes, guion = _leer_ajustes(Path(proyecto.ruta) / _AJUSTES), _guion(configuracion)
+    # Con uno de los dos basta: si alguien los quitó de los ajustes, siguen en git.
+    if guardian.sin_los_nuestros(ajustes, guion) == ajustes and not guardian.activado(guion, proyecto.ruta):
         return None
     return ganchos(configuracion, "agente")
+
+
+def reponer(proyecto, configuracion):
+    """Antes de abrir una sesión: si el proyecto tiene los controles y en sus ajustes de Claude Code faltan, o son los de una
+    versión anterior, se ponen. Lo que `activar` no toca (apagados a mano, o un JSON roto) se deja, y «Reglas…» lo enseña."""
+    if not Path(proyecto.ruta).is_dir() or not guardian.activado(_guion(configuracion), proyecto.ruta):
+        return
+    controles = Controles(proyecto, configuracion)
+    try:
+        ajustes = _leer_ajustes(controles.ajustes)
+    except NoSePuede:
+        return
+    if not ajustes.get("disableAllHooks") and not controles.en_claude():
+        controles._enganchar_claude(ajustes)
 
 
 # ---------------------------------------------------------------- la orden

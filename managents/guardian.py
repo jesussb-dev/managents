@@ -6,6 +6,7 @@ que dice dónde están las skills y qué se apunta: por eso no importa nada del 
 
 - `claude`: una sesión con una persona delante. Cambiar los propios controles se le pregunta.
 - `agente`: el agente autónomo. Cambiarlos se rechaza.
+  En los dos, si los ajustes cambian a media sesión y dejan de llamar a este guion, Claude Code no los aplica.
 - `git`: el suceso `reference-transaction`, que `--no-verify` no se salta.
 - `subida`: el suceso `pre-push`, solo en los proyectos con la puerta local de fusión.
 
@@ -14,6 +15,7 @@ El diseño, con lo que no garantiza, está en `docs/diseno-reglas.md`.
 """
 
 import fnmatch
+import glob
 import hashlib
 import json
 import os
@@ -124,6 +126,7 @@ class Orden:
             resto = resto[cuantas:]
         self.partes = [self.programa, *resto] if partes else []
         self.texto = " ".join(self.partes)
+        self.dentro = ()  # los subshells en los que va, de fuera adentro: un `cd` de dentro no sale de ellos
 
     def carpeta(self, base):
         """Dónde actúa: la de la sesión, o la que diga `git -C`."""
@@ -151,8 +154,9 @@ def _trozos(linea, seguro):
 class _Pieza:
     """Los trozos de una orden simple, y si es un shell quien lee lo que escribe o lo que se le da."""
 
-    def __init__(self, tras_un_shell=False, arrastra=()):
+    def __init__(self, tras_un_shell=False, arrastra=(), dentro=()):
         self.trozos = []
+        self.dentro = dentro
         self.al_shell = False  # si lo que escribe le llega a un shell
         self.arrastra = list(arrastra)  # las que escriben por ella: las de su `<(…)`, o las del grupo que redirige
         self.lo_lee = tras_un_shell  # si lo que se le da lo lee un shell: también el de un grupo, `{ bash; } <<FIN`
@@ -180,7 +184,7 @@ class _Grupo:
 def _piezas(trozos, al_shell):
     """Las órdenes simples, sabiendo de cada una si lo que escribe le llega a un shell por una tubería, aunque sea tras
     cerrar el grupo en que está. `al_shell`: si a uno le llega lo que escriba todo ello."""
-    piezas, grupos, actual, tras_tuberia = [], [_Grupo()], None, False
+    piezas, grupos, actual, tras_tuberia, todos = [], [_Grupo()], None, False, []
 
     def acaba():
         nonlocal actual
@@ -206,7 +210,14 @@ def _piezas(trozos, al_shell):
         elif grupo.abre == ">(":
             grupos[-1].ahora += escriben
         elif not actual:  # detrás solo caben redirecciones. Lo de un `$(…)` es parte de la orden, no de lo que escribe
-            empieza(_Pieza(grupo.con_shell, escriben))
+            empieza(_Pieza(grupo.con_shell, escriben, subshells()))
+
+    def subshells():
+        return tuple(id(grupo) for grupo in todos if grupo in grupos and grupo.abre.endswith("("))
+
+    def abre(*como):
+        grupos.append(_Grupo(*como))
+        todos.append(grupos[-1])  # guardados, para que dos no compartan `id`
 
     def empieza(pieza):
         nonlocal actual
@@ -219,15 +230,15 @@ def _piezas(trozos, al_shell):
             for signo in re.findall(r"\|\||&&|\|&|[<>]\(|[^<>]", trozo):
                 if signo in ("<(", ">("):
                     if not actual:
-                        empieza(_Pieza())
-                    grupos.append(_Grupo(signo, actual))
+                        empieza(_Pieza(dentro=subshells()))
+                    abre(signo, actual)
                     actual = None
                 elif signo == "(" and actual and actual.trozos and actual.trozos[-1].endswith("$"):
-                    grupos.append(_Grupo("$(", actual))
+                    abre("$(", actual)
                     actual = None
                 elif signo == "(":
                     acaba()
-                    grupos.append(_Grupo("("))
+                    abre("(")
                 elif signo == ")" and grupos[-1].abre.endswith("("):
                     cierra()
                 elif signo in ("|", "|&"):
@@ -248,7 +259,7 @@ def _piezas(trozos, al_shell):
             elif trozo in _CIERRAN and grupos[-1].abre == "{":
                 cierra()
         if not actual:
-            empieza(_Pieza())
+            empieza(_Pieza(dentro=subshells()))
         actual.trozos.append(trozo)
     acaba()
     for pieza in piezas if al_shell else []:
@@ -271,9 +282,13 @@ def ordenes(linea, hondura=0, al_shell=False):
     lectura = _leer(linea)
     for pieza in _piezas(_trozos(lectura.limpio, lectura.seguro), al_shell):
         orden = _orden(pieza.trozos)
+        orden.dentro = pieza.dentro
         halladas.append(orden)
         for cruda in _ejecuta(orden):
-            halladas += _de_otro_shell(cruda, lectura, hondura)
+            suyas = _de_otro_shell(cruda, lectura, hondura)
+            for suya in suyas:  # `eval` es este mismo shell; `bash -c`, otro
+                suya.dentro = (*orden.dentro, *([] if orden.programa == "eval" else [id(orden)]), *suya.dentro)
+            halladas += suyas
         if pieza.al_shell:
             for cruda in _escribe(orden):
                 halladas += _de_otro_shell(cruda, lectura, hondura)
@@ -534,6 +549,45 @@ def _orden(trozos):
     return orden
 
 
+_COPIAN = {"cp", "mv", "install", "ln", "rsync"}
+
+
+def copias(orden):
+    """Lo que copia, mueve o enlaza una orden: (origen, dónde queda, si lleva carpetas enteras).
+
+    «Dónde queda» es el destino tal cual y, por si es una carpeta, el destino con el nombre del origen detrás."""
+    if orden.programa not in _COPIAN:
+        return []
+    destino, sin_carpeta, sueltas, partes = None, False, [], orden.partes[1:]
+    while partes:
+        parte = partes.pop(0)
+        if parte == "--":
+            sueltas += partes
+            break
+        if parte.startswith("--target-directory="):
+            destino = parte.partition("=")[2]
+        elif orden.programa != "rsync" and (parte == "--target-directory" or re.fullmatch(r"-[a-zA-Z]*t", parte)):
+            destino = partes.pop(0) if partes else None
+        elif orden.programa != "rsync" and re.match(r"-t.", parte):
+            destino = parte[2:]
+        elif parte.startswith("-"):
+            sin_carpeta |= parte == "--no-target-directory" or bool(re.fullmatch(r"-[a-zA-Z]*T[a-zA-Z]*", parte))
+        else:
+            sueltas.append(parte)
+    if destino is None:
+        if not sueltas:
+            return []
+        destino = sueltas.pop()
+    enteras = orden.programa in ("mv", "rsync") or any(re.match(r"-\w*[rRa]|--(recursive|archive)$", p) for p in orden.partes[1:])
+    halladas = [("", destino, False)]
+    for origen in sueltas:
+        # `cp -r x/. y`, `cp -rT x y` y `rsync -a x/ y` vuelcan lo de dentro, sin el nombre de la carpeta.
+        vuelca = sin_carpeta or re.search(r"(^|/)\.$", origen) or orden.programa == "rsync" and origen.endswith("/")
+        nombre = os.path.basename(origen.rstrip("/"))
+        halladas.append((origen, destino if vuelca else os.path.join(destino, nombre), enteras))
+    return halladas
+
+
 def escritos(orden):
     """Los ficheros en los que escribe una orden, hasta donde se ve por su forma."""
     rutas = list(orden.salidas)
@@ -542,9 +596,57 @@ def escritos(orden):
         rutas += sueltas
     elif orden.programa in ("sed", "perl") and any(re.match(r"-\w*i|--in-place", p) for p in orden.partes[1:]):
         rutas += sueltas
-    elif orden.programa in ("cp", "mv", "install", "ln") and sueltas:
-        rutas.append(sueltas[-1])
-    return rutas
+    return [*rutas, *(donde for _, donde, _ in copias(orden))]
+
+
+def _arrasa(orden):
+    """Lo que una orden quita o cambia con todo lo que lleve dentro, y con qué nombres si busca: (rutas, patrones)."""
+    sueltas = [p for p in orden.partes[1:] if not p.startswith("-")]
+    if orden.programa in ("rm", "rmdir", "unlink", "shred"):
+        return sueltas, []
+    if orden.programa == "mv":
+        return [origen for origen, _, _ in copias(orden) if origen], []
+    if orden.programa in ("chmod", "chown", "chgrp") and any(re.match(r"-\w*R|--recursive$", p) for p in orden.partes):
+        return sueltas[1:], []
+    if orden.programa == "rsync" and any(p.startswith("--del") for p in orden.partes):
+        return sueltas[-1:], []
+    if _busca_y_cambia(orden):
+        partes = orden.partes[1:]
+        fin = next((i for i, p in enumerate(partes) if p.startswith("-") and p not in ("-H", "-L", "-P") or p in ("(", "!")), len(partes))
+        nombres = [
+            (partes[i], partes[i + 1]) for i in range(fin, len(partes) - 1)
+            if partes[i] in ("-name", "-iname", "-path", "-ipath", "-wholename") and partes[i - 1] not in ("!", "-not")
+        ]
+        return [p for p in partes[:fin] if not p.startswith("-")] or ["."], nombres
+    return [], []
+
+
+def _busca_y_cambia(orden):
+    """Un `find` que borra, o que ejecuta algo que no sea solo leer."""
+    if orden.programa != "find":
+        return False
+    if "-delete" in orden.partes:
+        return True
+    return any(
+        os.path.basename(programa) not in _LECTORES
+        for opcion, programa in zip(orden.partes, orden.partes[1:]) if opcion in ("-exec", "-execdir", "-ok", "-okdir")
+    )
+
+
+def _lo_encuentra(nombres, desde, control):
+    """Si un `find` que empieza en `desde` llega a un control, por su nombre o por el de una carpeta que lo lleva dentro."""
+    if not nombres:
+        return True
+    while True:
+        for opcion, patron in nombres:
+            en_ruta = "path" in opcion or opcion == "-wholename"
+            patron = patron.removeprefix("./") if en_ruta else patron
+            mirado = os.path.relpath(control, desde) if en_ruta and not patron.startswith("/") else control if en_ruta else os.path.basename(control)
+            if fnmatch.fnmatch(mirado.lower(), patron.lower()):
+                return True
+        if len(control) <= len(desde):
+            return False
+        control = os.path.dirname(control)
 
 
 # ---------------------------------------------------------------- comprobaciones que no caben en un patrón
@@ -913,6 +1015,66 @@ def _de_gh(orden):
     return palabras, opciones
 
 
+# ---------------------------------------------------------------- los ajustes de Claude Code
+
+AJUSTES_LOCALES = os.path.join(".claude", "settings.local.json")
+
+
+def sin_los_nuestros(ajustes, guion):
+    """Los mismos ajustes sin nuestros ganchos, reconocidos por la ruta del guardián."""
+    limpios = {}
+    for suceso, grupos in (ajustes.get("hooks") or {}).items():
+        quedan = []
+        for grupo in grupos:
+            suyos = [g for g in grupo.get("hooks", []) if str(guion) not in str(g.get("command"))]
+            if suyos:
+                quedan.append({**grupo, "hooks": suyos})
+        if quedan:
+            limpios[suceso] = quedan
+    resto = {clave: valor for clave, valor in ajustes.items() if clave != "hooks"}
+    return {**resto, "hooks": limpios} if limpios else resto
+
+
+def con_los_nuestros(ajustes, ganchos, guion):
+    limpios = sin_los_nuestros(ajustes, guion)
+    juntos = dict(limpios.get("hooks") or {})
+    for suceso, grupos in ganchos.items():
+        juntos[suceso] = [*juntos.get(suceso, []), *grupos]
+    return {**limpios, "hooks": juntos}
+
+
+def lleva_los_nuestros(ajustes, ganchos):
+    """Si los lleva tal como se pondrían ahora y nada los apaga."""
+    puestos = ajustes.get("hooks") or {}
+    return not ajustes.get("disableAllHooks") and all(
+        all(grupo in puestos.get(suceso, []) for grupo in grupos) for suceso, grupos in ganchos.items()
+    )
+
+
+def activado(guion, carpeta):
+    """Si la persona tiene puestos los controles en ese proyecto. Lo dice su git, que es lo primero que quita `desactivar`:
+    así se distingue de que alguien haya quitado solo los de Claude Code."""
+    dicho = _ejecutar(["git", "config", "--local", "--get", "hook.managents.command"], carpeta)
+    return dicho.returncode == 0 and str(guion) in dicho.stdout
+
+
+def _leer_objeto(ruta):
+    try:
+        datos = json.loads(Path(ruta).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(datos, dict) or not isinstance(datos.get("hooks") or {}, dict):
+        raise ValueError(f"{ruta}: no es un objeto")
+    return datos
+
+
+def _escribir_ajustes(ruta, datos):
+    ruta.parent.mkdir(exist_ok=True)
+    temporal = ruta.with_name(f".{ruta.name}.{os.getpid()}.tmp")
+    temporal.write_text(json.dumps(datos, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(temporal, ruta)
+
+
 # ---------------------------------------------------------------- Claude Code
 
 _LECTORES = {"cat", "head", "tail", "less", "more", "grep", "rg", "ls", "wc", "stat", "file", "diff", "cmp", "jq", "find", "sha256sum", "echo", "test", "["}
@@ -994,6 +1156,55 @@ class Guardian:
             for real in reales
         )
 
+    def _los_de_aqui(self, carpetas):
+        """Los controles de esta sesión, uno a uno: para saber si van dentro de una carpeta que se toca entera. Los de su
+        proyecto, estén o no; los de otra carpeta por la que pase, solo si están: suele ser una desechable."""
+        def ajustes(base):
+            return {os.path.join(base, ".claude", nombre) for nombre in ("settings.json", "settings.local.json")}
+
+        casa, proyecto = os.path.expanduser("~"), os.environ.get("CLAUDE_PROJECT_DIR") or carpetas[0]
+        hallados = {uno for carpeta in carpetas for uno in ajustes(carpeta) if os.path.lexists(uno)} | ajustes(proyecto) | ajustes(casa)
+        comun = _repo_comun(proyecto)
+        if comun:  # si es un worktree, los del repo del que sale
+            hallados |= {os.path.join(comun, "config")} | ajustes(os.path.dirname(comun))
+        hallados |= {os.path.join(casa, ".gitconfig"), os.path.join(casa, ".config", "git", "config"), str(self.propia)}
+        hallados |= set(glob.glob(os.path.join(glob.escape(str(self.skills)), "*", "reglas.json")))
+        return {otra for uno in hallados for otra in (os.path.normpath(uno), os.path.realpath(uno))}
+
+    def _control_que_cambia(self, orden, carpetas):
+        """El control que cambiaría o quitaría una orden, él mismo o con la carpeta en la que está; None si no se ve ninguno."""
+        def reales(ruta):
+            con_comodin = re.search(r"[*?[]", ruta) and orden.programa != "for"  # `for x in *` aún no toca ninguno
+            for carpeta in carpetas:
+                entera = os.path.join(carpeta, os.path.expanduser(ruta))
+                for una in (glob.glob(entera) or [entera]) if con_comodin else [entera]:
+                    yield from {os.path.normpath(una), os.path.realpath(una)}
+
+        if orden.programa != "git" and (orden.programa not in _LECTORES or _busca_y_cambia(orden)):
+            for parte in orden.partes[1:]:
+                ruta = parte.partition("=")[2] if re.match(r"--?\w[\w-]*=|\w+=", parte) else parte
+                if ruta and not ruta.startswith("-") and any(self.es_control(una, "/") for una in reales(ruta)):
+                    return ruta
+        rutas, nombres = _arrasa(orden)
+        enteras = [(origen, donde) for origen, donde, entera in copias(orden) if entera]
+        if not rutas and not enteras:
+            return None
+        de_aqui = self._los_de_aqui(carpetas)
+        for ruta in rutas:
+            for real in reales(ruta):
+                for control in de_aqui:
+                    if (control == real or control.startswith(f"{real.rstrip('/')}/")) and _lo_encuentra(nombres, real, control):
+                        return ruta
+        for origen, donde in enteras:  # una carpeta que cae encima: cuenta si trae el fichero o si no se sabe qué trae
+            for real in reales(donde):
+                for control in de_aqui:
+                    if control.startswith(f"{real.rstrip('/')}/"):
+                        suyo = os.path.relpath(control, real)
+                        traen = [una for una in reales(origen) if os.path.isdir(una)]
+                        if any(os.path.lexists(os.path.join(una, suyo)) for una in traen) or not traen and "/" not in suyo:
+                            return donde
+        return None
+
     # `antes` y cada `_mirar…` devuelven (decisión, motivo), o None si no tienen nada que decir.
 
     def antes(self, aviso):
@@ -1041,10 +1252,13 @@ class Guardian:
         return None
 
     def _mirar_orden(self, linea, carpeta, aviso):
-        preguntar, aqui = None, carpeta
+        preguntar, donde = None, {(): carpeta}  # en qué carpeta va cada subshell
         for orden in ordenes(linea):
-            if orden.programa == "cd" and len(orden.partes) > 1:
-                aqui = os.path.join(aqui, os.path.expanduser(orden.partes[-1]))
+            aqui = next(donde[orden.dentro[:n]] for n in range(len(orden.dentro), -1, -1) if orden.dentro[:n] in donde)
+            if orden.programa in ("cd", "pushd"):
+                aqui = donde[orden.dentro] = os.path.join(aqui, os.path.expanduser(orden.partes[-1] if len(orden.partes) > 1 else "~"))
+            # Para los controles, en la duda, valen todas: un `cd` puede no haber llegado a hacerse.
+            carpetas = list(dict.fromkeys((carpeta, aqui, *donde.values())))
             if orden.programa == "managents" and orden.partes[1:2] in (["reglas"], ["rules"]) and orden.partes[2:3] not in (["estado"], ["probar"]):
                 return "deny", self._di("mando")
             if _sin_verificar(orden):
@@ -1052,18 +1266,18 @@ class Guardian:
             if _toca_ganchos(orden):
                 return "deny", self._di("ganchos")
             for ruta in escritos(orden):
-                decision = self._mirar_escritura(ruta, carpeta, aviso)
-                if decision and decision[0] == "deny":
-                    return decision
-                preguntar = preguntar or decision
-            if orden.programa not in _LECTORES and orden.programa != "git":
-                for parte in orden.partes[1:]:
-                    if "/" in parte and self.es_control(parte, carpeta):
-                        preguntar = preguntar or (("ask" if self.modo == "claude" else "deny"), self._di("controles", fichero=parte))
+                for una in carpetas:
+                    decision = self._mirar_escritura(ruta, una, aviso)
+                    if decision and decision[0] == "deny":
+                        return decision
+                    preguntar = preguntar or decision
+            tocado = None if preguntar else self._control_que_cambia(orden, carpetas)
+            if tocado:
+                preguntar = ("ask" if self.modo == "claude" else "deny"), self._di("controles", fichero=tocado)
             for regla in self.reglas.de_orden:
                 if not regla.patron.search(orden.texto):
                     continue
-                if regla.comprobacion and not COMPROBACIONES[regla.comprobacion](orden, carpeta):
+                if regla.comprobacion and not COMPROBACIONES[regla.comprobacion](orden, aqui):
                     continue
                 if not self.memoria.gastar(regla.id, "claude"):
                     return "deny", self.de_regla(regla)
@@ -1242,9 +1456,36 @@ def _responder(decision, motivo, salida):
     )
 
 
+def _no_aplicar(salida):
+    json.dump({"decision": "block", "reason": "ManAgents: los controles de las reglas siguen puestos"}, salida, ensure_ascii=False)
+
+
 def _de_proyecto(ajustes, propia, carpeta):
     """Las reglas que se aplican en el repo de esa carpeta."""
     return cargar(ajustes["skills"]).sin(Apagadas.ids_en(propia, carpeta))
+
+
+def _se_aplican(ajustes, propia, modo, proyecto):
+    """Si Claude Code puede aplicar los ajustes que acaban de cambiar: los de la sesión los relee enteros, y sin nuestros
+    ganchos dejaría de llamarnos. Si faltan, además se reponen: lo que se deja en el disco entraría en la recarga siguiente."""
+    if modo == "agente":
+        return False  # los suyos van por `--settings`, que no se relee, y no hay nadie que cambie nada
+    guion = propia / "guardian.py"
+    if not activado(guion, proyecto):
+        return True  # los ha quitado la persona
+    local = Path(proyecto, AJUSTES_LOCALES)
+    try:
+        suyos = _leer_objeto(local)
+    except ValueError:
+        return False  # no se pisa lo que no se entiende
+    if not lleva_los_nuestros(suyos, ajustes["ganchos"]):
+        resto = {clave: valor for clave, valor in suyos.items() if clave != "disableAllHooks"}
+        _escribir_ajustes(local, con_los_nuestros(resto, ajustes["ganchos"], guion))
+        return False
+    if suyos.get("disableAllHooks") is False:
+        return True  # los locales mandan sobre los otros dos
+    casa = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
+    return not any(_leer_objeto(otro).get("disableAllHooks") for otro in (Path(proyecto, ".claude", "settings.json"), Path(casa, "settings.json")))
 
 
 def _claude(aviso, ajustes, propia, modo, salida):
@@ -1254,6 +1495,10 @@ def _claude(aviso, ajustes, propia, modo, salida):
         if aviso.get("source") in ("compact", "clear"):
             memoria.olvidar(sesion)
         memoria.limpiar(time.time())
+        return
+    if suceso == "ConfigChange":
+        if not _se_aplican(ajustes, propia, modo, os.environ.get("CLAUDE_PROJECT_DIR") or aviso.get("cwd")):
+            _no_aplicar(salida)
         return
     if suceso == "UserPromptExpansion":
         if aviso.get("command_name"):
@@ -1296,6 +1541,9 @@ def main(argumentos, entrada=None, salida=None, propia=None):
         motivo = textos["averia"].format(error=f"{type(error).__name__}: {error}")
         if not de_git and aviso.get("hook_event_name") == "PreToolUse":
             _responder("deny", motivo, salida)
+            return 0
+        if aviso.get("hook_event_name") == "ConfigChange":
+            _no_aplicar(salida)
             return 0
         print(motivo, file=sys.stderr)
         return 1

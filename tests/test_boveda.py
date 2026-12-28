@@ -1,9 +1,12 @@
+import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 from unittest import mock
 from pathlib import Path
 
-from managents import boveda
+from managents import alta, baja, boveda
 
 FICHA = """---
 proyecto: Demo
@@ -168,6 +171,158 @@ class ArchivarHechas(CarpetaTemporal):
         self.escribir("Tareas.md", abiertas)
         self.assertEqual(boveda.archivar_hechas(self.carpeta, "2026-11-12"), 0)
         self.assertFalse((self.carpeta / "Tareas-hechas.md").exists())
+
+
+class ALaVez(CarpetaTemporal):
+    """Dos escrituras a la vez: la segunda parte de lo que dejó la primera, sea otro hilo u otro ManAgents."""
+
+    def a_la_vez(self, *acciones):
+        """Las lanza en hilos. Tras leer, cada una espera un poco a que lea la otra: sin turnos, leen lo mismo."""
+        leer, juntas, errores = boveda.leer, threading.Barrier(len(acciones)), []
+
+        def leer_y_esperar(ruta):
+            texto = leer(ruta)
+            try:
+                juntas.wait(0.3)
+            except threading.BrokenBarrierError:
+                pass  # la otra espera su turno
+            return texto
+
+        def lanzar(accion):
+            try:
+                accion()
+            except Exception as error:  # noqa: BLE001
+                errores.append(error)
+
+        with mock.patch.object(boveda, "leer", leer_y_esperar):
+            hilos = [threading.Thread(target=lanzar, args=(accion,), daemon=True) for accion in acciones]
+            for hilo in hilos:
+                hilo.start()
+            for hilo in hilos:
+                hilo.join(5)
+        self.assertEqual(errores, [])
+        self.assertFalse(any(hilo.is_alive() for hilo in hilos), "alguna sigue esperando su turno")
+
+    def test_dos_marcas_se_quedan_las_dos(self):
+        ruta = self.escribir("Tareas.md", TAREAS)
+        self.a_la_vez(
+            lambda: boveda.marcar_tarea(ruta, 7, "Primera", True),
+            lambda: boveda.marcar_tarea(ruta, 13, "Cuarta", True),
+        )
+        self.assertEqual(
+            ruta.read_text(encoding="utf-8"),
+            TAREAS.replace("- [ ] Primera", "- [x] Primera").replace("- [ ] Cuarta", "- [x] Cuarta"),
+        )
+
+    def test_marcar_mientras_se_archiva_no_pierde_la_marca_ni_devuelve_lo_archivado(self):
+        ruta = self.escribir("Tareas.md", TAREAS)
+        self.a_la_vez(
+            lambda: boveda.archivar_hechas(self.carpeta, "2026-11-12"),
+            lambda: boveda.marcar_tarea(ruta, 13, "Cuarta", True),
+        )
+        quedan = ruta.read_text(encoding="utf-8")
+        archivadas = (self.carpeta / "Tareas-hechas.md").read_text(encoding="utf-8")
+        self.assertNotIn("Segunda, ya hecha", quedan)
+        self.assertEqual(archivadas.count("Segunda, ya hecha"), 1)
+        # Según quién vaya antes, la recién marcada queda marcada o ya archivada; nunca abierta.
+        self.assertEqual(quedan.count("- [x] Cuarta") + archivadas.count("Cuarta"), 1)
+        self.assertNotIn("- [ ] Cuarta", quedan)
+
+    def test_dos_entradas_de_la_bitacora_se_quedan_las_dos(self):
+        ruta = self.escribir("Bitacora.md", BITACORA)
+        self.a_la_vez(
+            lambda: boveda.anadir_a_bitacora(ruta, "## 2026-11-13 · Una"),
+            lambda: boveda.anadir_a_bitacora(ruta, "## 2026-11-13 · Otra"),
+        )
+        self.assertEqual(len(boveda.leer_bitacora(ruta.read_text(encoding="utf-8"))), 4)
+
+    def test_la_misma_entrada_desde_dos_sitios_se_apunta_una_vez(self):
+        ruta = self.escribir("Bitacora.md", BITACORA)
+        apuntar = lambda: boveda.anadir_a_bitacora(ruta, "## 2026-11-13 · Una\n\n- Informe: `uno.md`", salvo_si="uno.md")  # noqa: E731
+        self.a_la_vez(apuntar, apuntar)
+        self.assertEqual(ruta.read_text(encoding="utf-8").count("uno.md"), 1)
+
+    def test_crear_dos_proyectos_deja_los_dos_en_inicio(self):
+        inicio = self.escribir("Inicio.md", "- [[Proyectos/Demo/Ficha|Demo]] — la de antes\n")
+        self.a_la_vez(lambda: alta._enlazar(inicio, "Uno", "el uno"), lambda: alta._enlazar(inicio, "Dos", "el dos"))
+        texto = inicio.read_text(encoding="utf-8")
+        self.assertEqual([texto.count(f"|{nombre}]]") for nombre in ("Demo", "Uno", "Dos")], [1, 1, 1])
+
+    def test_borrar_dos_proyectos_quita_los_dos_de_inicio(self):
+        enlaces = [f"- [[Proyectos/{nombre}/Ficha|{nombre}]] — algo\n" for nombre in ("Demo", "Uno", "Dos")]
+        inicio = self.escribir("Inicio.md", "".join(enlaces))
+        self.a_la_vez(lambda: baja._desenlazar(inicio, "Uno"), lambda: baja._desenlazar(inicio, "Dos"))
+        self.assertEqual(inicio.read_text(encoding="utf-8"), enlaces[0])
+
+    def test_dos_procesos_tampoco_se_pisan(self):
+        ruta = self.escribir("Tareas.md", TAREAS)
+        guion = (
+            "import sys, time\n"
+            "from managents import boveda\n"
+            "leer = boveda.leer\n"
+            "def despacio(ruta):\n"
+            "    texto = leer(ruta)\n"
+            "    time.sleep(0.5)\n"
+            "    return texto\n"
+            "boveda.leer = despacio\n"
+            "print('listo', flush=True)\n"
+            "sys.stdin.readline()\n"
+            "boveda.marcar_tarea(sys.argv[1], int(sys.argv[2]), sys.argv[3], True)\n"
+        )
+        procesos = [
+            subprocess.Popen(
+                [sys.executable, "-c", guion, str(ruta), linea, texto],
+                cwd=Path(__file__).parent.parent, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+            )
+            for linea, texto in (("7", "Primera"), ("13", "Cuarta"))
+        ]
+        for proceso in procesos:
+            self.assertEqual(proceso.stdout.readline(), "listo\n")
+        for proceso in procesos:
+            proceso.stdin.write("\n")
+            proceso.stdin.flush()
+        for proceso in procesos:
+            self.assertEqual((proceso.communicate(timeout=20)[1], proceso.returncode), ("", 0))
+        hechas = [tarea.texto for tarea in boveda.leer_tareas(ruta.read_text(encoding="utf-8")) if tarea.hecha]
+        self.assertEqual(hechas, ["Primera", "Segunda, ya hecha", "Cuarta"])
+
+    def test_si_falla_no_deja_el_turno_cogido(self):
+        ruta = self.escribir("Tareas.md", TAREAS)
+        with self.assertRaises(boveda.TareaNoEncontrada):
+            boveda.marcar_tarea(ruta, 7, "Una que borraron", True)
+        hilo = threading.Thread(target=boveda.marcar_tarea, args=(ruta, 7, "Primera", True), daemon=True)
+        hilo.start()
+        hilo.join(5)
+        self.assertFalse(hilo.is_alive())
+
+    def test_sin_la_carpeta_la_tarea_no_esta(self):
+        with self.assertRaises(boveda.TareaNoEncontrada):
+            boveda.marcar_tarea(self.carpeta / "borrado" / "Tareas.md", 7, "Primera", True)
+        self.assertEqual(boveda.archivar_hechas(self.carpeta / "borrado", "2026-11-12"), 0)
+
+
+class Escribir(CarpetaTemporal):
+    def test_dos_escrituras_del_mismo_fichero_no_comparten_el_temporal(self):
+        ruta, replace, veces = self.carpeta / "nota.md", boveda.os.replace, []
+
+        def otra_en_medio(origen, destino):
+            veces.append(origen)
+            if len(veces) == 1:
+                boveda._escribir(ruta, "la otra")
+            replace(origen, destino)
+
+        with mock.patch.object(boveda.os, "replace", otra_en_medio):
+            boveda._escribir(ruta, "esta")
+        self.assertEqual(ruta.read_text(encoding="utf-8"), "esta")
+        self.assertEqual([hijo.name for hijo in self.carpeta.iterdir()], ["nota.md"])
+
+    def test_si_falla_no_deja_el_temporal(self):
+        ruta = self.escribir("nota.md", "antes")
+        with mock.patch.object(boveda.os, "replace", side_effect=PermissionError("nota.md")):
+            with self.assertRaises(PermissionError):
+                boveda._escribir(ruta, "después")
+        self.assertEqual([hijo.name for hijo in self.carpeta.iterdir()], ["nota.md"])
+        self.assertEqual(ruta.read_text(encoding="utf-8"), "antes")
 
 
 class LeerHechas(CarpetaTemporal):

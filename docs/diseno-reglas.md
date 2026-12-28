@@ -203,6 +203,10 @@ cualquiera de los dos, siempre del commit que se fusiona:
 conocidas (`gh api` y las herramientas MCP de GitHub). Al subir, un gancho `pre-push` en la configuración de git
 (`hook.managents-puerta`), junto al que tenga el proyecto. Estrenar la rama principal en un remoto vacío sí se puede.
 
+**De qué repo es.** Va por `dueño/repo`, con su servidor delante si no es github.com: en dos servidores puede haber uno igual. Si la
+orden no dice el servidor, o dice github.com, y ahí no hay puerta, vale la del repo de igual nombre en otro: sin servidor no se sabe a
+cuál irá `gh`.
+
 **Sus excepciones:** `managents reglas permitir puerta-fusion` o `puerta-subida`.
 
 **Lo que no cubre:** la web y otros equipos; `git push --no-verify` desde la terminal de la persona (al agente se lo

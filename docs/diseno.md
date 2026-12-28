@@ -405,6 +405,12 @@ y «Volver a intentarlo» sigue con la misma PR sin aprobarla de nuevo.
 - **Sin GitHub.** Se mezcla en la carpeta del proyecto, solo si está en `main` o `master` y sin cambios; si hay conflictos, se
   deja como estaba. Tiene que constar que ningún remoto va a GitHub, se llame como se llame, o que `origin` es de otro
   servidor: un alias de SSH se resuelve con `ssh -G`, y si no se puede saber adónde va, no se fusiona.
+- **Qué servidor es GitHub.** github.com, los `*.ghe.com` y, como GitHub Enterprise puede estar en cualquier dominio, los que
+  tengan cuenta en `gh`. A los demás, salvo los conocidos (GitLab, Bitbucket…), se les pregunta por su API sin mandarles nada:
+  si contestan con cabeceras `X-GitHub-…` es un Enterprise y se pide `gh auth login`; si no contestan, no se sabe y no se fusiona.
+  Un servidor propio que no sea de GitHub tiene que estar a la vista para mezclar en local.
+- **A quién se le pide.** Cada orden de `gh` nombra el servidor. Sin él, `gh` no mira el remoto y va a github.com, a `GH_HOST` o al
+  único en el que tenga cuenta, donde puede haber otro repo que se llame igual.
 - **Por qué remoto.** `origin` si va a GitHub; si no, el elegido con `gh repo set-default`, o el único que haya de GitHub
   cuando no hay `origin`. Con varios repos y ninguno elegido, no se fusiona y se pide elegir.
 - **Lo que tarda.** El estado se guarda en `fusiones/`, en la carpeta de datos: con ManAgents cerrado no avanza, y al

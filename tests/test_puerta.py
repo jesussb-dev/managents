@@ -3,8 +3,11 @@ import contextlib
 import io
 import json
 import os
+import socket
 import subprocess
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
@@ -130,6 +133,30 @@ class AlFusionar(ConSkills):
         self.assertEqual(self.bash(f"cd {otro} && gh pr merge 7"), (None, ""))
         self.assertIn("yo/demo", self.bash(f"cd {self.repo} && gh pr merge 7", cwd=str(otro))[1])
 
+    def test_la_de_un_enterprise_es_la_suya(self):
+        """Con otra igual en github.com: cada orden, con la de su servidor."""
+        self.contesta([])
+        suya = guardian.Puerta(self.propia, "ghe.empresa.test/yo/demo")
+        suya.guardar(activa=True, principal="main", ci=["CI"], ordenes=[])
+        for orden in (
+            "gh pr merge -R ghe.empresa.test/Yo/Demo 7", "gh pr merge https://ghe.empresa.test/yo/demo/pull/7", "GH_REPO=ghe.empresa.test/yo/demo gh pr merge 7",
+            "GH_HOST=ghe.empresa.test gh pr merge 7 -R yo/demo", "gh pr merge -R https://ghe.empresa.test/yo/demo.git 7",
+        ):
+            with self.subTest(orden):
+                self.assertIn("Puerta de fusión de ghe.empresa.test/yo/demo", self.bash(orden)[1])
+                self.assertIn("ghe.empresa.test/yo/demo", self.pedido[-1])
+        for orden in ("gh api -X PUT repos/yo/demo/pulls/7/merge --hostname ghe.empresa.test", "gh api -X PUT https://ghe.empresa.test/api/v3/repos/yo/demo/pulls/7/merge"):
+            with self.subTest(orden):
+                self.assertIn("Puerta de fusión de ghe.empresa.test/yo/demo", self.bash(orden)[1])
+        for orden in ("gh pr merge -R yo/demo 7", "gh pr merge -R github.com/yo/demo 7", "gh pr merge -R git@github.com:yo/demo.git 7"):
+            with self.subTest(orden):
+                self.assertIn("Puerta de fusión de yo/demo", self.bash(orden)[1])
+                self.assertIn("github.com/yo/demo", self.pedido[-1])
+        self.puerta.guardar(activa=False)
+        self.assertIn("ghe.empresa.test/yo/demo", self.bash("gh pr merge -R yo/demo 7")[1], "sin servidor no se sabe a cuál va `gh`")
+        self.assertEqual(self.bash("gh pr merge -R github.com/yo/otro 7"), (None, ""))
+        self.assertEqual(self.bash("gh pr merge -R otro.test/yo/demo 7"), (None, ""))
+
     def test_lo_que_no_fusiona_pasa(self):
         self.contesta([])
         for orden in (
@@ -172,6 +199,33 @@ class AlFusionar(ConSkills):
         self.assertEqual(self.bash(f"echo x >> {self.puerta.pases}")[0], "ask")
 
 
+class LoQueDiceUnServidor(unittest.TestCase):
+    def test_se_ven_sus_cabeceras_conteste_lo_que_conteste_y_sin_seguir_a_otro(self):
+        pedidas = []
+
+        class Contesta(BaseHTTPRequestHandler):
+            def do_GET(self):
+                pedidas.append(self.path)
+                self.send_response(int(self.path[1:4]))
+                self.send_header("X-GitHub-Enterprise-Version", "3.22.0")
+                self.send_header("Location", "/200/otra")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *_):
+                pass
+
+        servidor = HTTPServer(("127.0.0.1", 0), Contesta)
+        threading.Thread(target=servidor.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+        self.addCleanup(servidor.server_close)
+        self.addCleanup(servidor.shutdown)
+        with mock.patch.dict(os.environ, {"no_proxy": "*"}):
+            for codigo in (200, 302, 401, 404, 503):
+                with self.subTest(codigo):
+                    self.assertIn("x-github-enterprise-version", puerta._abrir(f"http://127.0.0.1:{servidor.server_port}/{codigo}"))
+        self.assertEqual(len(pedidas), 5)
+
+
 class ConGitHub(Base):
     """Activar de verdad, con un `gh` que contesta por el servidor."""
 
@@ -183,10 +237,27 @@ class ConGitHub(Base):
         self.git("remote", "add", "copia", str(self.remoto))
         self.rama, self.normas = SIN_PROTEGER, NO_LO_ADMITE
         self.controles.ejecutar = self.ejecutar
+        self.con_cuenta, self.pedido, self.preguntados = [], [], []  # los servidores en los que `gh` tiene cuenta, además de github.com
+        self.contesta_el_servidor = {}  # las cabeceras de uno que no es GitHub
+        for parche in (mock.patch.object(puerta, "_abrir", self.abrir), mock.patch.dict(os.environ)):
+            parche.start()
+            self.addCleanup(parche.stop)
+        for clave in ("GH_HOST", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
+            os.environ.pop(clave, None)
+
+    def abrir(self, url):
+        self.preguntados.append(url)
+        if isinstance(self.contesta_el_servidor, Exception):
+            raise self.contesta_el_servidor
+        return self.contesta_el_servidor
 
     def ejecutar(self, orden, **mas):
-        if orden[0] != "gh":
+        if "gh" not in orden[:4]:
             return servicios.ejecutar(orden, **mas)
+        if "auth" in orden:
+            de_todos = "GH_ENTERPRISE_TOKEN" in os.environ and "-uGH_ENTERPRISE_TOKEN" not in orden
+            return servicios.Resultado(0, "clave\n", "") if de_todos or orden[-1] in self.con_cuenta else servicios.Resultado(1, "", "no oauth token")
+        self.pedido.append(orden)
         dicho = {"defaultBranchRef": {"name": "main"}} if orden[1] == "repo" else self.normas if "/rules/" in orden[2] else self.rama
         return servicios.Resultado(*dicho) if isinstance(dicho, tuple) else servicios.Resultado(0, json.dumps(dicho), "")
 
@@ -260,6 +331,80 @@ class LaSituacion(ConGitHub):
         self.assertEqual(self.caso(), puerta.NO_SE_SABE, "git no contesta")
         self.controles.ejecutar = self.ejecutar
         self.assertEqual(self.en("https://github.com/yo")[0], puerta.NO_SE_SABE, "es GitHub, y no se sabe qué repo")
+
+    def test_un_enterprise_en_el_que_gh_tiene_cuenta_es_github_y_se_le_pregunta_a_el(self):
+        self.alias('case "$3" in git@curro) echo hostname ghe.empresa.test;; *) echo "hostname ${3#*@}";; esac')
+        self.con_cuenta = ["ghe.empresa.test", "ghe"]
+        for url, servidor in (
+            ("https://ghe.empresa.test/Yo/Demo.git", "ghe.empresa.test"), ("https://yo:clave@GHE.empresa.test/yo/demo", "ghe.empresa.test"),
+            ("git@ghe.empresa.test:yo/demo.git", "ghe.empresa.test"), ("ssh://git@ghe.empresa.test:122/yo/demo.git", "ghe.empresa.test"),
+            ("git@curro:yo/demo.git", "ghe.empresa.test"), ("git@ghe:yo/demo.git", "ghe"), ("https://octo.ghe.com/yo/demo.git", "octo.ghe.com"),
+        ):
+            with self.subTest(url):
+                self.pedido.clear()
+                self.assertEqual(self.en(url), (puerta.LOCAL, f"{servidor}/yo/demo"))
+                ver, *api = self.pedido
+                self.assertEqual(ver[:4], ["gh", "repo", "view", f"{servidor}/yo/demo"])
+                self.assertEqual([(orden[2].split("/")[:3], orden[-2:]) for orden in api], [(["repos", "yo", "demo"], ["--hostname", servidor])] * 2)
+        self.con_cuenta = []
+        with mock.patch.dict(os.environ, {"GH_HOST": "GHE.empresa.test"}):
+            self.assertEqual(self.en("https://ghe.empresa.test/yo/demo.git"), (puerta.LOCAL, "ghe.empresa.test/yo/demo"))
+        self.assertEqual(self.preguntados, [])
+
+    def test_a_github_com_tambien_se_le_nombra(self):
+        self.caso()
+        self.assertEqual((self.pedido[0][3], [orden[-1] for orden in self.pedido[1:]]), ("github.com/yo/demo", ["github.com"] * 2))
+
+    def test_un_enterprise_sin_cuenta_en_gh_no_se_da_por_otro_servidor(self):
+        url = "https://ghe.empresa.test/yo/demo.git"
+        self.contesta_el_servidor = {"Server": "nginx", "x-github-enterprise-version": "3.22.0"}
+        self.assertEqual(self.en(url)[0], puerta.NO_SE_SABE)
+        self.assertIn("gh auth login --hostname ghe.empresa.test", self.controles.situacion().motivo)
+        self.assertEqual(self.preguntados[0], "https://ghe.empresa.test/api/v3/meta")
+        for error in (socket.gaierror(-2, "Name or service not known"), TimeoutError("timed out"), puerta.http.client.BadStatusLine("x")):
+            with self.subTest(error):
+                self.contesta_el_servidor = error
+                self.assertEqual(self.en(url)[0], puerta.NO_SE_SABE)
+                self.assertIn("ghe.empresa.test no contesta", self.controles.situacion().motivo)
+
+    def test_un_servidor_que_contesta_y_no_es_github_no_lo_es(self):
+        self.alias()
+        for self.contesta_el_servidor in ({"Server": "gitea"}, ConnectionRefusedError(111, "Connection refused")):
+            for url in ("https://git.casa.test/yo/demo.git", "http://git.casa.test:3000/yo/demo.git", "git@git.casa.test:yo/demo.git"):
+                with self.subTest(url):
+                    self.assertEqual(self.en(url)[0], puerta.SIN_GITHUB)
+        os.environ["GH_ENTERPRISE_TOKEN"] = "x"  # con ella, `gh` dice que tiene cuenta en cualquiera
+        self.assertEqual(self.en("https://git.casa.test/yo/demo.git")[0], puerta.SIN_GITHUB)
+
+    def test_a_los_conocidos_no_se_les_pregunta(self):
+        self.alias()
+        self.contesta_el_servidor = OSError("sin red")
+        for url in ("https://gitlab.com/yo/demo.git", "git@bitbucket.org:yo/demo.git", "https://codeberg.org/yo/demo", "/srv/demo.git"):
+            with self.subTest(url):
+                self.assertEqual(self.en(url)[0], puerta.SIN_GITHUB)
+        self.assertEqual(self.preguntados, [])
+
+    def test_que_la_direccion_lleve_github_com_no_basta(self):
+        for url in ("https://gitlab.com/copias/github.com/yo/demo.git", "/srv/github.com/yo/demo.git", "https://github.com.empresa.test/yo/demo.git",
+                    "https://migithub.com/yo/demo.git"):
+            with self.subTest(url):
+                self.assertEqual(self.en(url)[0], puerta.SIN_GITHUB)
+
+    def test_si_gh_no_esta_o_no_contesta(self):
+        def con(respuesta):
+            def ejecutar(orden, **mas):
+                if orden[0] != "gh":
+                    return self.ejecutar(orden, **mas)
+                if isinstance(respuesta, Exception):
+                    raise respuesta
+                return respuesta
+            return ejecutar
+
+        self.git("remote", "set-url", "origin", "https://git.casa.test/yo/demo.git")
+        self.controles.ejecutar = con(FileNotFoundError(2, "No such file or directory", "gh"))
+        self.assertEqual(self.caso(), puerta.SIN_GITHUB)
+        self.controles.ejecutar = con(servicios.Resultado(None, "", ""))
+        self.assertEqual(self.caso(), puerta.NO_SE_SABE)
 
     def remotos(self, **urls):
         """Deja esos remotos y dice (caso, remoto, repo)."""

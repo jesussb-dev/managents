@@ -129,7 +129,8 @@ class Panel:
     ):
         self.configuracion = configuracion
         self.libro = libro or Libro(configuracion.datos / "libro.jsonl")
-        self.nombres = nombres.Nombres(configuracion.datos / "nombres.json")
+        self.nombres = nombres.Nombres(configuracion.datos / "nombres.json")  # los que pone la persona
+        self.propuestos = nombres.Nombres(configuracion.datos / "nombres-propuestos.json")  # los que se ponen los agentes
         self.lanzar = lanzar
         self.hoy = hoy or (lambda: date.today().isoformat())
         self.operador = operador or servicios.Operador()
@@ -213,9 +214,9 @@ class Panel:
                     avisos.append(str(error))
                     ilegibles.add(otra.nombre)
         las_sesiones.sort(key=lambda sesion: sesion.fecha, reverse=True)
-        puestos = self.nombres.todos()
+        puestos, propuestos = self.nombres.todos(), self.propuestos.todos()
         for sesion in las_sesiones:
-            sesion.nombre = puestos.get(sesion.id, "")
+            sesion.nombre = puestos.get(sesion.id) or ("" if sesion.a_mano else propuestos.get(sesion.id, ""))
         self.volcar(proyecto, las_sesiones)
         for herramienta in self._con_agentes():
             de_agentes = getattr(herramienta, "sesiones_de_agentes", None)
@@ -435,7 +436,7 @@ class Panel:
             raise Fallo(500, t("No se pudo borrar la conversación: {error}", error=error.strerror or error)) from error
         except FalloDeHerramienta as fallo:
             raise Fallo(500, t("No se pudo borrar la conversación: {fallo}", fallo=fallo)) from fallo
-        self._guardar_nombre(sesion, "")
+        self._olvidar_nombres(sesion)
         return {"borrada": sesion}
 
     def _herramientas_de_sesion(self):
@@ -493,24 +494,56 @@ class Panel:
             cambia = self.abiertas.anotar(identificador, resumen, sesion=sesion, titulo_de_nueva=self._titulo_de_nueva)
         except terminales.NoExiste:
             return False
-        # Se le puso antes de su primer mensaje, o la conversación nació de otra con `/clear` o `/new`: lo hereda.
-        if cambia and (nombre := self.abiertas.nombre_de(identificador)):
-            self._guardar_nombre(sesion, nombre)
+        if cambia:
+            self._nombre_de_la_nueva(identificador, sesion)
         return True
+
+    def _nombre_de_la_nueva(self, identificador, sesion):
+        """La terminal ha pasado a otra conversación."""
+        try:
+            if suyo := self.nombres.de(sesion):  # se ha vuelto a una que ya lo tenía (`/resume`)
+                self.abiertas.nombrar(identificador, suyo)
+            # Se le puso antes de su primer mensaje, o la conversación nació de otra con `/clear` o `/new`: lo hereda.
+            elif nombre := self.abiertas.nombre_de(identificador):
+                self._guardar_nombre(sesion, nombre)
+            if propuesto := self.propuestos.de(sesion):  # el propuesto no se hereda: la nueva se pondrá el suyo
+                self.abiertas.titular(identificador, propuesto)
+        except terminales.NoExiste:  # se ha cerrado mientras tanto
+            pass
+
+    def proponer_nombre(self, identificador, texto):
+        """El que se pone el propio agente desde su sesión (nombrar.py). Queda por debajo del de la persona."""
+        nombre = nombres.limpiar(texto)[: nombres.LARGO].rstrip()
+        if not nombre:
+            return
+        try:
+            terminal = self.abiertas.titular(identificador, nombre)
+        except terminales.NoExiste:
+            return
+        if terminal["sesion"]:
+            self._guardar_nombre(terminal["sesion"], nombre, self.propuestos)
+
+    def _titulo_de(self, sesion):
+        """El que enseña una sesión al abrirla si la persona no le ha puesto nombre en el panel."""
+        return (not sesion.a_mano and self.propuestos.de(sesion.id)) or sesion.titulo or t("Sin título")
 
     def _titulo_de_nueva(self, proyecto, herramienta):
         """El de una sesión que aún no tiene el suyo."""
         de_otra = f" · {herramienta}" if herramienta not in (None, self.herramienta.nombre) else ""
         return f"{proyecto} · {self.hoy()}{de_otra}"
 
-    def _guardar_nombre(self, sesion, nombre):
+    def _guardar_nombre(self, sesion, nombre, donde=None):
         """Sin que un fallo al escribirlo tumbe lo demás: la pestaña ya lo enseña. Devuelve si se pudo."""
         try:
-            self.nombres.poner(sesion, nombre)
+            (donde or self.nombres).poner(sesion, nombre)
         except OSError as error:
             print(t("managents: no se pudo guardar el nombre de la sesión: {error}", error=error), file=sys.stderr)
             return False
         return True
+
+    def _olvidar_nombres(self, sesion):
+        for donde in (self.nombres, self.propuestos):
+            self._guardar_nombre(sesion, "", donde)
 
     @staticmethod
     def _nombre_valido(texto):
@@ -605,7 +638,7 @@ class Panel:
             except FalloDeHerramienta:
                 ultima = None
             if ultima is not None:
-                continuar, reanudar, titulo = False, ultima.id, ultima.titulo
+                continuar, reanudar, titulo = False, ultima.id, self._titulo_de(ultima)
         if reanudar is None:
             return self._dentro_con_otra(proyecto, otra, resumen, hoy, self._titulo_de_nueva(proyecto.nombre, otra.nombre), continuar)
         with self._apertura:
@@ -678,7 +711,7 @@ class Panel:
                 raise Fallo(409, t("{herramienta} no se puede usar: {motivo}", herramienta=herramienta, motivo=self.no_disponibles[herramienta]))
             if herramienta not in self.otras:
                 raise Fallo(404, t("No hay ninguna herramienta llamada «{herramienta}» en este equipo.", herramienta=herramienta))
-            titulo = sesion.titulo if sesion else None
+            titulo = self._titulo_de(sesion) if sesion else None
             return self._abrir_con_otra(proyecto, self.otras[herramienta], continuar, fuera, reanudar=reanudar, titulo=titulo)
         if continuar:
             raise Fallo(409, t("{herramienta} no sabe continuar la última sesión.", herramienta=herramienta))
@@ -699,8 +732,7 @@ class Panel:
             abierta = self.abiertas.de_sesion(reanudar)
             if abierta:
                 return {"terminal": abierta}
-            titulo = sesion.titulo or t("Sin título")
-            return self._abrir_dentro(proyecto, titulo, componer, sesion=reanudar)
+            return self._abrir_dentro(proyecto, self._titulo_de(sesion), componer, sesion=reanudar)
 
     def elegir_idioma(self, codigo):
         """El del ManAgents entero, desde ya y para los próximos arranques. Las sesiones abiertas siguen."""
@@ -1180,7 +1212,7 @@ class Panel:
         except (OSError, FalloDeHerramienta) as error:
             raise Fallo(500, t("Se quitó el agente, pero no su conversación: {error}", error=getattr(error, 'strerror', None) or error)) from error
         if agente.get("sesion"):
-            self._guardar_nombre(agente["sesion"], "")
+            self._olvidar_nombres(agente["sesion"])
         self._informes.pop(agente["id"], None)
         self.fusiones.olvidar(agente["id"])
         return {"agentes": self._como_quedan(proyecto)}

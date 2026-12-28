@@ -172,6 +172,92 @@ class ArchivarHechas(CarpetaTemporal):
         self.assertEqual(boveda.archivar_hechas(self.carpeta, "2026-11-12"), 0)
         self.assertFalse((self.carpeta / "Tareas-hechas.md").exists())
 
+    def archivar(self, tareas):
+        """Lo que queda en `Tareas.md` y lo que llega a `Tareas-hechas.md`, sin su título."""
+        ruta = self.escribir("Tareas.md", tareas)
+        self.escribir("Tareas-hechas.md", "# Hechas\n\n")
+        boveda.archivar_hechas(self.carpeta, "2026-11-12")
+        hechas = (self.carpeta / "Tareas-hechas.md").read_text(encoding="utf-8")
+        return ruta.read_text(encoding="utf-8"), hechas.removeprefix("# Hechas\n\n")
+
+    def test_cada_tarea_se_va_con_las_lineas_que_lleva_debajo(self):
+        self.assertEqual(
+            self.archivar(
+                "- [ ] Arriba\n  de arriba\n- [x] Una\n  detalle\n  - nota\n    - más adentro\n- [ ] Medio\n  de medio\n- [x] Otra\n\tcon tabulador\n"
+            ),
+            (
+                "- [ ] Arriba\n  de arriba\n- [ ] Medio\n  de medio\n",
+                "- 2026-11-12 · Una\n  detalle\n  - nota\n    - más adentro\n- 2026-11-12 · Otra\n\tcon tabulador\n",
+            ),
+        )
+
+    def test_lo_que_lleva_detras_de_una_linea_en_blanco_tambien_es_suyo(self):
+        self.assertEqual(
+            self.archivar("- [x] Una\n\n  otro párrafo\n\n- [ ] Abajo\n\n## Otros\n"),
+            ("\n- [ ] Abajo\n\n## Otros\n", "- 2026-11-12 · Una\n\n  otro párrafo\n"),
+        )
+
+    def test_el_texto_que_la_continua_sin_sangrar_tambien_es_suyo(self):
+        self.assertEqual(
+            self.archivar("- [x] Una que\nsigue aquí\n- [ ] Abajo\n"), ("- [ ] Abajo\n", "- 2026-11-12 · Una que\nsigue aquí\n")
+        )
+
+    def test_lo_que_va_pegado_pero_no_es_suyo_se_queda(self):
+        for ajena in ("## Otros", "- una nota", "1. un paso", "> una cita", "---", "```", "<!-- un comentario -->", "\nun párrafo"):
+            with self.subTest(ajena):
+                self.assertEqual(self.archivar(f"- [x] Una\n{ajena}\n"), (f"{ajena}\n", "- 2026-11-12 · Una\n"))
+
+    def test_un_texto_sin_sangrar_solo_la_continua_si_va_pegado_a_un_parrafo_suyo(self):
+        for suyo in ("  ```\n  código\n  ```\n", "  <!-- nota -->\n"):
+            with self.subTest(suyo):
+                self.assertEqual(self.archivar(f"- [x] Una\n{suyo}de nadie\n"), ("de nadie\n", f"- 2026-11-12 · Una\n{suyo}"))
+
+    def test_una_subtarea_abierta_se_queda_y_sube_al_sitio_de_la_suya(self):
+        self.assertEqual(
+            self.archivar(
+                "- [ ] Arriba\n- [x] Madre\n  - [ ] Hija\n    de la hija\n    - [ ] Nieta\n  - de la madre\n- [ ] Abajo\n"
+            ),
+            (
+                "- [ ] Arriba\n- [ ] Hija\n  de la hija\n  - [ ] Nieta\n- [ ] Abajo\n",
+                "- 2026-11-12 · Madre\n  - de la madre\n",
+            ),
+        )
+
+    def test_una_subtarea_abierta_sube_solo_hasta_la_que_sigue_abierta(self):
+        self.assertEqual(
+            self.archivar("- [ ] Abuela\n\t- [x] Madre\n\t\t- [ ] Hija\n\t\t\tsuyo\n"),
+            ("- [ ] Abuela\n\t- [ ] Hija\n\t\tsuyo\n", "- 2026-11-12 · Madre\n"),
+        )
+        self.assertEqual(
+            self.archivar("- [x] Abuela\n  - [x] Madre\n    - [ ] Hija\n"),
+            ("- [ ] Hija\n", "- 2026-11-12 · Abuela\n- 2026-11-12 · Madre\n"),
+        )
+
+    def test_una_subtarea_hecha_se_va_con_lo_suyo_y_deja_lo_de_la_abierta(self):
+        self.assertEqual(
+            self.archivar("- [ ] Madre\n  - [x] Hija\n    de la hija\n  - de la madre\n"),
+            ("- [ ] Madre\n  - de la madre\n", "- 2026-11-12 · Hija\n  de la hija\n"),
+        )
+
+    def test_un_comentario_suyo_se_va_entero(self):
+        self.assertEqual(
+            self.archivar("- [x] Una\n  <!-- nota\nlarga -->\n  detalle\n- [ ] Abajo\n"),
+            ("- [ ] Abajo\n", "- 2026-11-12 · Una\n  <!-- nota\nlarga -->\n  detalle\n"),
+        )
+
+    def test_un_comentario_que_abarca_otras_tareas_no_se_las_lleva(self):
+        abarca = "  usa <!--\n- [ ] Escondida\n- [ ] Otra -->\n"
+        self.assertEqual(self.archivar(f"- [x] Una\n{abarca}"), (abarca, "- 2026-11-12 · Una\n"))
+
+    def test_un_comentario_sin_cerrar_no_llega_a_las_hechas_donde_las_esconderia(self):
+        self.assertEqual(self.archivar("- [x] Una\n  <!-- sin cerrar\n"), ("  <!-- sin cerrar\n", "- 2026-11-12 · Una\n"))
+
+    def test_si_la_nota_no_acaba_en_salto_lo_suyo_no_se_junta_con_la_siguiente(self):
+        self.escribir("Tareas.md", "- [x] Una\n  detalle")
+        hechas = self.escribir("Tareas-hechas.md", "- 2026-11-01 · Una antigua\n")
+        boveda.archivar_hechas(self.carpeta, "2026-11-12")
+        self.assertEqual(hechas.read_text(encoding="utf-8"), "- 2026-11-12 · Una\n  detalle\n- 2026-11-01 · Una antigua\n")
+
 
 class ALaVez(CarpetaTemporal):
     """Dos escrituras a la vez: la segunda parte de lo que dejó la primera, sea otro hilo u otro ManAgents."""

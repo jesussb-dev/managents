@@ -164,7 +164,10 @@ bóveda y, como último recurso, explorar el repo. `Mapa.md` existe para no repe
 
 ### Quién escribe
 
-- El panel marca casillas en `Tareas.md` y, con «Archivar», pasa las hechas a `Tareas-hechas.md`. Una
+- El panel marca casillas en `Tareas.md` y, con «Archivar», pasa las hechas a `Tareas-hechas.md`, cada una
+  con lo que Markdown pinta dentro de ella: lo más sangrado de debajo y el texto que la continúa. Una
+  subtarea abierta no se va con la suya: se queda y sube a su sitio. Un comentario sin cerrar no se mueve,
+  porque escondería las archivadas. Una
   tarea se identifica por su línea y su texto: si el fichero ha cambiado y no se encuentra una sola
   vez, no se escribe nada. Las archivadas se vuelven a ver, por fechas, en «Archivadas», al pie de las
   tareas.

@@ -32,7 +32,9 @@ ManAgents looks for them by name. Write everything else in the language the note
    ```
 
 3. **`Tareas.md`** (open tasks). Take out the lines of the finished tasks and put them at the top of
-   `Tareas-hechas.md` with the date in front (`- YYYY-MM-DD · text`). Add the new tasks that came
+   `Tareas-hechas.md` with the date in front (`- YYYY-MM-DD · text`). If one has lines under it (indented
+   further, or continuing it), they go with it; if one of them is an open subtask, that one stays in
+   `Tareas.md`, in the place of the task that contained it. Add the new tasks that came
    up, one line each, in their area (Development, Production or Other). The first five go into the
    startup summary: leave the most urgent ones at the top.
 

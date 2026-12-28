@@ -1,5 +1,6 @@
 // Un modelo de mentira, compatible con OpenAI, para usar el `opencode` de verdad sin cuenta, sin gasto y sin enviar nada fuera.
-// Lee y edita ficheros del repo de juguete según lo que se le pide: «turno uno», «turno dos» o «turno tres».
+// Lee y edita ficheros del repo de juguete según lo que se le pide: «turno uno», «turno dos» o «turno tres». En el tres,
+// además, se pone nombre con la orden que le den sus instrucciones.
 // node opencode-modelo.mjs <puerto> <repo de juguete>   (ver LEEME.md)
 import http from 'node:http';
 
@@ -29,7 +30,9 @@ http.createServer((peticion, respuesta) => {
     const ultimo = messages.findLastIndex((mensaje) => mensaje.role === 'user');
     const turno = textoDe(messages[ultimo] || {}).match(/turno (uno|dos|tres)/)?.[1];
     const hechos = messages.slice(ultimo + 1).filter((mensaje) => mensaje.role === 'tool').length;
-    const paso = conHerramientas && turno ? PASOS[turno][hechos] : null;
+    const orden = messages.map(textoDe).join('\n').match(/`([^`]+nombrar\.py) "/)?.[1];
+    const pasos = turno === 'tres' && orden ? [['bash', { command: `${orden} "Leer el tercero"`, description: 'Ponerse nombre' }], ...PASOS.tres] : PASOS[turno];
+    const paso = conHerramientas && turno ? pasos[hechos] : null;
     if (conHerramientas) await new Promise((seguir) => { setTimeout(seguir, 700); }); // que se vea trabajar
     respuesta.writeHead(200, { 'content-type': 'text/event-stream' });
     const mandar = (delta, finish_reason = null, mas = {}) => respuesta.write(`data: ${JSON.stringify({

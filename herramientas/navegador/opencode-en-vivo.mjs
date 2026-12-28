@@ -59,7 +59,7 @@ await escribir('turno tres');
 await cuando('tras /new, solo lo de la conversación nueva', ({ contexto, archivos }) => /^9/.test(contexto)
   && /0 editados · 1 leído \| tercera\.md \| leído/.test(archivos) && !/Antes de reanudar|segunda/.test(archivos));
 const { pestana } = await estado();
-mira('la pestaña deja el título de la de antes', /^ManAgents · \d{4}-\d\d-\d\d · opencode$/.test(pestana), pestana);
+mira('la pestaña deja el título de la de antes y lleva el que se ha puesto la nueva', pestana === 'Leer el tercero', pestana);
 const [ahora] = await fotoDeTerminales(puerto, token);
 mira('la terminal es la de la conversación nueva', ahora.sesion && ahora.sesion !== sesion, `${sesion} → ${ahora.sesion}`);
 await foto('nueva');

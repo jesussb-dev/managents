@@ -4,7 +4,8 @@
 Pinta con colores, cuenta lo que recibe y sale con «q». Con «v» hace como que trabaja: lanza los
 ganchos de sus ajustes (`--settings`) igual que Claude Code y escribe una transcripción de mentira,
 para ver «En vivo» sin gastar un turno de verdad; deja un fichero a medio escribir, que «w» acaba. Con «c»
-hace un `/clear`: sesión nueva, que apunta de cuál viene al escribir su transcripción (con «v»).
+hace un `/clear`: sesión nueva, que apunta de cuál viene al escribir su transcripción (con «v»). Con «n» se pone
+nombre con la orden que le recuerda su gancho, como lo haría un agente.
 """
 import itertools
 import json
@@ -49,14 +50,16 @@ AJUSTES = argumento("--settings")
 SESION = argumento("--session-id") or argumento("--resume") or "33333333-3333-4333-8333-333333333333"
 TRANSCRIPCIONES = os.environ.get("MANAGENTS_FALSO_TRANSCRIPCIONES")
 SKILLS = ["bitacora", "code-review", "superpowers:brainstorming", "frontend-design"] + [f"skill-{n}" for n in range(37)]
-numeros = itertools.count(1)
+numeros, nombres = itertools.count(1), itertools.count(1)
+orden = None  # la de ponerse nombre
 origen = None  # la sesión de la que se viene con `/clear`, hasta que quede apuntada
 
 
 def gancho(suceso, **mas):
-    """Ejecuta los ganchos de ese suceso con el aviso por la entrada estándar, como Claude Code."""
+    """Ejecuta los ganchos de ese suceso con el aviso por la entrada estándar, como Claude Code. Devuelve lo que añaden."""
     if not AJUSTES:
-        return
+        return ""
+    dicho = ""
     with open(AJUSTES, encoding="utf-8") as fichero:
         grupos = json.load(fichero)["hooks"].get(suceso, [])
     aviso = json.dumps({"hook_event_name": suceso, "session_id": SESION, "cwd": os.getcwd(), **mas})
@@ -64,7 +67,10 @@ def gancho(suceso, **mas):
         if grupo.get("matcher") and not re.fullmatch(grupo["matcher"], mas.get("tool_name", "")):
             continue
         for uno in grupo["hooks"]:
-            subprocess.run(uno["command"], shell=True, input=aviso, text=True, check=False)
+            salida = subprocess.run(uno["command"], shell=True, input=aviso, text=True, check=False, stdout=subprocess.PIPE).stdout
+            if salida:
+                dicho += json.loads(salida)["hookSpecificOutput"]["additionalContext"]
+    return dicho
 
 
 def transcribir(*entradas):
@@ -84,6 +90,19 @@ def limpiar():
     origen, SESION = SESION, str(uuid.uuid4())
     gancho("SessionStart", source="clear")
     decir(f"(clear) {SESION}")
+
+
+def ponerse_nombre():
+    """La orden sale de lo que le recuerda su gancho, y las variables, de sus ajustes, como en Claude Code. Después, si se la
+    vuelve a pedir la persona, la repite."""
+    global orden
+    dicho = re.search(r"`([^`]+) \"", gancho("UserPromptSubmit", prompt="un encargo"))
+    orden = dicho.group(1) if dicho else orden
+    with open(AJUSTES, encoding="utf-8") as ajustes:
+        entorno = {**os.environ, **json.load(ajustes)["env"]}
+    nombre = f"Nombre del agente {next(nombres)}"
+    subprocess.run(f'{orden} "{nombre}"', shell=True, env=entorno, check=True)
+    decir(f"(nombre) {nombre}")
 
 
 def turno(contexto):
@@ -166,6 +185,8 @@ while True:
         decir("\x1b[32m●\x1b[0m Hecho.")
     if b"c" in datos:
         limpiar()
+    if b"n" in datos:
+        ponerse_nombre()
     if b"q" in datos:
         os.write(1, b"adios\r\n")
         sys.exit(3)

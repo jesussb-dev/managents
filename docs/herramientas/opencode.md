@@ -79,6 +79,9 @@ pregunta.
 El contexto, el modelo y el fin de turno de los subagentes no se apuntan, porque no son los de la
 conversación; los archivos que tocan, sí. Lo que se cambia con `bash` o `apply_patch` no sale.
 
+La sesión [se pone nombre](../diseno.md#sesiones) con la misma orden que en Claude Code: sus instrucciones la traen y `MANAGENTS_NOMBRE`
+le dice dónde. OpenCode 1.19.6 no pide permiso para ella. El nombre queda por encima del título que genera OpenCode.
+
 Al reanudar una sesión, el plugin aún no ha visto nada: su contexto, su modelo y los archivos que tocó se leen de la base
 (`opencode_base.antes_de`), también los de sus subagentes. Con `/new` nace otra conversación y todo eso vuelve a cero, pero
 no al escribirlo: OpenCode no la crea hasta su primer mensaje, y hasta entonces «En vivo» sigue con la anterior.

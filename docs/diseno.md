@@ -54,7 +54,7 @@ Principios:
 | `managents/editor.py` | Con qué se abren las notas: un enlace o una orden |
 | `managents/alta.py` | Crea un proyecto: carpeta con git y notas |
 | `managents/baja.py` | Borra un proyecto: carpeta y notas, a la papelera |
-| `managents/nombres.py` | Los nombres que la persona pone a sus sesiones y agentes |
+| `managents/nombres.py`, `nombrar.py`, `recordar.py` | Los nombres de las sesiones y los agentes; la orden con la que una sesión se pone el suyo y el gancho que se lo recuerda |
 | `managents/sesiones.py` | Índice de las sesiones de Claude Code: título, fecha, contexto y coste |
 | `managents/lanzador.py` | Compone la orden de `claude` y abre la terminal externa |
 | `managents/terminales.py`, `vivo.py`, `gancho.py` | La sesión dentro del panel (ver su documento) |
@@ -160,7 +160,8 @@ La lista de un proyecto reúne las sesiones de todas las herramientas que las of
 Code salen de sus `.jsonl`, que pueden pesar cientos de megas. Por eso solo se lee la cola del fichero
 (256 KB, ampliable a 4 MB), donde están siempre el título, el coste y el último turno:
 
-- **Título:** el nombre puesto en el panel; si no hay, el puesto a mano en Claude Code; si tampoco, el que generó la IA; si tampoco, el último mensaje.
+- **Título:** el nombre puesto en el panel; si no hay, el puesto a mano en Claude Code (`/rename`); si tampoco, el que se
+  puso la propia sesión; si no, el que generó la IA; si tampoco, el último mensaje.
 - **Contexto:** los tokens de entrada más los de caché del último turno del hilo principal. No cuentan
   los subagentes.
 - **Recién compactada:** hasta la siguiente respuesta solo se sabe un mínimo, y así se dice («≥24k»).
@@ -181,6 +182,20 @@ los avisos.
   puesto, la pestaña deja el título de la conversación anterior y queda como una nueva, `<Proyecto> · <fecha>`.
 - **Vacío, vuelve el automático.** Al borrar la conversación o el agente se olvida.
 - **El agente sigue siendo el de su tarea:** su informe, su rama y el no lanzar dos veces la misma no miran el nombre.
+
+**La sesión se pone nombre sola** cuando sabe de qué va el trabajo, y otra vez solo si pasa a ser otro. ManAgents la abre con
+`-n`, y así Claude Code no genera un título: sin esto, todas se llamarían `<Proyecto> · <fecha>`.
+
+- **Cómo:** se le da una orden, `nombrar.py "<nombre>"`, que lo deja en un fichero solo suyo (`MANAGENTS_NOMBRE`). El permiso
+  para esa orden, y para ninguna otra, viaja con esa sesión: no pregunta a la persona. ManAgents no llama a ningún modelo.
+- **Cuándo se le dice:** en Claude Code, un gancho (`recordar.py`) lo añade junto a cada mensaje hasta que tiene nombre. En el
+  resumen de arranque casi nunca hacía caso: 3 de 14 veces, y con el gancho, 14 de 14 (Haiku y Opus). En OpenCode va en las
+  instrucciones, y no se ha medido con un modelo real.
+- **El de la persona manda.** El de la sesión se guarda aparte, en `nombres-propuestos.json`, y sale si la persona no ha puesto
+  uno o lo quita. No se hereda con `/clear` ni con `/new`: la conversación nueva se pone el suyo.
+- **Coste:** unos cien tokens y una llamada, que se ve en la conversación.
+- **Dónde no:** en la terminal externa, al redactar la ficha o definir un proyecto, que ya tienen su título, y al reanudar una
+  que ya tiene nombre.
 
 **Borrar una conversación** quita su registro y lo que la herramienta guarda junto a él. Solo se puede
 con las de la lista del proyecto y nunca con una que el panel tenga abierta. Su coste ya está en el libro.

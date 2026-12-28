@@ -17,6 +17,7 @@ CABECERA = 65_536  # al principio del registro va de qué sesión viene
 
 _ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 _ID_DE_OPENCODE = re.compile(r"ses_[0-9A-Za-z]{10,64}")
+_AUTOMATICO = re.compile(r".+ · \d{4}-\d\d-\d\d")  # el título con el que ManAgents abre una sesión nueva
 _cache = {}
 
 
@@ -32,7 +33,8 @@ class Sesion:
     herramienta: str = "claude-code"  # la que la guardó: con ella se reanuda
     hilo: str = ""  # la primera de las que enlaza `/clear`; ella misma, si no viene de otra
     compactada: bool = False  # y sin respuestas desde entonces: `contexto` es un mínimo, o None si no consta
-    nombre: str = ""  # el que le puso la persona en el panel, que manda sobre el título
+    nombre: str = ""  # el que le puso la persona en el panel o, si no, el agente: manda sobre el título
+    a_mano: bool = False  # el título lo puso la persona en la herramienta (`/rename`), no quien abrió la sesión
 
     def __post_init__(self):
         self.hilo = self.hilo or self.id
@@ -125,6 +127,7 @@ def leer_sesion(ruta):
         rama=hallado["rama"] or "",
         tamano=tamano,
         compactada=hallado["compactada"],
+        a_mano=bool(hallado["a_mano"]) and not _AUTOMATICO.fullmatch(hallado["a_mano"].strip()),
     )
 
 

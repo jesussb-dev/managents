@@ -281,6 +281,16 @@ class Terminales:
             self._repartir_titulo(terminal)
             return terminal.descripcion()
 
+    def titular(self, id, titulo):
+        """Cambia su título automático, que se ve si la persona no le ha puesto nombre. Devuelve cómo queda."""
+        with self._cerrojo:
+            terminal = self._abiertas.get(id)
+            if terminal is None:
+                raise NoExiste(id)
+            terminal.titulo = titulo
+            self._repartir_titulo(terminal)
+            return terminal.descripcion()
+
     def nombre_de(self, id):
         with self._cerrojo:
             terminal = self._abiertas.get(id)

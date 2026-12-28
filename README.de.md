@@ -121,7 +121,7 @@ managents --port 8800     # auf einem festen Port
 ![Zwei Sitzungen aus verschiedenen Projekten in Tabs, jeweils mit ihren Aufgaben](docs/imagenes/en/varias-sesiones.webp)
 
 *Ein Tab pro Sitzung, aus jedem Projekt. Während eine arbeitet, kannst du zum Cockpit zurück oder eine
-weitere öffnen und die Aufgaben des Projekts daneben behalten. Mit dem Stift gibst du jeder einen Namen.*
+weitere öffnen und die Aufgaben des Projekts daneben behalten. Jede benennt sich nach ihrer Arbeit; mit dem Stift änderst du den Namen.*
 
 App und Panel sind zwei Gesichter desselben Servers. Um beide gleichzeitig zu nutzen, starte zuerst `managents`: Die App
 verbindet sich damit, und beide zeigen dieselben Sitzungen. [Was sich unterscheidet](escritorio/PARIDAD.md) (auf Spanisch),

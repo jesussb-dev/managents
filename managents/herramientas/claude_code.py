@@ -54,8 +54,8 @@ class ClaudeCode:
             proyecto, configuracion, resumen, hoy, claude=self.claude, nueva=nueva, ajustes=ajustes
         )
 
-    def preparar_ganchos(self, configuracion):
-        return vivo.preparar(configuracion.cache)
+    def preparar_ganchos(self, configuracion, con_nombre=False):
+        return vivo.preparar(configuracion.cache, con_nombre=con_nombre)
 
     def listar_agentes(self, proyecto):
         return self.encargado.listar(proyecto)

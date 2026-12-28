@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from managents import config, lanzador
+from managents import config, lanzador, vivo
 
 ID = "11111111-1111-4111-8111-111111111111"
 
@@ -176,6 +176,17 @@ class GuardarResumen(Base):
         texto = ruta.read_text(encoding="utf-8")
         self.assertIn("Una cosa de prueba.", texto)
         self.assertIn("Busca primero en la bóveda.", texto)
+        self.assertNotIn("nombrar.py", texto)
+
+    def test_el_de_una_sesion_del_panel_le_dice_ademas_como_ponerse_nombre(self):
+        ruta = lanzador.guardar_resumen(self.proyecto, self.configuracion)
+        de_siempre = ruta.read_text(encoding="utf-8")
+        del_panel = lanzador.guardar_resumen(self.proyecto, self.configuracion, nombrar=True)
+        self.assertEqual(del_panel, self.raiz / "cache" / "resumen" / "panel" / "Demo.md")
+        texto = del_panel.read_text(encoding="utf-8")
+        self.assertTrue(texto.startswith(de_siempre.rstrip()))
+        self.assertIn(f'`{vivo.orden_de_nombrar()} "', texto.removeprefix(de_siempre.rstrip()))
+        self.assertEqual(ruta.read_text(encoding="utf-8"), de_siempre)
 
 
 class Lanzar(Base):

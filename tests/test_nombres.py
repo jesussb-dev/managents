@@ -42,7 +42,7 @@ class ElFichero(unittest.TestCase):
         self.assertEqual(nombres.limpiar(" \n "), "")
 
 
-class Sesiones(ConServidor):
+class ConNombres(ConServidor):
     def abrir(self, **cuerpo):
         estado, datos = self.pedir("POST", "/api/sesion", {"proyecto": "Demo", **cuerpo})
         self.assertEqual(estado, 200)
@@ -58,6 +58,8 @@ class Sesiones(ConServidor):
     def titulo(self):
         return self.abiertas.lista()[-1]["titulo"]
 
+
+class Sesiones(ConNombres):
     def test_se_ve_en_la_pestana_y_en_la_lista_y_sigue_al_volver_a_abrirla(self):
         automatico = self.en_la_lista()
         terminal = self.abrir(reanudar=ID)
@@ -118,6 +120,111 @@ class Sesiones(ConServidor):
         self.panel.nombres.poner(OTRO_ID, "Otra")
         self.assertEqual(self.pedir("POST", "/api/borrar", {"proyecto": "Demo", "sesion": ID})[0], 200)
         self.assertEqual(json.loads(self.panel.nombres.ruta.read_text(encoding="utf-8")), {OTRO_ID: "Otra"})
+
+    def test_con_resume_dentro_de_la_herramienta_no_se_pisa_el_nombre_que_ya_tenia_la_otra(self):
+        self.panel.nombres.poner(OTRO_ID, "Pagos")
+        terminal = self.abrir(reanudar=ID)
+        self.nombrar(terminal, "Portada")
+        self.panel._publicar_vivo(terminal["id"], {"sesion": OTRO_ID})
+        self.assertEqual(self.titulo(), "Pagos")
+        self.assertEqual(self.panel.nombres.todos(), {ID: "Portada", OTRO_ID: "Pagos"})
+
+
+class ElQueProponeElAgente(ConNombres):
+    def cerrar(self, terminal):
+        self.pedir("POST", "/api/terminal", {"id": terminal["id"], "accion": "cerrar"})
+
+    def test_sale_en_la_pestana_y_en_la_lista_y_sigue_al_volver_a_abrirla(self):
+        terminal = self.abrir(reanudar=ID)
+        respuesta = self.flujo()
+        self.hasta(respuesta, al_dia)
+        self.panel.proponer_nombre(terminal["id"], "Corregir la suma")
+        self.hasta(respuesta, lambda s: s == {"t": "titulo", "id": terminal["id"], "titulo": "Corregir la suma"})
+        self.assertEqual(self.en_la_lista(), ("Corregir la suma", "Corregir la suma"))
+        self.assertEqual(self.panel.nombres.todos(), {})
+        self.cerrar(terminal)
+        self.assertEqual(self.abrir(reanudar=ID)["titulo"], "Corregir la suma")
+
+    def test_el_de_la_persona_manda_y_al_quitarlo_vuelve_el_propuesto(self):
+        terminal = self.abrir(reanudar=ID)
+        self.nombrar(terminal, "Pagos")
+        self.panel.proponer_nombre(terminal["id"], "Otro")
+        self.assertEqual((self.titulo(), self.en_la_lista()), ("Pagos", ("Pagos", "Pagos")))
+        self.assertEqual(self.nombrar(terminal, ""), (200, {"titulo": "Otro"}))
+        self.assertEqual(self.en_la_lista(), ("Otro", "Otro"))
+
+    def test_se_limpia_se_recorta_y_vacio_no_cambia_nada(self):
+        terminal = self.abrir(reanudar=ID)
+        self.panel.proponer_nombre(terminal["id"], " a\n b\x07 ")
+        self.assertEqual(self.titulo(), "a b")
+        self.panel.proponer_nombre(terminal["id"], " \n ")
+        self.assertEqual(self.titulo(), "a b")
+        self.panel.proponer_nombre(terminal["id"], "x" * 500)
+        self.assertEqual(self.titulo(), "x" * 80)
+
+    def test_tras_un_clear_no_se_hereda(self):
+        terminal = self.abrir(reanudar=ID)
+        self.panel.proponer_nombre(terminal["id"], "Corregir la suma")
+        self.panel._publicar_vivo(terminal["id"], {"sesion": OTRO_ID})
+        self.assertEqual(self.titulo(), "Demo · 2026-11-12")
+        self.assertEqual(self.panel.propuestos.todos(), {ID: "Corregir la suma"})
+
+    def test_al_volver_a_una_conversacion_que_ya_lo_tenia_sale_el_suyo(self):
+        self.panel.propuestos.poner(OTRO_ID, "Revisar la cola")
+        terminal = self.abrir(reanudar=ID)
+        self.panel._publicar_vivo(terminal["id"], {"sesion": OTRO_ID})
+        self.assertEqual(self.titulo(), "Revisar la cola")
+
+    def test_al_borrar_la_conversacion_se_olvida(self):
+        self.panel.propuestos.poner(ID, "Corregir la suma")
+        self.assertEqual(self.pedir("POST", "/api/borrar", {"proyecto": "Demo", "sesion": ID})[0], 200)
+        self.assertEqual(self.panel.propuestos.todos(), {})
+
+    def test_un_rename_de_la_persona_le_gana_y_el_titulo_con_el_que_se_abrio_no(self):
+        self.panel.propuestos.poner(ID, "Corregir la suma")
+        (fichero,) = self.configuracion.sesiones.rglob(f"{ID}.jsonl")
+        for titulo, sale in (("Demo · 2026-11-12", "Corregir la suma"), ("A mano", "A mano")):
+            with self.subTest(titulo=titulo):
+                with open(fichero, "a", encoding="utf-8") as registro:
+                    registro.write(json.dumps({"type": "custom-title", "customTitle": titulo}) + "\n")
+                self.assertEqual(self.en_la_lista(), (sale, sale))
+        self.assertEqual(self.abrir(reanudar=ID)["titulo"], "A mano")
+
+    def test_se_le_pide_a_la_que_no_tiene_ninguno(self):
+        def se_le_pide(**cuerpo):
+            terminal = self.abrir(**cuerpo)
+            pide = not self.panel.vigia._seguidas[terminal["id"]].fichero_de_nombre.exists()
+            self.cerrar(terminal)
+            return pide
+
+        self.assertTrue(se_le_pide())
+        self.assertTrue(se_le_pide(reanudar=ID))
+        for donde in (self.panel.nombres, self.panel.propuestos):
+            donde.poner(ID, "Pagos")
+            self.assertFalse(se_le_pide(reanudar=ID))
+            donde.poner(ID, "")
+        (fichero,) = self.configuracion.sesiones.rglob(f"{ID}.jsonl")
+        with open(fichero, "a", encoding="utf-8") as registro:
+            registro.write(json.dumps({"type": "custom-title", "customTitle": "A mano"}) + "\n")
+        self.assertFalse(se_le_pide(reanudar=ID))
+
+    def test_a_la_que_redacta_la_ficha_o_define_el_proyecto_no_se_le_pide(self):
+        with mock.patch.object(self.panel.herramienta, "preparar_ganchos", wraps=self.panel.herramienta.preparar_ganchos) as preparar:
+            for abrir in (lambda: self.panel.crear_ficha("SinFicha"), lambda: self.panel.definir_proyecto("Demo")):
+                abrir()
+                self.assertEqual(preparar.call_args.kwargs, {"con_nombre": True})
+                preparar.reset_mock()
+
+    def test_lo_que_escribe_la_sesion_llega_a_su_pestana(self):
+        terminal = self.abrir(reanudar=ID)
+        (seguida,) = self.panel.vigia._seguidas.values()
+        seguida.fichero_de_nombre.write_text("Corregir la suma", encoding="utf-8")
+        self.panel.vigia.paso()
+        self.assertEqual((terminal["id"], self.titulo()), (self.abiertas.lista()[-1]["id"], "Corregir la suma"))
+
+    def test_una_terminal_que_ya_no_esta_no_guarda_nada(self):
+        self.panel.proponer_nombre("nada", "Corregir la suma")
+        self.assertEqual(self.panel.propuestos.todos(), {})
 
 
 if __name__ == "__main__":

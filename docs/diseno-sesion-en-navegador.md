@@ -102,7 +102,7 @@ flujo para todas las terminales porque el navegador limita las conexiones simult
 | `salida` | Bytes de la terminal, en base64 |
 | `fin` | La orden terminó, con su código |
 | `vivo` | Nuevo resumen de «En vivo» |
-| `titulo` | La persona le ha puesto nombre, o la conversación es otra |
+| `titulo` | Tiene otro nombre, de la persona o de la propia sesión, o la conversación es otra |
 | `al_dia` | Acaba la foto inicial |
 | `latido` | Cada 15 segundos sin novedades |
 
@@ -163,6 +163,9 @@ apunta el nombre de la herramienta.
 
 `StopFailure` llega en vez de `Stop` si un error mata el turno: lo cierra igual y pone otro aviso. Del error solo se apunta
 la clase (`rate_limit`, `server_error`…), no el mensaje.
+
+Aparte de esos, `managents/recordar.py` sí escribe: mientras la sesión no tenga nombre, le recuerda junto a cada mensaje
+[cómo ponérselo](diseno.md#sesiones).
 
 ### El seguimiento
 

@@ -304,11 +304,11 @@ class Adaptador(unittest.TestCase):
         self.assertEqual(ajustes["plugin"], [GANCHO.as_uri()])
         self.assertEqual(ajustes["instructions"], ["/r.md"])
         self.assertEqual(orden[2:4], ["MANAGENTS_AVISOS=/c/avisos.jsonl", f"MANAGENTS_MODELO={MODELO}"])
-        self.assertEqual(orden[4], f"MANAGENTS_FRENO={FRENO}")
+        self.assertEqual(orden[4:6], [f"MANAGENTS_FRENO={FRENO}", "MANAGENTS_NOMBRE=/c/avisos.nombre"])
         self.assertTrue(GANCHO.is_file())
         sin = OpenCode(MODELO).orden_de_sesion(PROYECTO, None, Path("/r.md"), "hoy")
         self.assertNotIn("plugin", json.loads(sin[1].split("=", 1)[1]))
-        self.assertFalse(any(parte.startswith("MANAGENTS_AVISOS") for parte in sin))
+        self.assertFalse(any(parte.startswith(("MANAGENTS_AVISOS", "MANAGENTS_NOMBRE")) for parte in sin))
 
     def test_precalentar_carga_el_mismo_plugin_sin_abrir_la_interfaz(self):
         herramienta = OpenCode(MODELO, ejecutable="/opt/opencode")
@@ -913,7 +913,7 @@ class ConOpenCode(ConServidor):
         (pedida,) = self.abiertas.pedidas
         orden = pedida["orden"]
         self.assertEqual(orden[0], "env")
-        self.assertEqual([orden[3], *orden[5:7]], [f"MANAGENTS_MODELO={MODELO}", "opencode", "-m"])
+        self.assertEqual([orden[3], *orden[6:8]], [f"MANAGENTS_MODELO={MODELO}", "opencode", "-m"])
         instrucciones = json.loads(orden[1].split("=", 1)[1])["instructions"]
         self.assertIn("Una cosa de prueba.", Path(instrucciones[0]).read_text(encoding="utf-8"))
         self.assertEqual(pedida["directorio"], self.repo)
@@ -1025,6 +1025,17 @@ class ConOpenCode(ConServidor):
         self.assertEqual(len(self.lanzamientos), 1)
         _, datos = self.pedir("POST", "/api/sesion", {"proyecto": "Demo", "herramienta": "claude-code"})
         self.assertIn("terminal", datos)
+
+    def test_dentro_sabe_como_ponerse_nombre_y_en_konsole_no(self):
+        def instrucciones(orden):
+            (ruta,) = json.loads(orden[1].split("=", 1)[1])["instructions"]
+            return Path(ruta).read_text(encoding="utf-8")
+
+        with mock.patch.object(self.abiertas, "abrir", wraps=self.abiertas.abrir) as abrir:
+            self.pedir("POST", "/api/sesion", {"proyecto": "Demo", "herramienta": "opencode"})
+        self.assertIn("nombrar.py", instrucciones(abrir.call_args.args[3]))
+        self.pedir("POST", "/api/sesion", {"proyecto": "Demo", "herramienta": "opencode", "fuera": True})
+        self.assertNotIn("nombrar.py", instrucciones(self.lanzamientos[0][1]))
 
     def test_en_konsole_no_hay_plugin_ni_avisos(self):
         self.pedir("POST", "/api/sesion", {"proyecto": "Demo", "herramienta": "opencode", "fuera": True})

@@ -1849,6 +1849,7 @@ def main(argumentos=None):
         help=t("fichero donde apuntar el puerto y la llave para la aplicación de escritorio")
     )
     opciones = analizador.parse_args(argumentos)
+    lanzador.quitar_marcas()  # antes de lanzar nada
 
     if opciones.escritorio:
         # La aplicación lo para con un `kill`: que cierre las sesiones igual que con Ctrl+C.

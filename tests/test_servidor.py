@@ -1427,6 +1427,38 @@ class Parada(unittest.TestCase):
 
         self.assertEqual(pasos, ["terminales", "servidor"])
 
+    def test_nada_de_lo_que_se_lanza_hereda_las_marcas_de_la_sesion_desde_la_que_se_arranco(self):
+        with tempfile.TemporaryDirectory() as carpeta:
+            raiz = Path(carpeta)
+            apuntar = ["sh", "-c", 'env > "$0"']
+            configuracion = config.Configuracion(datos=raiz / "datos", terminal=[*apuntar, str(raiz / "terminal")])
+
+            def lanzar_de_todo():
+                servidor.lanzador.lanzar(configuracion, raiz, ["claude"]).wait()
+                editor.abrir([*apuntar, str(raiz / "editor"), "{ruta}"], raiz / "Ficha.md", espera=5)
+                servicios.ejecutar([*apuntar, str(raiz / "agente")])  # como salen los de `claude --bg`
+                raise KeyboardInterrupt
+
+            heredado = {"LC_ALL": "es_ES.UTF-8", "XDG_RUNTIME_DIR": "", "MANAGENTS_DE_PRUEBA": "si"}
+            marcas = {"CLAUDECODE": "1", "CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDE_CODE_MESSAGING_TOKEN": "x"}
+            with (
+                mock.patch("managents.idioma._actual", "es"),
+                mock.patch.dict(servidor.os.environ, {**heredado, **marcas}),
+                mock.patch.object(servidor.config, "cargar", return_value=configuracion),
+                mock.patch.object(servidor.detectar, "detectar", return_value=([], [])),
+                mock.patch.object(servidor.editor, "detectar", return_value=None),
+                mock.patch.object(servidor, "Panel", return_value=mock.Mock()),
+                mock.patch.object(servidor.ThreadingHTTPServer, "serve_forever", side_effect=lanzar_de_todo),
+                mock.patch("builtins.print"),
+            ):
+                servidor.main(["--no-abrir"])
+
+            for lanzado in ("terminal", "editor", "agente"):
+                with self.subTest(lanzado=lanzado):
+                    lineas = (raiz / lanzado).read_text(encoding="utf-8").splitlines()
+                    self.assertIn("MANAGENTS_DE_PRUEBA=si", lineas)  # lo demás sí se hereda
+                    self.assertEqual([marca for marca in marcas if f"{marca}={marcas[marca]}" in lineas], [])
+
     def test_al_arrancar_se_detectan_las_herramientas_y_se_avisa_de_las_que_faltan(self):
         configuracion = config.Configuracion(datos=Path("/no/existe"))
         detectadas = [mock.sentinel.opencode]

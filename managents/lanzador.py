@@ -9,12 +9,13 @@ from managents import boveda, sesiones
 from managents.idioma import largo, t
 
 # Lo que Claude Code deja en el entorno de lo que lanza para reconocerlo como cosa suya. Si
-# ManAgents se arrancó desde una sesión de Claude Code, las que abre el panel no deben heredarlo:
-# con `CLAUDE_CODE_CHILD_SESSION`, por ejemplo, no guardarían su transcripción.
+# ManAgents se arrancó desde una sesión de Claude Code, nada de lo que abre debe heredarlo: con
+# `CLAUDE_CODE_CHILD_SESSION`, por ejemplo, una sesión no guardaría su transcripción.
 MARCAS_DE_SESION = frozenset(
     {
         "AI_AGENT",
         "CLAUDECODE",
+        "CLAUDE_CODE_CHILD_NOTES_DIR",
         "CLAUDE_CODE_CHILD_SESSION",
         "CLAUDE_CODE_ENTRYPOINT",
         "CLAUDE_CODE_EXECPATH",
@@ -22,15 +23,28 @@ MARCAS_DE_SESION = frozenset(
         "CLAUDE_CODE_MESSAGING_TOKEN",
         "CLAUDE_CODE_SESSION_ATTENDED",
         "CLAUDE_CODE_SESSION_ID",
+        "CLAUDE_EFFORT",  # el de su turno; el que elige la persona es CLAUDE_CODE_EFFORT_LEVEL
         "CLAUDE_PID",
     }
 )
+# Cómo es la sesión que lanza: son varias, y cada versión puede traer otra.
+FAMILIA_DE_MARCAS = "CLAUDE_CODE_STARTER_"
+
+
+def _es_marca(clave):
+    return clave in MARCAS_DE_SESION or clave.startswith(FAMILIA_DE_MARCAS)
 
 
 def entorno_de_sesion(entorno=None):
     """El entorno de ManAgents sin las marcas de la sesión de Claude Code desde la que se arrancó."""
     entorno = os.environ if entorno is None else entorno
-    return {clave: valor for clave, valor in entorno.items() if clave not in MARCAS_DE_SESION}
+    return {clave: valor for clave, valor in entorno.items() if not _es_marca(clave)}
+
+
+def quitar_marcas():
+    """Las quita del entorno de este proceso, y con ello del de todo lo que lance: terminales, editor, agentes…"""
+    for clave in [clave for clave in os.environ if _es_marca(clave)]:
+        del os.environ[clave]
 
 
 def orden_de_sesion(

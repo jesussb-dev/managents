@@ -1,5 +1,6 @@
 // Graba las animaciones del README sobre la demostración (ver LEEME.md): todo lo que sale es inventado.
-//   [IDIOMA=en] node grabar-readme.mjs <carpeta con demo.log> [escena…]   → <escena>.webm en esa carpeta; sin decir cuáles, todas
+//   [IDIOMA=en] node grabar-readme.mjs <carpeta con demo.log> [escena…]   → <escena>.mkv en esa carpeta; sin decir cuáles, todas
+// Para que salgan a 1440 px de ancho, sea cual sea el de la página, Chrome tiene que arrancar con esa densidad (LEEME.md).
 // `IDIOMA` es el de la demostración que se graba (el de su `LC_ALL`).
 import { readFileSync } from 'node:fs';
 import { conectar } from './cdp.mjs';
@@ -13,11 +14,11 @@ const c = await conectar(Number(process.env.PUERTO_CHROME || 9333));
 const parte = async (nombre, pasos, { movimiento = false, ancho = 1280 } = {}) => {
   if (pedidas.length && !pedidas.includes(nombre)) return;
   await c.enviar('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: movimiento ? 'no-preference' : 'reduce' }] });
-  await c.tamano(ancho, ancho * 0.625);
+  await c.tamano(ancho, ancho * 0.625, 1440 / ancho);
   await c.ir(direccion);
   await c.hasta(`document.querySelector('h1')?.textContent === 'Faro' && !document.querySelector('[data-foco="arrancar-web"]')?.disabled`, 40000);
   await c.dormir(4000);
-  await c.grabar(`${P}/${nombre}.webm`);
+  await c.grabar(`${P}/${nombre}.mkv`);
   await pasos();
   c.parar();
 };

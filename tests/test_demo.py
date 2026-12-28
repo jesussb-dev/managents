@@ -107,9 +107,10 @@ class ClaudeDeMentira(ConDemo):
         antes = {r: r.read_bytes() for r in proyecto.ruta.rglob("*") if r.is_file()}
         ajustes, avisos = vivo.preparar(self.configuracion.cache)
         nueva = "11111111-1111-4111-8111-111111111111"
-        subprocess.run([self.claude, "--settings", str(ajustes), "--session-id", nueva], input="hola\n/exit\n",
-                       capture_output=True, text=True, timeout=30, check=True, cwd=proyecto.ruta,
-                       env={**os.environ, "MANAGENTS_DEMO_RITMO": "0"})
+        dicho = subprocess.run([self.claude, "--settings", str(ajustes), "--session-id", nueva], input="hola\n/exit\n",
+                               capture_output=True, text=True, timeout=30, check=True, cwd=proyecto.ruta,
+                               env={**os.environ, "MANAGENTS_DEMO_RITMO": "0"})
+        self.assertNotIn("hookSpecificOutput", dicho.stdout)  # lo que contesta un gancho es para Claude, no para la pantalla
         seguimiento = vivo.Seguimiento(proyecto.ruta)
         for linea in avisos.read_text(encoding="utf-8").splitlines():
             seguimiento.apuntar(json.loads(linea))
@@ -121,6 +122,7 @@ class ClaudeDeMentira(ConDemo):
         self.assertEqual({r: r.read_bytes() for r in proyecto.ruta.rglob("*") if r.is_file()}, antes)
         guardada = sesiones.leer_sesion(sesiones.carpeta_de_sesiones(proyecto.ruta, self.configuracion.sesiones) / f"{nueva}.jsonl")
         self.assertEqual((guardada.titulo, guardada.contexto), ("Un umbral para cada puerto", 37_500))
+        self.assertEqual(vivo.fichero_de_nombre(avisos).read_text(encoding="utf-8"), "Un umbral para cada puerto")
 
 
 class Arranque(unittest.TestCase):

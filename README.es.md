@@ -135,10 +135,10 @@ tokens. Los gastan las sesiones y los agentes que abras.
 
 Un agente autónomo toma una tarea y trabaja en ella sin que estés delante.
 
-![Lanzar un agente sobre una tarea, seguir su registro, leer su informe y conservarlo](docs/imagenes/agente.webp)
+![Lanzar un agente sobre una tarea, seguir su registro, leer su informe, ver sus cambios y aprobarlos](docs/imagenes/agente.webp)
 
-*Lanzar un agente, seguir su registro, leer el informe y conservarlo. El modelo está simulado; el informe
-lo escribe ManAgents.*
+*Lanzar un agente, seguir su registro, leer el informe, ver sus cambios y aprobarlos. El modelo y GitHub están
+simulados; el informe lo escribe ManAgents.*
 
 Para usarlo:
 

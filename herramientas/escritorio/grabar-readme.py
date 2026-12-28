@@ -64,6 +64,8 @@ def montar(salida, escena, lengua):
             "KWIN_WAYLAND_NO_PERMISSION_CHECKS": "1", "MANAGENTS_ORDEN": str(orden),
             "PROGRAMA": str(programa), "GTK_A11Y": "none",
         }
+        if escena == "agente":  # con un GitHub de mentira, para aprobar su trabajo (`demo-con-agente.py`)
+            entorno["MANAGENTS_DEMO_GITHUB"] = str(cuenta / "github")
         with open(salida / f"{escena}-kwin.log", "w", encoding="utf-8") as registro:
             subprocess.run(
                 ["dbus-run-session", f"--config-file={cuenta}/bus.conf", "--", "kwin_wayland", "--virtual", "--width", str(ANCHO), "--height", str(ALTO), "--no-lockscreen",
@@ -73,7 +75,8 @@ def montar(salida, escena, lengua):
         shutil.rmtree(cuenta, ignore_errors=True)
     if not video.exists():
         sys.exit((salida / f"{escena}-kwin.log").read_text(encoding="utf-8"))
-    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", video, "-vf", "scale=1000:-2:flags=lanczos", "-c:v", "libwebp_anim", "-quality", "60",
+    # A su tamaño: encogido, el texto sale borroso en una pantalla densa.
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", video, "-c:v", "libwebp_anim", "-quality", "75",
                     "-loop", "0", salida / f"{escena}.webp"], check=True)
 
 
@@ -288,17 +291,23 @@ def agente(e, di):
     e.ir(190, 640)
     e.rueda(8)
     time.sleep(0.6)
-    e.pulsar(257, di(708, 683), 9)  # el registro, hasta que acaba
+    e.pulsar(257, di(728, 703), 8.5)  # el registro, hasta que acaba
     e.tecla(1)
     time.sleep(1)
     e.pulsar(1147, 512, 2.5)  # el informe, desde la tarea que ha dejado por revisar
     e.ir(720, 600)
-    for _ in range(3):
-        e.rueda(5)
+    for _ in range(2):
+        e.rueda(8)
         time.sleep(2)
+    e.pulsar(352, 137, 2)  # «Cambios»
+    e.pulsar(320, 433, 2.5)  # el segundo fichero
+    e.pulsar(285, 232, 2.5)  # «Aprobar y fusionar»
+    e.pulsar(259, 259, 3)  # «Sí, aprobar»
+    (Path(os.environ["MANAGENTS_DEMO_GITHUB"]) / "ci").write_text("bien", encoding="utf-8")
+    time.sleep(3.5)
     e.tecla(1)
-    time.sleep(0.8)
-    e.pulsar(257, di(726, 701), 3)
+    time.sleep(0.6)
+    e.pulsar(1238, 27, 3)  # actualizar: la tarea, ya marcada
 
 
 ESCENAS = {f.__name__: f for f in (cabina, sesion, notas, servicios, agente)}

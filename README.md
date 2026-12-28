@@ -134,10 +134,10 @@ The sessions and agents you open do.
 
 An autonomous agent takes a task and works on it without you being there.
 
-![Launching an agent on a task, following its log, reading its report and keeping it](docs/imagenes/en/agente.webp)
+![Launching an agent on a task, following its log, reading its report, looking at its changes and approving them](docs/imagenes/en/agente.webp)
 
-*Launching an agent, following its log, reading the report and keeping it. The model is simulated; the
-report is written by ManAgents.*
+*Launching an agent, following its log, reading the report, looking at its changes and approving them. The model and
+GitHub are simulated; the report is written by ManAgents.*
 
 To use one:
 

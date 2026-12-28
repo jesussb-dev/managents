@@ -134,10 +134,10 @@ tokens. As sessões e os agentes que você abre, sim.
 
 Um agente autônomo pega uma tarefa e trabalha nela sem você estar presente.
 
-![Lançar um agente em uma tarefa, acompanhar seu log, ler seu relatório e guardá-lo](docs/imagenes/en/agente.webp)
+![Lançar um agente em uma tarefa, acompanhar seu log, ler seu relatório, ver suas mudanças e aprová-las](docs/imagenes/en/agente.webp)
 
-*Lançar um agente, acompanhar seu log, ler o relatório e guardá-lo. O modelo é simulado; o relatório é escrito
-pelo ManAgents.*
+*Lançar um agente, acompanhar seu log, ler o relatório, ver suas mudanças e aprová-las. O modelo e o GitHub são simulados;
+o relatório é escrito pelo ManAgents.*
 
 Para usar um:
 

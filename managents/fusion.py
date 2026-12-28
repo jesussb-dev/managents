@@ -71,6 +71,10 @@ def veredicto(comprobaciones):
     return ("bien" if bien else "nada"), []
 
 
+def _remoto(estado):
+    return estado.get("remoto") or "origin"  # las apuntadas por una versión anterior no lo dicen
+
+
 class Fusiones:
     """`puerta_de(estado)` da la puerta local del proyecto (`guardian.Puerta`), si la tiene puesta. `al_acabar(estado)`
     recibe cada una que acaba, bien o mal, antes de que se vea acabada, y devuelve lo que haya quedado por hacer, si queda algo.
@@ -133,7 +137,7 @@ class Fusiones:
                 "agente": agente, "proyecto": proyecto, "ruta": str(ruta), "rama": rama, "base": base, "commit": commit,
                 # El que debe tener la PR: el aprobado o, si GitHub la puso al día, la mezcla con la principal.
                 "punta": antes.get("punta", commit) if mismo else commit,
-                "caso": situacion.caso, "repo": situacion.repo, "principal": situacion.principal,
+                "caso": situacion.caso, "repo": situacion.repo, "principal": situacion.principal, "remoto": situacion.remoto,
                 "paso": SUBIENDO, "pr": antes.get("pr") if mismo else None, "motivo": None, "aviso": None,
                 "esperando": [], "desde": self._reloj(),
             })
@@ -201,7 +205,7 @@ class Fusiones:
         estado["aviso"] = None
         if estado["paso"] == FUSIONADA and estado["caso"] != puerta.SIN_GITHUB:
             try:  # que git sepa que esos commits ya están en la principal; la carpeta de la persona no se toca
-                self._git(estado, "fetch", "-q", "origin", estado["principal"])
+                self._git(estado, "fetch", "-q", _remoto(estado), estado["principal"])
             except (NoSePuede, _MasTarde):
                 pass
         try:
@@ -223,13 +227,14 @@ class Fusiones:
         if hecha:
             estado.update(paso=FUSIONADA, pr={"numero": hecha["number"], "url": hecha["url"]})
             return
-        self._git(estado, "fetch", "-q", "origin", f"+refs/heads/{estado['principal']}:refs/remotes/origin/{estado['principal']}")
+        alli = f"refs/remotes/{_remoto(estado)}/{estado['principal']}"
+        self._git(estado, "fetch", "-q", _remoto(estado), f"+refs/heads/{estado['principal']}:{alli}")
         # Lo que la persona ha visto empieza en `base`: si eso no está en GitHub, la PR llevaría más de lo que aprobó.
-        if self._git(estado, "merge-base", "--is-ancestor", estado["base"], f"refs/remotes/origin/{estado['principal']}").codigo != 0:
+        if self._git(estado, "merge-base", "--is-ancestor", estado["base"], alli).codigo != 0:
             raise NoSePuede(t("La rama sale de commits que aún no están en «{principal}» en GitHub: súbelos antes, o irían en la PR sin que los hayas visto aquí.", principal=estado["principal"]))
         abierta = next((una for una in suyas if una["state"] == "OPEN"), None)
         if not abierta or abierta["headRefOid"] not in (commit, estado["punta"]):
-            subida = self._git(estado, "push", "origin", f"{commit}:refs/heads/{rama}")
+            subida = self._git(estado, "push", _remoto(estado), f"{commit}:refs/heads/{rama}")
             # Si la PR ya va por delante, lo que lleve de más se mira en `_esperar`.
             if subida.codigo != 0 and not (abierta and _RECHAZADA.search(subida.error)):
                 raise NoSePuede(t("No se pudo subir la rama: {motivo}", motivo=servicios.motivo(subida)))

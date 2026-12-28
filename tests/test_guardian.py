@@ -718,7 +718,7 @@ class LasComprobaciones(ConSkills):
         self.assertTrue(mirar("npx eslint ."))
 
     def test_subir_a_la_rama_de_una_pr_fusionada(self):
-        def respuestas(codigo, salida, error="", remoto="git@github.com:yo/r.git"):
+        def respuestas(codigo, salida, error="", remoto="git@github.com:yo/r.git", nombres="origin"):
             def ejecutar(orden, carpeta):
                 if orden[0] == "gh":
                     return subprocess.CompletedProcess(orden, codigo, salida, error)
@@ -727,7 +727,9 @@ class LasComprobaciones(ConSkills):
                     return subprocess.CompletedProcess(orden, 0 if real else 255, f"user git\nhostname {real}\n" if real else "", "")
                 if "config" in orden:
                     return subprocess.CompletedProcess(orden, 1, "", "")
-                return subprocess.CompletedProcess(orden, 0, remoto if "remote" in orden else "rama\n", "")
+                if orden[1:] == ["remote"]:
+                    return subprocess.CompletedProcess(orden, 0, nombres, "")
+                return subprocess.CompletedProcess(orden, 0, f"{remoto}{orden[-1] if nombres != 'origin' else ''}\n" if "remote" in orden else "rama\n", "")
             return mock.patch.object(guardian, "_ejecutar", ejecutar)
 
         for respuesta, esperado in (
@@ -736,6 +738,8 @@ class LasComprobaciones(ConSkills):
             (respuestas(1, "", "HTTP 401", remoto="git@gitlab.com:yo/r.git"), False),
             (respuestas(0, "MERGED\n", remoto="git@trabajo:yo/r.git"), True), (respuestas(0, "OPEN\n", remoto="git@trabajo:yo/r.git"), False),
             (respuestas(0, "OPEN\n", remoto="git@roto:yo/r.git"), True),
+            (respuestas(0, "MERGED\n", nombres="github"), True), (respuestas(0, "OPEN\n", nombres="uno\ndos"), False),
+            (respuestas(0, "MERGED\n", nombres="uno\ndos"), True), (respuestas(0, "MERGED\n", nombres=""), False),
         ):
             with respuesta:
                 self.assertEqual(guardian.rama_ya_fusionada(self.orden("git push"), "/x"), esperado)

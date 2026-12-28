@@ -156,8 +156,8 @@ class ConRama(unittest.TestCase):
         self.git("commit", "-q", "-m", asunto)
         return self.git("rev-parse", "HEAD")
 
-    def aprobar(self, commit=None):
-        self.fusiones.empezar(AGENTE, "Demo", self.repo, RAMA, self.base, commit or self.punta, puerta.Situacion(self.CASO, "yo/demo", "main"))
+    def aprobar(self, commit=None, remoto="origin"):
+        self.fusiones.empezar(AGENTE, "Demo", self.repo, RAMA, self.base, commit or self.punta, puerta.Situacion(self.CASO, "yo/demo", "main", remoto=remoto))
 
     def paso(self, pasan=15):
         self.ahora += pasan
@@ -190,6 +190,23 @@ class ConGitHub(ConRama):
         self.assertEqual(orden, ("pr", "merge", "7", "--merge", "--match-head-commit", self.punta, "-R", "yo/demo"))
         self.assertEqual(self.git("rev-parse", "origin/main"), self.github.git("rev-parse", "main"))
         self.assertEqual(self.git("rev-parse", "main"), self.base)  # la carpeta de la persona no se toca
+
+    def test_sube_y_se_pone_al_dia_por_el_remoto_de_github_aunque_no_sea_origin(self):
+        self.git("remote", "rename", "origin", "github")
+        self.git("update-ref", "-d", "refs/remotes/github/main")
+        self.aprobar(remoto="github")
+        self.assertEqual(self.paso()["paso"], "fusionada")
+        self.assertTrue(self.en_main(self.punta))
+        self.assertEqual(self.git("rev-parse", "github/main"), self.github.git("rev-parse", "main"))
+        self.assertEqual(self.git("for-each-ref", "refs/remotes/origin"), "", "no deja en su repo un «origin» que no tiene")
+
+    def test_una_apuntada_por_una_version_anterior_sigue_por_origin(self):
+        self.aprobar()
+        fichero = self.raiz / "datos" / "fusiones" / f"{AGENTE}.json"
+        estado = json.loads(fichero.read_text())
+        del estado["remoto"]
+        fichero.write_text(json.dumps(estado))
+        self.assertEqual(self.paso()["paso"], "fusionada")
 
     def test_si_la_ci_no_pasa_se_para_y_dice_cual(self):
         self.github.comprobaciones, self.github.estado = [comprobacion(), comprobacion("FAILURE", "Lint")], "UNSTABLE"

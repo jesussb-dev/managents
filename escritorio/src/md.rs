@@ -103,20 +103,9 @@ fn celdas(fila: &str) -> Vec<String> {
     fila.strip_suffix('|').unwrap_or(fila).split('|').map(|celda| celda.trim().into()).collect()
 }
 
-fn sin_comentarios(texto: &str) -> String {
-    let mut hecho = String::new();
-    let mut resto = texto;
-    while let Some((antes, desde)) = resto.split_once("<!--") {
-        let Some((_, despues)) = desde.split_once("-->") else { break };
-        hecho += antes;
-        resto = despues;
-    }
-    hecho + resto
-}
-
+/// Los comentarios HTML los quita el servidor: un `<!--` que llegue hasta aquí es texto.
 pub fn bloques(texto: &str) -> Vec<Bloque> {
-    let limpio = sin_comentarios(texto);
-    let lineas: Vec<&str> = limpio.lines().collect();
+    let lineas: Vec<&str> = texto.lines().collect();
     let mut hechos = Vec::new();
     let mut parrafo: Vec<&str> = Vec::new();
     let mut i = 0;
@@ -356,7 +345,8 @@ mod pruebas {
 
     #[test]
     fn los_bloques_de_una_ficha() {
-        let texto = "# Uno\n\nDos\ntres\n<!-- no -->\n- a\n  sigue\n  - b\n1. c\n\n| x | y |\n|---|---|\n| 1 | 2 |\n```bash\n# no es título\n```";
+        let texto =
+            "# Uno\n\nDos\ntres\n- a\n  sigue\n  - b\n1. c\n\n| x | y |\n|---|---|\n| 1 | 2 |\n```bash\n# no es título\n```";
         assert_eq!(
             bloques(texto),
             [
@@ -368,6 +358,13 @@ mod pruebas {
             ]
         );
         assert_eq!(bloques("```\nsin cerrar"), [Bloque::Codigo("sin cerrar".into())]);
+    }
+
+    #[test]
+    fn nombrar_un_comentario_no_esconde_nada() {
+        let texto = "Usa `<!--` aquí\n\n## Dos\n\ny `-->` allí";
+        let parrafo = |texto: &str| Bloque::Parrafo(texto.into());
+        assert_eq!(bloques(texto), [parrafo("Usa `<!--` aquí"), Bloque::Titulo(2, "Dos".into()), parrafo("y `-->` allí")]);
     }
 
     #[test]

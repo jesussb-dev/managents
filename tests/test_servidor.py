@@ -3034,5 +3034,94 @@ class PaginaQueSeVa(ConServidor):
         self.assertIn("BrokenPipeError", self.terminal.getvalue())
 
 
+class NotasQueNoSeLeen(ConServidor):
+    """Una nota en otra codificación se lee; la que no se puede leer se queda en su proyecto, y el panel dice por qué."""
+
+    def setUp(self):
+        super().setUp()
+        self.otra = self.notas.parent / "Otra"
+        self.otra.mkdir()
+        (self.otra / "Ficha.md").write_text(FICHA.format(ruta=self.repo.parent / "Otra"), encoding="utf-8")
+
+    def romper(self, nombre):
+        (self.notas / nombre).unlink()
+        (self.notas / nombre).mkdir()  # sirve también si las pruebas las pasa root, que lee lo que no tiene permiso
+        return str(self.notas / nombre)
+
+    def en_la_lista(self):
+        estado, datos = self.pedir("GET", "/api/proyectos")
+        self.assertEqual(estado, 200, datos)
+        proyectos = {proyecto["nombre"]: proyecto for proyecto in datos["proyectos"]}
+        self.assertEqual(set(proyectos), {"Demo", "Otra", "SinFicha"})
+        return proyectos["Demo"]
+
+    def detalle(self):
+        estado, datos = self.pedir("GET", "/api/proyecto?nombre=Demo")
+        self.assertEqual(estado, 200, datos)
+        return datos
+
+    def test_en_otra_codificacion_se_ve_igual_y_se_avisa_de_cual_es(self):
+        antes = self.detalle()
+        self.assertEqual(antes["aviso_sesiones"], [])
+        for nombre in ("Ficha.md", "Tareas.md", "Bitacora.md"):
+            with self.subTest(nombre):
+                nota = self.notas / nombre
+                crudo = nota.read_bytes()
+                nota.write_bytes((crudo.decode() + "\nAñadido\n").encode())
+                bien = self.detalle()
+                nota.write_bytes((crudo.decode() + "\nAñadido\n").encode("cp1252"))
+                self.assertTrue(self.en_la_lista()["tiene_ficha"])
+                datos = self.detalle()
+                (aviso,) = datos.pop("aviso_sesiones")
+                self.assertIn(str(nota), aviso)
+                self.assertIn("UTF-8", aviso)
+                bien.pop("aviso_sesiones")
+                self.assertEqual(datos, bien)
+                nota.write_bytes(crudo)
+
+    def test_las_reglas_en_otra_codificacion_tambien(self):
+        reglas_md = self.configuracion.boveda / "Agente" / "Reglas.md"
+        reglas_md.write_bytes("Sé breve.\n".encode("latin-1"))
+        (aviso,) = self.detalle()["aviso_sesiones"]
+        self.assertIn(str(reglas_md), aviso)
+
+    def test_una_ficha_que_no_se_puede_leer_no_impide_arrancar_ni_ver_los_demas(self):
+        ruta = self.romper("Ficha.md")
+        self.panel.volcar_todo()  # lo primero que se hace al arrancar
+        demo = self.en_la_lista()
+        self.assertTrue(demo["tiene_ficha"])  # si no, ofrecería crear otra encima
+        self.assertIn(ruta, demo["resumen"])
+        datos = self.detalle()
+        self.assertEqual(len(datos["aviso_sesiones"]), 1)
+        self.assertIn(ruta, datos["aviso_sesiones"][0])
+        self.assertIsNone(datos["arranque"])
+
+    def test_con_la_ficha_ilegible_no_se_hace_nada_porque_no_se_sabe_en_que_carpeta(self):
+        ruta = self.romper("Ficha.md")
+        for camino, cuerpo in (
+            ("/api/sesion", {}), ("/api/ficha", {}), ("/api/baja", {"confirmacion": "Demo"}), ("/api/reglas", {}),
+            ("/api/archivar", {}), ("/api/servicio", {"servicio": "infra", "accion": "arrancar"}),
+        ):
+            with self.subTest(camino):
+                estado, datos = self.pedir("POST", camino, {"proyecto": "Demo", **cuerpo})
+                self.assertEqual(estado, 409)
+                self.assertIn(ruta, datos["error"])
+        self.assertTrue(self.repo.is_dir())
+        self.assertEqual((self.lanzamientos, self.abiertas.lista()), ([], []))
+
+    def test_unas_tareas_que_no_se_pueden_leer_dejan_ver_lo_demas_y_no_pasan_por_ninguna(self):
+        ruta = self.romper("Tareas.md")
+        demo = self.en_la_lista()
+        self.assertIn(ruta, demo["resumen"])
+        datos = self.detalle()
+        self.assertEqual(len(datos["aviso_sesiones"]), 1)
+        self.assertIn(ruta, datos["aviso_sesiones"][0])
+        self.assertTrue(datos["ficha"])
+        self.assertTrue(datos["bitacora"])
+        estado, datos = self.pedir("POST", "/api/archivar", {"proyecto": "Demo"})
+        self.assertEqual(estado, 500)
+        self.assertIn(ruta, datos["error"])  # el motivo, y no «Error interno»
+
+
 if __name__ == "__main__":
     unittest.main()

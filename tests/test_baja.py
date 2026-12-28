@@ -128,12 +128,20 @@ class SiFalla(Base):
         self.todo_en_su_sitio()
 
     def test_si_inicio_no_se_puede_leer_vuelve_todo(self):
-        with self.inicio.open("ab") as fichero:
-            fichero.write(b"\xff\n")
+        self.inicio.unlink()
+        self.inicio.mkdir()
         with self.assertRaises(baja.NoSePuede) as caso:
             self.borrar()
         self.assertIn("todo sigue en su sitio", str(caso.exception))
-        self.todo_en_su_sitio()
+        self.assertTrue(self.repo.is_dir() and self.notas.is_dir())
+
+    def test_un_inicio_en_otra_codificacion_solo_pierde_su_linea(self):
+        texto = self.inicio.read_text(encoding="utf-8") + "Año\n"
+        self.inicio.write_bytes(texto.encode("cp1252"))
+        self.borrar()
+        quedan = [linea for linea in texto.splitlines() if not linea.startswith(f"- [[Proyectos/{self.NOMBRE}/")]
+        self.assertLess(len(quedan), len(texto.splitlines()))
+        self.assertEqual(self.inicio.read_text(encoding="utf-8").splitlines(), quedan)
 
     def test_si_tampoco_se_puede_devolver_dice_donde_ha_quedado(self):
         mover = os.rename

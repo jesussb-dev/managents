@@ -1,11 +1,12 @@
 """Configuración de ManAgents y descubrimiento de proyectos."""
 
 import json
+import os
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 from managents import editor, servicios
-from managents.boveda import TOPE_RESUMEN, leer, leer_cabecera
+from managents.boveda import TOPE_RESUMEN, NotaIlegible, leer, leer_cabecera
 from managents.idioma import t
 
 RUTA = Path.home() / ".config" / "managents" / "config.json"
@@ -51,6 +52,8 @@ class Proyecto:
     notas: Path | None  # carpeta del proyecto en la bóveda; None si aún no tiene ficha
     cabecera: dict
     existe: bool
+    # Por qué no se puede leer su ficha. Entonces `ruta` es una suposición: se enseña, pero no se hace nada en ella.
+    fallo: str = ""
 
 
 def cargar(ruta=RUTA):
@@ -135,24 +138,34 @@ def _herramientas(ruta, crudo):
 
 
 def descubrir(configuracion):
-    """Proyectos con ficha en la bóveda, más las carpetas de proyectos que aún no tienen ficha."""
+    """Proyectos con ficha en la bóveda, más las carpetas de proyectos que aún no tienen ficha.
+
+    Lo que le pase a una ficha se queda en su proyecto (`fallo`): los demás salen igual.
+    """
     proyectos = {}
     carpeta_de_fichas = configuracion.boveda / "Proyectos"
     if carpeta_de_fichas.is_dir():
         for notas in carpeta_de_fichas.iterdir():
-            cabecera, _ = leer_cabecera(leer(notas / "Ficha.md"))
+            try:
+                cabecera, _ = leer_cabecera(leer(notas / "Ficha.md"))
+            except NotaIlegible as error:
+                ruta = configuracion.proyectos / notas.name
+                proyectos[notas.name] = Proyecto(notas.name, ruta, notas, {}, os.path.isdir(ruta), str(error))
+                continue
             if not cabecera.get("ruta"):
                 continue
-            ruta = Path(cabecera["ruta"]).expanduser()
-            proyectos[notas.name] = Proyecto(notas.name, ruta, notas, cabecera, ruta.is_dir())
+            # Las de `os.path` no fallan con lo que haya escrito en la ficha: `~quien` sin ese usuario, una carpeta sin
+            # permiso o un enlace a sí mismo son una carpeta que no está.
+            ruta = Path(os.path.expanduser(cabecera["ruta"]))
+            proyectos[notas.name] = Proyecto(notas.name, ruta, notas, cabecera, os.path.isdir(ruta))
 
-    con_ficha = {proyecto.ruta.resolve() for proyecto in proyectos.values()}
+    con_ficha = {os.path.realpath(proyecto.ruta) for proyecto in proyectos.values()}
     if configuracion.proyectos.is_dir():
         for carpeta in configuracion.proyectos.iterdir():
-            if carpeta.name.startswith(".") or not carpeta.is_dir():
+            if carpeta.name.startswith(".") or not os.path.isdir(carpeta):
                 continue
             # Si una ficha ya usa ese nombre para otra ruta, manda la ficha.
-            if carpeta.resolve() in con_ficha or carpeta.name in proyectos:
+            if os.path.realpath(carpeta) in con_ficha or carpeta.name in proyectos:
                 continue
             proyectos[carpeta.name] = Proyecto(carpeta.name, carpeta, None, {}, True)
 

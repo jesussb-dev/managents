@@ -154,5 +154,42 @@ class Descubrir(CarpetaTemporal):
         self.assertEqual([p.nombre for p in config.descubrir(self.configuracion())], ["Alfa", "beta", "Gamma"])
 
 
+class UnaFichaMala(CarpetaTemporal):
+    """Lo que tenga una ficha es cosa de su proyecto: los demás salen igual."""
+
+    def setUp(self):
+        super().setUp()
+        for nombre in ("Buena", "Mala"):
+            (self.proyectos / nombre).mkdir()
+            self.ficha(nombre, self.proyectos / nombre, resumen="Diseño")
+        self.mala = self.boveda / "Proyectos" / "Mala" / "Ficha.md"
+
+    def descubrir(self):
+        proyectos = config.descubrir(self.configuracion())
+        self.assertEqual([proyecto.nombre for proyecto in proyectos], ["Buena", "Mala"])
+        self.assertEqual((proyectos[0].fallo, proyectos[0].cabecera["resumen"]), ("", "Diseño"))
+        return proyectos[1]
+
+    def test_en_otra_codificacion_es_un_proyecto_como_los_demas(self):
+        texto = self.mala.read_text(encoding="utf-8")
+        for codificacion in ("latin-1", "utf-16", "utf-8-sig"):
+            with self.subTest(codificacion):
+                self.mala.write_bytes(texto.encode(codificacion))
+                mala = self.descubrir()
+                self.assertEqual((mala.fallo, mala.cabecera["resumen"], mala.notas), ("", "Diseño", self.mala.parent))
+
+    def test_la_que_no_se_puede_leer_sale_con_el_motivo_y_no_como_si_no_tuviera_ficha(self):
+        self.mala.unlink()
+        self.mala.mkdir()
+        mala = self.descubrir()
+        self.assertIn(str(self.mala), mala.fallo)
+        self.assertEqual((mala.notas, mala.ruta), (self.mala.parent, self.proyectos / "Mala"))
+
+    def test_una_ruta_de_un_usuario_que_no_existe_es_una_carpeta_que_no_esta(self):
+        self.mala.write_text("---\nruta: ~no-hay-nadie-asi/Mala\n---\n", encoding="utf-8")
+        mala = self.descubrir()
+        self.assertEqual((mala.fallo, mala.existe), ("", False))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -232,6 +232,8 @@
   "El agente trabaja aislado y este sistema no deja a «{programa}» hacerlo: {motivo}": "The agent runs isolated and this system does not let “{programa}” do it: {motivo}",
   "no ha contestado a tiempo": "it did not answer in time",
   "ManAgents en marcha. Ábrelo con este enlace (vale hasta que lo pares con Ctrl+C):\n\n  {direccion}\n": "ManAgents is running. Open it with this link (valid until you stop it with Ctrl+C):\n\n  {direccion}\n",
+  "No se puede leer {ruta}: {motivo}": "Cannot read {ruta}: {motivo}",
+  "{ruta} no está en UTF-8. ManAgents la lee igual, pero otros programas pueden ver mal las tildes: guárdala en UTF-8.": "{ruta} is not in UTF-8. ManAgents reads it anyway, but other programs may show accented letters wrong: save it as UTF-8.",
   "No hay ningún proyecto llamado «{nombre}».": "There is no project called “{nombre}”.",
   "Definir · {proyecto}": "Define · {proyecto}",
   "«{proyecto}» no tiene ese servicio en la configuración de ManAgents.": "“{proyecto}” does not have that service in ManAgents's configuration.",

@@ -194,9 +194,12 @@ class Panel:
         self.avisos.mirar(quien, terminal)
         return {"hecho": True}
 
-    def _buscar(self, nombre):
+    def _buscar(self, nombre, para_verlo=False):
+        """El proyecto. Si su ficha no se puede leer no se sabe cuál es su carpeta: solo se da `para_verlo`."""
         for proyecto in config.descubrir(self.configuracion):
             if proyecto.nombre == nombre:
+                if proyecto.fallo and not para_verlo:
+                    raise Fallo(409, proyecto.fallo)
                 return proyecto
         raise Fallo(404, t("No hay ningún proyecto llamado «{nombre}».", nombre=nombre))
 
@@ -327,7 +330,7 @@ class Panel:
         cabecera = proyecto.cabecera
         return {
             "nombre": proyecto.nombre,
-            "resumen": cabecera.get(f"resumen_{idioma.actual()}") or cabecera.get("resumen", ""),
+            "resumen": proyecto.fallo or cabecera.get(f"resumen_{idioma.actual()}") or cabecera.get("resumen", ""),
             "estado": proyecto.cabecera.get("estado", ""),
             "ruta": str(proyecto.ruta),
             "existe": proyecto.existe,
@@ -339,10 +342,15 @@ class Panel:
         lista = []
         for proyecto in config.descubrir(self.configuracion):
             las_sesiones = self._sesiones(proyecto)
+            basico = self._basico(proyecto)
+            try:
+                abiertas = sum(not tarea.hecha for tarea in self._tareas(proyecto))
+            except boveda.NotaIlegible as error:  # es cosa de este proyecto, y se dice en él: los demás salen igual
+                abiertas, basico["resumen"] = 0, str(error)
             lista.append(
                 {
-                    **self._basico(proyecto),
-                    "tareas_abiertas": sum(not tarea.hecha for tarea in self._tareas(proyecto)),
+                    **basico,
+                    "tareas_abiertas": abiertas,
                     "sesiones": len(las_sesiones),
                     "planetas": len(sesiones.planetas(las_sesiones)),
                     "ultima_actividad": las_sesiones[0].fecha if las_sesiones else None,
@@ -355,16 +363,32 @@ class Panel:
         }
 
     def proyecto(self, nombre):
-        proyecto = self._buscar(nombre)
+        proyecto = self._buscar(nombre, para_verlo=True)
         las_sesiones, avisos = self._todas_las_sesiones(proyecto)
+        agente = self.configuracion.boveda / "Agente"
+        if proyecto.notas:
+            leidas = [proyecto.notas / nota for nota in ("Ficha.md", "Tareas.md", "Tareas-hechas.md", "Bitacora.md")]
+            for nota in (*leidas, agente / "Reglas.md", agente / "Lecciones" / f"{boveda.LECCIONES_SIEMPRE}.md"):
+                if boveda.en_otra_codificacion(nota):
+                    avisos.append(t("{ruta} no está en UTF-8. ManAgents la lee igual, pero otros programas pueden ver mal las tildes: guárdala en UTF-8.", ruta=nota))
+
+        def si_se_lee(hacer, si_no):
+            """Lo que falta por una nota que no se puede leer se queda vacío, y arriba se dice cuál es y por qué."""
+            try:
+                return hacer()
+            except boveda.NotaIlegible as error:
+                if str(error) not in avisos:
+                    avisos.append(str(error))
+                return si_no
+
         datos = {
             **self._basico(proyecto),
             "sesiones": [{**asdict(sesion), "titulo": sesion.nombre or sesion.titulo, "borrable": sesion.herramienta in self._borrables()} for sesion in las_sesiones],
             "planetas": sesiones.planetas(las_sesiones),
             "aviso_sesiones": avisos,
-            "tareas": self._tareas_para_la_pagina(proyecto),
-            "archivadas": len(self._archivadas(proyecto)),
-            "informes": informe.lista(proyecto.notas),
+            "tareas": si_se_lee(lambda: self._tareas_para_la_pagina(proyecto), []),
+            "archivadas": len(si_se_lee(lambda: self._archivadas(proyecto), [])),
+            "informes": si_se_lee(lambda: informe.lista(proyecto.notas), []),
             "ficha": "",
             "bitacora": [],
             "arranque": None,
@@ -375,20 +399,23 @@ class Panel:
             "herramienta": self._herramienta_por_defecto(proyecto),
         }
         if proyecto.notas:
-            cabecera, ficha = boveda.leer_cabecera(boveda.leer(proyecto.notas / "Ficha.md"))
-            entradas = boveda.leer_bitacora(boveda.leer(proyecto.notas / "Bitacora.md"), ENTRADAS_DE_BITACORA)
-            resumen = boveda.construir_resumen(
-                proyecto.nombre,
-                proyecto.notas,
-                boveda.leer(self.configuracion.boveda / "Agente" / "Reglas.md"),
-                self.configuracion.tope_resumen,
-                boveda.lecciones_de(self.configuracion.boveda),
+            cabecera, ficha = boveda.leer_cabecera(si_se_lee(lambda: boveda.leer(proyecto.notas / "Ficha.md"), ""))
+            entradas = boveda.leer_bitacora(si_se_lee(lambda: boveda.leer(proyecto.notas / "Bitacora.md"), ""), ENTRADAS_DE_BITACORA)
+            resumen = si_se_lee(
+                lambda: boveda.construir_resumen(
+                    proyecto.nombre,
+                    proyecto.notas,
+                    boveda.leer(agente / "Reglas.md"),
+                    self.configuracion.tope_resumen,
+                    boveda.lecciones_de(self.configuracion.boveda),
+                ),
+                None,
             )
             datos.update(
                 ficha=ficha,
                 actualizada=cabecera.get("actualizada", ""),
                 bitacora=[asdict(entrada) for entrada in entradas],
-                arranque={
+                arranque=resumen and {
                     "caracteres": len(resumen),
                     "tokens": round(len(resumen) / CARACTERES_POR_TOKEN),
                     "tope": self.configuracion.tope_resumen,
@@ -1756,6 +1783,8 @@ class Manejador(BaseHTTPRequestHandler):
             estado, datos = 200, self._api(metodo, partes)
         except Fallo as fallo:
             estado, datos = fallo.estado, {"error": fallo.mensaje}
+        except boveda.NotaIlegible as error:
+            estado, datos = 500, {"error": str(error)}
         except Exception:
             traceback.print_exc()
             estado, datos = 500, {"error": t("Error interno de ManAgents. El detalle está en su terminal.")}

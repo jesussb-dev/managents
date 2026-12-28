@@ -115,6 +115,17 @@ class Activar(Base):
         self.assertEqual(((self.repo / ".git" / "config").read_text(), boveda.leer(self.repo / ".git" / "info" / "exclude")), antes)
         self.confirmar("PROHIBIDO")
 
+    def test_un_nombre_ignorado_que_no_es_utf_8_se_queda_byte_a_byte(self):
+        exclude = self.repo / ".git" / "info" / "exclude"
+        exclude.parent.mkdir(exist_ok=True)
+        antes = b"/a\xf1o.txt\n"
+        exclude.write_bytes(antes)
+        self.activar()
+        self.assertTrue(exclude.read_bytes().startswith(antes))
+        self.assertGreater(len(exclude.read_bytes()), len(antes))
+        self.controles.desactivar()
+        self.assertEqual(exclude.read_bytes(), antes)
+
     def test_conserva_los_ajustes_y_los_ganchos_que_hubiera(self):
         suyo = {"permissions": {"allow": ["Bash(ls)"]}, "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "mio"}]}]}}
         self.local.parent.mkdir(exist_ok=True)
@@ -151,7 +162,7 @@ class Activar(Base):
         visto = []
         de_verdad = boveda._escribir
         self.local.write_text(json.dumps({**json.loads(self.local.read_text()), "model": "x"}))
-        with mock.patch.object(boveda, "_escribir", side_effect=lambda ruta, texto: (visto.append(self.controles.en_git()), de_verdad(ruta, texto))):
+        with mock.patch.object(boveda, "_escribir", side_effect=lambda ruta, texto, **mas: (visto.append(self.controles.en_git()), de_verdad(ruta, texto))):
             self.controles.desactivar()
         self.assertEqual(visto[0], False)
 
@@ -338,6 +349,14 @@ class LaOrden(Base):
         with contextlib.redirect_stdout(io.StringIO()) as salida, contextlib.redirect_stderr(io.StringIO()) as error:
             codigo = reglas.main(list(argumentos), self.conf, claude=str(self.claude))
         return codigo, salida.getvalue() + error.getvalue()
+
+    def test_con_la_ficha_ilegible_dice_por_que_y_no_toca_la_carpeta(self):
+        ficha = self.conf.boveda / "Proyectos" / "Demo" / "Ficha.md"
+        ficha.mkdir(parents=True)
+        codigo, dicho = self.correr("activar", "Demo")
+        self.assertNotEqual(codigo, 0)
+        self.assertIn(str(ficha), dicho)
+        self.assertFalse(self.local.exists())
 
     def test_estado_falla_si_falta_algo(self):
         codigo, dicho = self.correr("estado", "Demo")

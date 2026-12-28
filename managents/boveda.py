@@ -1,5 +1,6 @@
 """Lee y escribe las notas de un proyecto en la bóveda y construye su resumen de arranque."""
 
+import codecs
 import fcntl
 import json
 import os
@@ -29,6 +30,12 @@ class TareaNoEncontrada(Exception):
     """La tarea que se quiere marcar ya no está en el fichero."""
 
 
+class NotaIlegible(OSError):
+    """La nota está pero el sistema no deja leerla (permisos, un enlace roto…). Su texto dice cuál es y por qué.
+
+    No es lo mismo que no tener nota: quien la tomara por vacía escribiría encima."""
+
+
 @dataclass
 class Tarea:
     linea: int
@@ -51,20 +58,58 @@ class Entrada:
     cuerpo: str
 
 
+def _de_windows(error):
+    """Los bytes que no son UTF-8, como Windows-1252; los cinco que allí no son nada, como Latin-1. Cada byte da una letra
+    distinta, así que al reescribir la nota no se pierde ninguno."""
+    crudo = error.object[error.start : error.end]
+    return "".join(bytes([byte]).decode("latin-1" if byte in b"\x81\x8d\x8f\x90\x9d" else "cp1252") for byte in crudo), error.end
+
+
+codecs.register_error("managents-de-windows", _de_windows)
+
+
+def _descifrar(crudo):
+    if crudo.startswith((codecs.BOM_UTF16_LE, codecs.BOM_UTF16_BE)):
+        try:
+            return crudo.decode("utf-16")
+        except UnicodeDecodeError:
+            pass
+    # `utf-8-sig` quita la marca que ponen algunos editores: delante de la cabecera, la ficha parecía no tenerla.
+    return crudo.decode("utf-8-sig", "managents-de-windows")
+
+
 def leer(ruta):
-    """Texto de una nota, o cadena vacía si no existe."""
+    """Texto de una nota, o cadena vacía si no existe. Si existe y no se puede leer, `NotaIlegible`.
+
+    Las notas las escriben también otros programas, y no todos en UTF-8: se leen igual, y si ManAgents las reescribe
+    quedan en UTF-8.
+    """
     try:
-        return Path(ruta).read_text(encoding="utf-8")
+        crudo = Path(ruta).read_bytes()
     except (FileNotFoundError, NotADirectoryError):
         return ""
+    except OSError as error:
+        raise NotaIlegible(t("No se puede leer {ruta}: {motivo}", ruta=ruta, motivo=error.strerror or error)) from error
+    return _descifrar(crudo).replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _escribir(ruta, texto):
+def en_otra_codificacion(ruta):
+    """Si la nota se lee pero no es UTF-8: ManAgents la entiende, pero otros programas verán mal las tildes."""
+    try:
+        Path(ruta).read_bytes().decode("utf-8")
+    except UnicodeDecodeError:
+        return True
+    except OSError:
+        pass
+    return False
+
+
+def _escribir(ruta, texto, errores="strict"):
     """Cambia el fichero entero de una vez. El temporal es de cada escritura: compartido, dos a la vez se lo quitan."""
     ruta = Path(ruta)
     temporal = ruta.with_name(f".{ruta.name}.{uuid.uuid4().hex}.tmp")
     try:
-        temporal.write_text(texto, encoding="utf-8")
+        temporal.write_text(texto, encoding="utf-8", errors=errores)
         os.replace(temporal, ruta)
     except BaseException:
         temporal.unlink(missing_ok=True)

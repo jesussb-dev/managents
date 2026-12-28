@@ -45,7 +45,7 @@ pub struct Detalle {
     /// Con qué se abren sus notas, si hay con qué.
     #[serde(default)]
     pub editor: Option<Editor>,
-    /// Las listas de sesiones que no se pudieron leer.
+    /// Las listas de sesiones y las notas que no se pudieron leer, y las notas que no están en UTF-8.
     #[serde(default)]
     pub aviso_sesiones: Vec<String>,
     /// Con qué se puede abrir una sesión nueva, y lo que hay en el equipo pero no se puede usar.

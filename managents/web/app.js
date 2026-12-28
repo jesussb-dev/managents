@@ -405,7 +405,7 @@ function pintarIdentidad() {
         h('span', {}, t('Arranca con el resumen de la bóveda')),
         h('span', { clase: 'shrink-0 font-semibold whitespace-nowrap tabular-nums text-tinta-2' }, `≈ ${enMiles(d.arranque.tokens)} tokens`)),
       h('div', { clase: 'mt-1.5 h-1.5 overflow-hidden rounded-full bg-niebla/15', title: t('{n} de {tope} caracteres', { n: conMiles(d.arranque.caracteres), tope: conMiles(d.arranque.tope) }) }, lleno));
-  } else {
+  } else if (!d.tiene_ficha) {
     arranque = h('p', { clase: 'mt-3 text-xs text-tinta-3' }, t('Abre una sesión de Claude Code que redacta la ficha con las plantillas de la bóveda.'));
   }
 
@@ -436,7 +436,7 @@ function pintarIdentidad() {
 
   identidad.replaceChildren(h('div', { clase: `${DESPLAZA} p-5` },
     h('h1', { clase: 'font-titulo text-5xl leading-none font-light tracking-tight wrap-anywhere' }, d.nombre),
-    d.resumen && h('p', { clase: 'mt-3 leading-snug' }, d.resumen),
+    d.resumen && h('p', { clase: 'mt-3 leading-snug wrap-anywhere' }, d.resumen),
     h('div', { clase: 'mt-3.5 flex flex-wrap items-center gap-2' },
       d.estado && h('span', { clase: 'inline-flex items-center gap-1.5 rounded-full border border-verde/50 bg-verde/8 px-2.5 py-0.5 text-xs text-verde' },
         h('span', { clase: 'size-1.5 rounded-full bg-verde shadow-[0_0_6px_rgba(92,200,184,0.9)]' }), d.estado),
@@ -665,8 +665,8 @@ function pintarSesiones() {
       todas.length > 0 && h('span', { clase: 'rounded-full bg-niebla/12 px-2 text-xs font-semibold tabular-nums text-tinta-2' },
         estado.busqueda ? t('{n} de {total}', { n: filtradas.length, total: todas.length }) : todas.length),
       todas.length > 1 && orden),
-    // Lo que no se pudo leer (la base de OpenCode, por ejemplo): la lista sigue con lo demás.
-    ...((d.aviso_sesiones || []).length ? [h('div', { clase: 'flex-none border-b border-niebla/15 px-5 py-2 text-xs text-coral', role: 'status' },
+    // Lo que no se pudo leer (la base de OpenCode o una nota, por ejemplo): la lista sigue con lo demás.
+    ...((d.aviso_sesiones || []).length ? [h('div', { clase: 'flex-none border-b border-niebla/15 px-5 py-2 text-xs wrap-anywhere text-coral', role: 'status' },
       d.aviso_sesiones.map((aviso) => h('p', {}, aviso)))] : []),
     h('div', { clase: `${DESPLAZA} px-2.5 pt-1.5 pb-3`, 'data-desplaza': true }, contenido));
   panelSesiones.querySelector('[data-desplaza]').scrollTop = altura;

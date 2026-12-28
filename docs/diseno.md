@@ -100,6 +100,13 @@ Plantillas/                   modelos de ficha y de mapa
 Un proyecto es una ficha con `ruta` en su cabecera. Las carpetas de `~/Projects` que no tienen ficha
 también salen en el panel y ofrecen «Crear ficha», que abre una sesión con el encargo de redactarla.
 
+Las notas las escriben también otros programas, así que lo que le pase a una se queda en su proyecto:
+
+- En otra codificación (UTF-16, o Windows-1252 entera o en parte) se lee igual, y el panel avisa de cuál es. Si ManAgents
+  la reescribe, queda en UTF-8 sin perder ningún byte. Con la marca BOM delante, la ficha sigue valiendo.
+- La que el sistema no deja leer (permisos, un enlace a sí mismo) no se toma por vacía, porque se escribiría encima: el
+  proyecto sale con el motivo. Si es la ficha, no se sabe cuál es su carpeta y no se deja hacer nada en él.
+
 ### Crear un proyecto
 
 «+» pide un nombre, una frase sobre qué es y, si se quiere, la primera tarea. Con eso ManAgents crea en

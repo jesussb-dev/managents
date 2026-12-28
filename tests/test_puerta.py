@@ -197,8 +197,86 @@ class LaSituacion(ConGitHub):
         self.assertEqual(self.caso(), puerta.SERVIDOR)
         self.rama = (1, "", "HTTP 401: Bad credentials")
         self.assertEqual(self.caso(), puerta.NO_SE_SABE)
-        self.git("remote", "set-url", "origin", "git@gitlab.com:yo/demo.git")
+        self.git("remote", "set-url", "origin", "https://gitlab.com/yo/demo.git")
         self.assertEqual(self.caso(), puerta.SIN_GITHUB)
+
+    def alias(self, guion='case "$3" in git@trabajo) echo hostname github.com;; *) echo "hostname ${3#*@}";; esac'):
+        """Un `ssh` que resuelve «trabajo» como lo haría con su configuración; el de verdad no mira el HOME de la prueba."""
+        bin_ = self.raiz / "bin"
+        bin_.mkdir(exist_ok=True)
+        (bin_ / "ssh").write_text(f'#!/bin/sh\n[ "$1 $2" = "-G --" ] || exit 9\n{guion}\n')
+        (bin_ / "ssh").chmod(0o755)
+        if not os.environ["PATH"].startswith(f"{bin_}:"):
+            os.environ["PATH"] = f"{bin_}:{os.environ['PATH']}"
+
+    def en(self, url):
+        self.git("remote", "set-url", "origin", url)
+        ahora = self.controles.situacion()
+        return ahora.caso, ahora.repo
+
+    def test_un_alias_de_ssh_que_va_a_github_es_github(self):
+        self.alias()
+        for url in ("git@trabajo:Yo/Demo.git", "ssh://git@trabajo/Yo/Demo.git", "ssh://git@trabajo:22/Yo/Demo", "git+ssh://git@trabajo/yo/demo.git",
+                    "git@trabajo:/yo/demo.git", "git@github.com-trabajo:yo/demo.git", "https://GitHub.com/Yo/Demo.git"):
+            with self.subTest(url):
+                self.assertEqual(self.en(url), (puerta.LOCAL, REPO))
+        self.git("config", "url.git@trabajo:.insteadOf", "mio:")
+        self.assertEqual(self.en("mio:yo/demo.git"), (puerta.LOCAL, REPO))
+
+    def test_lo_que_consta_que_es_de_otro_servidor_no_es_github(self):
+        self.alias()
+        for url in ("git@casa:yo/demo.git", "ssh://git@gitlab.com/yo/demo.git", "https://gitlab.com/yo/demo.git", "/srv/git/demo.git", "../demo.git",
+                    "file:///srv/demo.git"):
+            with self.subTest(url):
+                self.assertEqual(self.en(url)[0], puerta.SIN_GITHUB)
+        self.git("remote", "remove", "origin")
+        self.assertEqual(self.caso(), puerta.SIN_GITHUB)
+
+    def test_si_no_se_sabe_adonde_va_no_se_da_por_que_no_hay_github(self):
+        for guion in ("echo 'Bad configuration option' >&2; exit 255", "echo user git"):
+            with self.subTest(guion):
+                self.alias(guion)
+                self.assertEqual(self.en("git@trabajo:yo/demo.git")[0], puerta.NO_SE_SABE)
+        self.alias("sleep 5")
+        self.controles.ejecutar = lambda orden, **mas: self.ejecutar(orden, **mas, **({"espera": 0.2} if orden[0] == "ssh" else {}))
+        self.assertEqual(self.caso(), puerta.NO_SE_SABE)
+        self.controles.ejecutar = lambda orden, **mas: servicios.Resultado(None, "", "") if orden[0] == "git" else self.fail(orden)
+        self.assertEqual(self.caso(), puerta.NO_SE_SABE, "git no contesta")
+        self.controles.ejecutar = self.ejecutar
+        self.assertEqual(self.en("https://github.com/yo")[0], puerta.NO_SE_SABE, "es GitHub, y no se sabe qué repo")
+
+    def test_sin_ssh_instalado_tampoco_se_sabe(self):
+        self.git("remote", "set-url", "origin", "git@trabajo:yo/demo.git")
+
+        def ejecutar(orden, **mas):
+            if orden[0] == "ssh":
+                raise FileNotFoundError(2, "No such file or directory", "ssh")
+            return self.ejecutar(orden, **mas)
+
+        self.controles.ejecutar = ejecutar
+        self.assertEqual(self.caso(), puerta.NO_SE_SABE)
+
+    def test_con_otra_orden_de_ssh_el_alias_sin_resolver_no_se_sabe_y_no_se_ejecuta(self):
+        self.alias()
+        self.git("config", "core.sshCommand", f"touch '{self.raiz}/ejecutado'; ssh -F otra")
+        self.assertEqual(self.en("git@casa:yo/demo.git")[0], puerta.NO_SE_SABE)
+        self.assertEqual(self.en("git@gitlab.com:yo/demo.git")[0], puerta.SIN_GITHUB)
+        self.git("config", "--unset", "core.sshCommand")
+        self.assertEqual(self.en("git@casa:yo/demo.git")[0], puerta.SIN_GITHUB)
+        for variable in ("GIT_SSH_COMMAND", "GIT_SSH"):
+            with self.subTest(variable), mock.patch.dict(os.environ, {variable: "ssh -F otra"}):
+                self.assertEqual(self.caso(), puerta.NO_SE_SABE)
+        self.assertFalse((self.raiz / "ejecutado").exists())
+
+    def test_con_un_alias_activar_no_quita_la_puerta(self):
+        self.alias()
+        self.activar()
+        self.git("remote", "set-url", "origin", "git@trabajo:yo/demo.git")
+        self.activar()
+        self.assertTrue(self.controles.con_puerta(REPO))
+        self.alias("exit 255")
+        self.activar()
+        self.assertTrue(self.controles.con_puerta(REPO), "si no se sabe adónde va, se queda como estaba")
 
     def test_solo_se_pone_donde_github_no_puede(self):
         self.activar()

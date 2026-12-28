@@ -444,7 +444,7 @@ def _fusion(controles, ahora):
     if ahora.caso == puerta.DISPONIBLE:
         return False, t("GitHub puede proteger «{rama}» y no exige pruebas: actívalo en los ajustes del repo", rama=ahora.principal)
     if ahora.caso == puerta.NO_SE_SABE:
-        return False, t("no se sabe, GitHub no contesta ({motivo})", motivo=ahora.motivo)
+        return False, t("no se sabe, no se pudo preguntar a GitHub ({motivo})", motivo=ahora.motivo)
     if not controles.con_puerta(ahora.repo):
         return False, t("GitHub no puede proteger «{rama}» y falta la puerta local: managents reglas activar", rama=ahora.principal)
     suya = controles.puerta(ahora.repo)

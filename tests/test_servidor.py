@@ -2677,6 +2677,25 @@ class Agentes(ConServidor):
         self.assertEqual((estado, "sin sesión en gh" in datos["error"]), (409, True))
         self.assertIsNone(self.panel.fusiones.leer(self.CORTO))
 
+    def test_con_un_alias_de_ssh_no_se_ofrece_ni_se_hace_la_mezcla_local(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        self.git("remote", "add", "origin", "git@trabajo:yo/demo.git")
+        de_antes, antes = self.panel.operador.ejecutar, self.git("rev-parse", "HEAD")
+        for contesta in (servicios.Resultado(0, "hostname github.com\n", ""), servicios.Resultado(255, "", "Bad configuration option")):
+            def ejecutar(orden, contesta=contesta, **mas):
+                if orden[0] == "gh":
+                    return servicios.Resultado(1, "", "HTTP 401")
+                return contesta if orden[0] == "ssh" else de_antes(orden, **mas)
+
+            with self.subTest(contesta.codigo):
+                self.panel.operador.ejecutar = ejecutar
+                self.assertTrue(self.cambios()[1]["aprobar"]["github"])
+                estado, datos = self.aprobar(punta)
+                self.assertEqual((estado, (contesta.error or "HTTP 401") in datos["error"]), (409, True), datos)
+                self.assertIsNone(self.panel.fusiones.leer(self.CORTO))
+        self.assertEqual(self.git("rev-parse", "HEAD"), antes)
+
     def test_borrar_el_agente_olvida_su_fusion(self):
         _, punta = self.con_rama()
         self.con_git_de_verdad()

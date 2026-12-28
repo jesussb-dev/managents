@@ -1506,13 +1506,16 @@ class Panel:
         if agente is None:
             return None
         motivo = self._por_que_no_se_aprueba(agente, rama)
-        remoto = self.operador.ejecutar(["git", "remote", "get-url", "origin"], directorio=proyecto.ruta)
+        try:
+            en_github = puerta.repo_de_origin(proyecto.ruta, self.operador.ejecutar) is not None
+        except puerta.NoContesta:
+            en_github = True  # no se promete una mezcla local: al aprobar se vuelve a mirar y se dice por qué no se puede
         return {
             "proyecto": proyecto.nombre,
             "id": identificador,
             "puede": motivo is None,
             "porque": motivo,
-            "github": remoto.codigo == 0 and "github.com" in remoto.salida,
+            "github": en_github,
             "ci": bool(rama.punta) and self.fusiones.hay_flujos(proyecto.ruta, rama.punta),
             "estado": self.fusiones.para_la_pagina(identificador),
         }

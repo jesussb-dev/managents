@@ -1,5 +1,8 @@
 """Aprobar y fusionar la rama de un agente: con git de verdad y un GitHub que contesta con la forma del real."""
+import http.server
 import json
+import os
+import socket
 import subprocess
 import tempfile
 import threading
@@ -436,6 +439,113 @@ class ConGitHub(ConRama):
         self.aprobar()
         self.assertEqual([self.paso()["paso"] for _ in range(3)], ["pruebas", "pruebas", "fallida"])
         self.assertIn("policy prohibits", self.fusiones.leer(AGENTE)["motivo"])
+
+
+class LoQueDiceGit(unittest.TestCase):
+    """Mensajes de git 2.56 y de ssh, tal cual."""
+
+    ACCESO = "fatal: unable to access 'https://github.com/yo/demo.git/': "
+
+    def test_de_red_es_lo_que_se_arregla_solo(self):
+        for dicho in (
+            self.ACCESO + "The requested URL returned error: 503", self.ACCESO + "The requested URL returned error: 429",
+            self.ACCESO + "The requested URL returned error: 408", self.ACCESO + "Could not resolve host: github.com",
+            self.ACCESO + "Failed to connect to github.com:443 after 0 ms: Could not connect to server",
+            self.ACCESO + "Recv failure: Connection reset by peer", self.ACCESO + "Empty reply from server",
+            "ssh: Could not resolve hostname github.com: Name or service not known", "ssh: connect to host github.com port 22: Connection refused",
+            "ssh: connect to host github.com port 22: No route to host", "error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502",
+        ):
+            with self.subTest(dicho):
+                self.assertTrue(fusion._DE_RED.search(dicho))
+
+    def test_lo_demas_no_aunque_no_se_pueda_acceder(self):
+        for dicho in (
+            "remote: Permission to yo/demo.git denied to otra.\n" + self.ACCESO + "The requested URL returned error: 403",
+            self.ACCESO + "The requested URL returned error: 400", self.ACCESO + "The requested URL returned error: 407",
+            self.ACCESO + "SSL certificate problem: self-signed certificate",
+            "error: RPC failed; HTTP 403 curl 22 The requested URL returned error: 403\nfatal: the remote end hung up unexpectedly",
+            "git@github.com: Permission denied (publickey).\nfatal: Could not read from remote repository.",
+        ):
+            with self.subTest(dicho):
+                self.assertFalse(fusion._DE_RED.search(dicho))
+
+
+class ConGitHubQueNoDeja(ConRama):
+    """git de verdad contra un servidor que solo contesta un código, y con el sistema en español: git traduce lo que dice."""
+
+    def setUp(self):
+        super().setUp()
+        idioma = mock.patch.dict(os.environ, {"LANG": "es_ES.UTF-8", "LC_ALL": "es_ES.UTF-8", "LANGUAGE": "es"})
+        idioma.start()
+        self.addCleanup(idioma.stop)
+
+        class Contesta(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(int(self.path.split("/")[1]))
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *_):
+                pass
+
+        servidor = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Contesta)
+        self.addCleanup(servidor.server_close)
+        self.addCleanup(servidor.shutdown)
+        threading.Thread(target=servidor.serve_forever, args=(0.02,), daemon=True).start()
+        self.servidor = f"http://127.0.0.1:{servidor.server_address[1]}"
+
+    def test_sin_permiso_para_subir_se_para_y_dice_la_causa(self):
+        self.git("remote", "set-url", "--push", "origin", f"{self.servidor}/403/demo.git")
+        self.aprobar()
+        estado = self.paso()
+        self.fallida(estado, "No se pudo subir la rama")
+        self.assertIn("error: 403", estado["motivo"])
+        self.assertEqual(self.github.veces("pr", "create"), 0)
+
+    def test_sin_permiso_para_leer_se_para_y_no_culpa_a_otra_cosa(self):
+        self.git("remote", "set-url", "origin", f"{self.servidor}/403/demo.git")
+        for rastro in ("con lo de antes", "sin nada"):
+            with self.subTest(rastro):
+                self.acabadas.clear()
+                self.aprobar()
+                estado = self.paso()
+                self.fallida(estado, "No se pudo leer «main» de GitHub")
+                self.assertIn("error: 403", estado["motivo"])
+                self.assertEqual(self.github.veces("push"), 0)
+            self.git("update-ref", "-d", "refs/remotes/origin/main")
+
+    def test_un_corte_de_verdad_se_reintenta_tambien_en_espanol(self):
+        with socket.create_server(("127.0.0.1", 0)) as libre:
+            cerrado = f"http://127.0.0.1:{libre.getsockname()[1]}"
+        bueno = self.git("remote", "get-url", "origin")
+        self.aprobar()
+        for url in (f"{self.servidor}/503/demo.git", f"{self.servidor}/429/demo.git", f"{cerrado}/demo.git"):
+            with self.subTest(url):
+                self.git("remote", "set-url", "origin", url)
+                estado = self.paso()
+                self.assertEqual((estado["paso"], self.acabadas), ("subiendo", []), estado)
+                self.assertIn("no contesta", estado["aviso"])
+        self.git("remote", "set-url", "origin", bueno)
+        self.assertEqual(self.paso()["paso"], "fusionada")
+
+    def test_si_la_pr_ya_va_por_delante_el_rechazo_no_la_para(self):
+        self.github.comprobaciones = [comprobacion("")]
+        self.aprobar()
+        self.paso()
+        self.git("commit", "-q", "--allow-empty", "-m", "Otra cosa en la principal")
+        self.git("push", "-q", "origin", "main")
+        self.github.mezclar(RAMA, "main")  # GitHub la pone al día y aquí no consta
+        self.fusiones.olvidar(AGENTE)
+        self.github.comprobaciones = [comprobacion()]
+        self.aprobar()
+        self.assertEqual(self.paso()["paso"], "fusionada")
+        self.assertEqual(self.github.veces("push"), 2)
+
+    def test_a_git_se_le_pide_que_no_traduzca(self):
+        ordenes = []
+        with mock.patch.object(self.fusiones, "_ejecutar", lambda orden, **_: ordenes.append(orden) or servicios.Resultado(0, "", "")):
+            self.fusiones._git({"ruta": "."}, "status")
+        self.assertEqual(ordenes, [["env", "GIT_TERMINAL_PROMPT=0", "LANGUAGE=", "LC_ALL=C.UTF-8", "git", "status"]])
 
 
 class ConPuertaLocal(ConRama):

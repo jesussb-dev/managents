@@ -14,6 +14,7 @@ Si algo falla aquí dentro, la acción se rechaza: un control que se abre al rom
 El diseño, con lo que no garantiza, está en `docs/diseno-reglas.md`.
 """
 
+import fcntl
 import fnmatch
 import glob
 import hashlib
@@ -24,6 +25,7 @@ import shlex
 import subprocess
 import sys
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 ESPERA = 15  # segundos para cada orden de git o de gh que lanza una comprobación
@@ -867,6 +869,34 @@ class Memoria:
         return True
 
 
+# Como `boveda._escribir` y `boveda.en_exclusiva`, que aquí no se pueden importar.
+
+def _escribir(ruta, texto):
+    """Cambia el fichero entero de una vez. El temporal es de cada escritura: compartido, dos a la vez lo mezclan."""
+    temporal = ruta.with_name(f".{ruta.name}.{os.urandom(8).hex()}.tmp")
+    try:
+        temporal.write_text(texto, encoding="utf-8")
+        os.replace(temporal, ruta)
+    except BaseException:
+        temporal.unlink(missing_ok=True)
+        raise
+
+
+@contextmanager
+def _en_exclusiva(carpeta):
+    """El turno para leer un fichero de esa carpeta y reescribirlo, entre hilos y entre procesos (el panel y la terminal).
+
+    Sin él, el segundo escribe encima de lo que leyó antes y deshace, sin error, el cambio del primero. No se puede pedir
+    otra vez desde dentro: se esperaría a sí mismo."""
+    carpeta.mkdir(parents=True, exist_ok=True)
+    abierta = os.open(carpeta, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(abierta, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(abierta)
+
+
 class Apagadas:
     """Las reglas que la persona ha apagado en un proyecto. Las demás, también las que lleguen, se aplican.
 
@@ -892,11 +922,19 @@ class Apagadas:
         except FileNotFoundError:
             return set()
 
+    def poner(self, regla, puesta, existentes):
+        """Enciende o apaga una sobre lo que haya ahora en el disco. Las que ya no existen dejan de constar."""
+        with _en_exclusiva(self.base):
+            apagadas = self.leer() & set(existentes)
+            self._guardar(apagadas - {regla} if puesta else apagadas | {regla})
+
     def guardar(self, ids):
-        self.base.mkdir(parents=True, exist_ok=True)
-        temporal = self.fichero.with_name(f".{self.fichero.name}.tmp")
-        temporal.write_text(json.dumps({"repo": self.repo, "reglas": sorted(ids)}, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(temporal, self.fichero)
+        """La lista entera, sin mirar la que había. Para cambiar una, `poner`."""
+        with _en_exclusiva(self.base):
+            self._guardar(ids)
+
+    def _guardar(self, ids):
+        _escribir(self.fichero, json.dumps({"repo": self.repo, "reglas": sorted(ids)}, ensure_ascii=False, indent=2))
 
 
 def _repo_comun(carpeta):
@@ -1044,10 +1082,13 @@ class Puerta:
         base = Path(propia) / "puertas"
         self.fichero = base / f"{self.repo.replace('/', '--')}.json"
         self.pases = base / f"{self.repo.replace('/', '--')}.pases"
+        self.datos = self._leer()
+
+    def _leer(self):
         try:
-            self.datos = json.loads(self.fichero.read_text(encoding="utf-8"))
+            return json.loads(self.fichero.read_text(encoding="utf-8"))
         except FileNotFoundError:
-            self.datos = {}
+            return {}
 
     principal = property(lambda self: self.datos["principal"])
     activa = property(lambda self: bool(self.datos.get("activa")))
@@ -1055,11 +1096,10 @@ class Puerta:
     ordenes = property(lambda self: self.datos.get("ordenes") or [])
 
     def guardar(self, **cambios):
-        self.datos = {**self.datos, "repo": self.repo, **cambios}
-        self.fichero.parent.mkdir(parents=True, exist_ok=True)
-        temporal = self.fichero.with_name(f".{self.fichero.name}.tmp")
-        temporal.write_text(json.dumps(self.datos, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(temporal, self.fichero)
+        """Cambia solo eso, sobre lo que haya ahora en el disco: desde que se leyó ha podido escribir otro."""
+        with _en_exclusiva(self.fichero.parent):
+            self.datos = {**self._leer(), "repo": self.repo, **cambios}
+            _escribir(self.fichero, json.dumps(self.datos, ensure_ascii=False, indent=2))
 
     def apuntar(self, commit, orden):
         """Una línea por orden que pasa: dos pases a la vez no se pisan."""
@@ -1179,9 +1219,7 @@ def _leer_objeto(ruta):
 
 def _escribir_ajustes(ruta, datos):
     ruta.parent.mkdir(exist_ok=True)
-    temporal = ruta.with_name(f".{ruta.name}.{os.getpid()}.tmp")
-    temporal.write_text(json.dumps(datos, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(temporal, ruta)
+    _escribir(ruta, json.dumps(datos, ensure_ascii=False, indent=2) + "\n")
 
 
 # ---------------------------------------------------------------- Claude Code

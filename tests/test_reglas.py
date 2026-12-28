@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -237,6 +238,99 @@ class ElAgente(Base):
         orden = agentes.orden_de_lanzamiento(self.proyecto, self.conf, tarea, Path("/r.md"), ajustes=Path("/a.json"))
         self.assertEqual(orden[orden.index("--settings") + 1], "/a.json")
         self.assertIn("Algo", orden[-1])
+
+
+class ALaVez(Base):
+    """El panel y la terminal cambian lo mismo a la vez: se quedan los dos cambios."""
+
+    def setUp(self):
+        super().setUp()
+        self.carpeta = reglas.carpeta(self.conf)
+
+    def a_la_vez(self, clase, leer, *acciones):
+        """En hilos. Tras leer, cada una espera un poco a que lea la otra: sin turno, parten de lo mismo."""
+        de_verdad, juntas, errores = getattr(clase, leer), threading.Barrier(len(acciones)), []
+
+        def leer_y_esperar(suyo):
+            leido = de_verdad(suyo)
+            try:
+                juntas.wait(0.3)
+            except threading.BrokenBarrierError:
+                pass  # la otra espera su turno
+            return leido
+
+        def lanzar(accion):
+            try:
+                accion()
+            except Exception as error:  # noqa: BLE001
+                errores.append(error)
+
+        with mock.patch.object(clase, leer, leer_y_esperar):
+            hilos = [threading.Thread(target=lanzar, args=(accion,), daemon=True) for accion in acciones]
+            for hilo in hilos:
+                hilo.start()
+            for hilo in hilos:
+                hilo.join(5)
+        self.assertEqual(errores, [])
+        self.assertFalse(any(hilo.is_alive() for hilo in hilos), "alguna sigue esperando su turno")
+
+    def test_dos_reglas_apagadas_se_quedan_las_dos(self):
+        self.a_la_vez(
+            guardian.Apagadas, "leer",
+            lambda: self.controles.poner_regla("vetado", False), lambda: self.controles.poner_regla("lectura:una", False),
+        )
+        self.assertEqual(self.controles.reglas()[1], {"vetado", "lectura:una"})
+
+    def test_encender_una_no_se_pierde_al_apagar_otra(self):
+        self.controles.poner_regla("vetado", False)
+        self.a_la_vez(
+            guardian.Apagadas, "leer",
+            lambda: self.controles.poner_regla("vetado", True), lambda: self.controles.poner_regla("lectura:una", False),
+        )
+        self.assertEqual(self.controles.reglas()[1], {"lectura:una"})
+
+    def test_la_puerta_guarda_lo_suyo_sobre_lo_que_haya_escrito_otro(self):
+        self.controles.puerta("yo/demo").guardar(activa=True, principal="main", ci=["CI"], ordenes=[])
+        una, otra = self.controles.puerta("yo/demo"), self.controles.puerta("yo/demo")  # las dos, leídas antes
+        una.guardar(ci=[], ordenes=["make prueba"])
+        otra.guardar(activa=False)
+        self.assertEqual(
+            self.controles.puerta("yo/demo").datos,
+            {"repo": "yo/demo", "activa": False, "principal": "main", "ci": [], "ordenes": ["make prueba"]},
+        )
+        self.assertEqual(otra.ordenes, ["make prueba"])
+
+    def test_dos_cambios_de_la_puerta_se_quedan_los_dos(self):
+        self.controles.puerta("yo/demo").guardar(activa=True, principal="main", ci=["CI"], ordenes=[])
+        una, otra = self.controles.puerta("yo/demo"), self.controles.puerta("yo/demo")
+        self.a_la_vez(guardian.Puerta, "_leer", lambda: una.guardar(ordenes=["make prueba"]), lambda: otra.guardar(activa=False))
+        ahora = self.controles.puerta("yo/demo")
+        self.assertEqual((ahora.activa, ahora.ordenes, ahora.ci), (False, ["make prueba"], ["CI"]))
+
+    def test_dos_escrituras_no_comparten_el_temporal(self):
+        ruta, replace, veces = self.raiz / "x.json", guardian.os.replace, []
+
+        def otra_en_medio(origen, destino):
+            veces.append(origen)
+            if len(veces) == 1:
+                guardian._escribir(ruta, "la otra")
+            replace(origen, destino)
+
+        with mock.patch.object(guardian.os, "replace", otra_en_medio):
+            guardian._escribir(ruta, "esta")
+        self.assertEqual(ruta.read_text(encoding="utf-8"), "esta")
+        self.assertEqual(list(self.raiz.glob(".x.json*")), [])
+
+    def test_si_falla_ni_deja_el_temporal_ni_el_turno_cogido(self):
+        self.controles.poner_regla("vetado", False)
+        with mock.patch.object(guardian.os, "replace", side_effect=PermissionError("x")), self.assertRaises(PermissionError):
+            guardian.Apagadas(self.carpeta, self.repo).poner("vetado", True, {"vetado"})
+        self.assertEqual(len(list((self.carpeta / "apagadas").iterdir())), 1)
+        hilo = threading.Thread(target=self.controles.poner_regla, args=("lectura:una", False), daemon=True)
+        hilo.start()
+        hilo.join(5)
+        self.assertFalse(hilo.is_alive())
+        self.assertEqual(self.controles.reglas()[1], {"vetado", "lectura:una"})
 
 
 class LaOrden(Base):

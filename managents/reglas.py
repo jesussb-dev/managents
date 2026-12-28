@@ -152,14 +152,14 @@ class Controles:
 
     def poner_regla(self, regla, puesta):
         """Enciende o apaga una en este proyecto, estén o no puestos los controles."""
-        todas, apagadas = self.reglas()
+        todas = guardian.cargar(skills(self.configuracion))
         if regla not in todas.ids():
             raise NoSePuede(_no_hay(regla, todas.ids()))
         suyas = guardian.Apagadas(carpeta(self.configuracion), self.ruta)
         if suyas.fichero is None:
             raise NoSePuede(t("Este proyecto no es un repo de git."))
         refrescar(self.configuracion)  # un guardián de una versión anterior no sabría que hay reglas apagadas
-        suyas.guardar(apagadas - {regla} if puesta else apagadas | {regla})
+        suyas.poner(regla, puesta, todas.ids())
 
     # -------------------------------------------------- la puerta local de fusión
 

@@ -44,7 +44,7 @@ LC_ALL=es_ES.UTF-8 MANAGENTS_DEMO_TARDA=2 python3 $H/demo-con-agente.py > $T/dem
 node $H/lanzar-agente.mjs $T         # «Lanzando…», el segundo rechazado, su estado en la tarea, parar, borrar y hasta que acaba
 # Aprobar su trabajo (otro ManAgents: la demostración, con un GitHub de mentira; `$T/github` no puede existir, lo crea él)
 LC_ALL=es_ES.UTF-8 MANAGENTS_DEMO_GITHUB=$T/github python3 $H/demo-con-agente.py > $T/demo.log 2>&1 &
-node $H/aprobar-agente.mjs $T        # confirmar, esperar a la CI, que falle, volver a intentarlo, fusionado y lo que deja hecho
+node $H/aprobar-agente.mjs $T        # confirmar, esperar a la CI, dejarla, que falle, volver a intentarlo, fusionado y lo que deja hecho
 node $H/detectar.mjs $T sin-opencode # «Abrir con» según lo detectado; sin-modelo y con-modelo, con un OpenCode
                                      # desechable en el PATH (ver «Variables de lanzar.py», abajo)
 node $H/editor.mjs $T                # con qué se abren las notas: enlace, orden, orden que falla, Obsidian y nada (arranca él sus ManAgents)

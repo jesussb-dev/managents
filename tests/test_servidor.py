@@ -2834,6 +2834,21 @@ class Agentes(ConServidor):
         self.assertEqual(self.dichos, [("fusionada", "Tercera, para el agente")])
         self.assertEqual(self.baja(), (200, ""))
 
+    def test_dejar_una_fusion_permite_borrar_su_agente_y_su_proyecto(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        dejar = {"proyecto": "Demo", "accion": "dejar", "id": self.CORTO}
+        self.assertEqual(self.pedir("POST", "/api/agente", dejar)[0], 409)  # no hay nada que dejar
+        self.aprobar(punta)
+        borrar = {"proyecto": "Demo", "accion": "borrar", "id": self.CORTO}
+        for estado, error in (self.pedir("POST", "/api/agente", borrar), self.baja()):
+            self.assertEqual((estado, "Dejar de fusionar" in str(error)), (409, True), error)
+        estado, datos = self.pedir("POST", "/api/agente", dejar)
+        self.assertEqual((estado, datos["agentes"][0]["fusion"]["paso"], self.dichos), (200, "fallida", []))
+        self.assertNotIn("Se está fusionando", " ".join(self.pedir("GET", "/api/baja?nombre=Demo")[1]["impedimentos"]))
+        self.assertEqual(self.pedir("POST", "/api/agente", borrar)[0], 200)
+        self.assertEqual(self.baja(), (200, ""))
+
     def test_la_fusion_de_otro_proyecto_no_impide_borrar_este(self):
         self.con_rama()
         self.con_git_de_verdad()

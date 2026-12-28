@@ -233,15 +233,20 @@ fn un_agente(proyecto: &str, agente: &Agente, marcha: &Marcha, acciones: &Accion
     let hecho = columna(11, &[arriba.upcast_ref()]);
     if let Some(fusion) = &agente.fusion {
         let suya = como_va(fusion, acciones);
-        if fusion.fallida() {
+        let poner = |nombre: &str, texto: String, pista: Option<String>, que: &'static str| {
             let (suyas, id) = (acciones.clone(), agente.id.clone());
-            let otra_vez = boton(None, &t("Volver a intentarlo"), &["boton"], move || {
-                suyas(Accion::MandarAlAgente { id: id.clone(), que: "fusionar" })
-            });
-            otra_vez.set_widget_name(&format!("reintentar-{}", agente.id));
-            otra_vez.set_halign(gtk::Align::Start);
-            otra_vez.set_sensitive(!ocupado);
-            suya.append(&bajado(5, otra_vez));
+            let uno = boton(None, &texto, &["boton"], move || suyas(Accion::MandarAlAgente { id: id.clone(), que }));
+            uno.set_tooltip_text(pista.as_deref());
+            uno.set_widget_name(&format!("{nombre}-{}", agente.id));
+            uno.set_halign(gtk::Align::Start);
+            uno.set_sensitive(!ocupado);
+            suya.append(&bajado(5, uno));
+        };
+        if fusion.fallida() {
+            poner("reintentar", t("Volver a intentarlo"), None, "fusionar");
+        } else if fusion.se_puede_dejar() {
+            let pista = t("ManAgents ya no lo fusionará. Su rama y su PR, si la tiene, se quedan");
+            poner("dejar", t("Dejar de fusionar"), Some(pista), "dejar");
         }
         suya.add_css_class("recuadro");
         hecho.append(&suya);
@@ -573,6 +578,7 @@ mod pruebas {
             motivo: None,
             aviso: None,
             esperando: vec![],
+            dejando: false,
         };
         Some(de(paso))
     }

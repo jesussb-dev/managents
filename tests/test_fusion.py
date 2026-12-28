@@ -423,6 +423,192 @@ class ConGitHub(ConRama):
         self.github.fallos = {}
         self.assertEqual(self.paso()["paso"], "fusionada")
 
+    def hasta_que_pare(self, cada=15, tope=2000):
+        """Segundos que lo ha seguido intentando."""
+        for vuelta in range(tope):
+            if self.paso(cada)["paso"] == "fallida":
+                return vuelta * cada
+        self.fail("no para nunca")
+
+    def test_lo_que_no_avanza_se_para_a_la_hora_y_dice_por_que(self):
+        esperando = [comprobacion("")]
+        for paso, orden, contesta, motivo in (
+            ("subiendo", ("pr", "list"), SIN_RED, "connection refused"),
+            ("pruebas", ("pr", "view"), SIN_RED, "connection refused"),
+            ("pruebas", ("pr", "view"), servicios.Resultado(None, "", ""), "«gh» no ha acabado en 60 segundos"),
+            ("pruebas", ("pr", "view"), servicios.Resultado(0, "<html>Entra en la wifi</html>", ""), "no se entiende"),
+            ("pruebas", ("pr", "view"), servicios.Resultado(0, "{}", ""), "headRefOid"),  # lo que no se esperaba
+        ):
+            with self.subTest(paso=paso, contesta=contesta), mock.patch("traceback.print_exc"):
+                self.setUp()
+                self.github.comprobaciones = esperando
+                self.aprobar()
+                if paso == "pruebas":
+                    self.paso()
+                self.github.fallos = {orden: contesta}
+                estado = self.paso()
+                self.assertEqual((estado["paso"], self.acabadas), (paso, []))
+                self.assertIn("se vuelve a intentar", estado["aviso"])
+                self.assertAlmostEqual(self.hasta_que_pare(), fusion.PLAZO, delta=30)
+                self.fallida(self.fusiones.leer(AGENTE), "Lleva más de una hora sin poder seguir: ")
+                self.assertIn(motivo, self.fusiones.leer(AGENTE)["motivo"])
+                self.github.fallos, self.github.comprobaciones = {}, [comprobacion()]
+                self.aprobar()
+                self.assertEqual(self.paso()["paso"], "fusionada", "volver a intentarlo empieza la cuenta de nuevo")
+
+    def test_la_hora_es_seguida(self):
+        self.github.comprobaciones = [comprobacion("")]
+        self.aprobar()
+        for orden, paso in ((("pr", "list"), "subiendo"), (("pr", "view"), "pruebas")):  # 48 minutos sin red en cada paso
+            self.github.fallos = {orden: SIN_RED}
+            for _ in range(11):
+                self.assertEqual(self.paso(290)["paso"], paso)
+            self.github.fallos = {}
+            self.assertEqual(self.paso()["paso"], "pruebas")
+
+    def test_el_tiempo_suspendido_o_cerrado_no_cuenta_como_intentado(self):
+        self.aprobar()
+        self.github.fallos = {("pr", "list"): SIN_RED}
+        self.paso()
+        self.assertEqual(self.paso(8 * 3600)["paso"], "subiendo")  # al despertar, la wifi aún no está
+        self.assertEqual(self.paso(-3600)["paso"], "subiendo")  # y el reloj se corrige
+        self.assertLessEqual(self.hasta_que_pare(), fusion.PLAZO)
+        self.aprobar()
+        self.github.fallos = {}
+        self.assertEqual(self.paso()["paso"], "fusionada")
+
+    def test_si_github_no_la_pone_al_dia_se_para_a_la_hora_de_pedirselo(self):
+        self.github.estado, self.github.comprobaciones = "BEHIND", [comprobacion("")]
+        self.github.pr_update_branch = lambda orden: ""
+        self.aprobar()
+        self.paso()
+        self.assertAlmostEqual(self.hasta_que_pare(), fusion.PLAZO, delta=30)
+        self.fallida(self.fusiones.leer(AGENTE), "no la ha puesto")
+
+    def test_atrasada_tras_horas_sin_mirar_se_pone_al_dia_y_no_se_para(self):
+        self.github.comprobaciones = [comprobacion("")]
+        self.aprobar()
+        self.paso()
+        self.github.estado = "BEHIND"
+        self.assertEqual((self.paso(8 * 3600)["paso"], self.github.veces("pr", "update-branch")), ("pruebas", 1))
+
+    # ---------- Dejarla ----------
+
+    def test_dejarla_vale_en_el_acto_sin_red_y_sin_avisar(self):
+        for orden in (("pr", "list"), ("pr", "view")):
+            with self.subTest(orden):
+                self.setUp()
+                self.github.comprobaciones = [comprobacion("")]
+                self.aprobar()
+                if orden == ("pr", "view"):
+                    self.paso()
+                self.github.fallos = {orden: SIN_RED}
+                self.paso()
+                hechas = len(self.github.ordenes)
+                self.fusiones.dejar(AGENTE)
+                estado = self.fusiones.para_la_pagina(AGENTE)
+                self.assertEqual((estado["paso"], estado["motivo"], estado["aviso"], estado["dejando"]),
+                                 ("fallida", "Lo has dejado: ManAgents ya no lo fusiona.", None, False))
+                self.assertEqual((len(self.github.ordenes), self.acabadas, self.fusiones.activas()), (hechas, [], []))
+                self.assertRaises(fusion.NoEstaEnCurso, self.fusiones.dejar, AGENTE)
+                self.github.fallos, self.github.comprobaciones = {}, [comprobacion()]
+                self.aprobar()
+                self.assertEqual(self.paso()["paso"], "fusionada", "se puede volver a intentar")
+
+    def test_dejarla_a_mitad_de_un_paso_no_empieza_nada_mas(self):
+        """Justo antes de cada orden que no se deshace la deja otro ManAgents: esa y las siguientes no salen."""
+        for en, sin in ((("pr", "list"), ("push",)), (("run", "list"), ("pr", "update-branch")), (("repo", "view"), ("pr", "merge"))):
+            with self.subTest(sin):
+                self.setUp()
+                self.github.estado = "BEHIND" if sin == ("pr", "update-branch") else "CLEAN"
+                vistos = []
+
+                def dejar(vistos=vistos):
+                    self.otras().dejar(AGENTE)
+                    vistos.append(self.fusiones.para_la_pagina(AGENTE))
+
+                self.github.antes_de[en] = dejar
+                self.aprobar()
+                estado = self.paso()
+                self.assertEqual([(uno["dejando"], uno["paso"] in fusion.EN_CURSO, "Dejándolo" in uno["aviso"]) for uno in vistos], [(True, True, True)])
+                self.assertEqual((estado["paso"], self.github.veces(*sin), self.acabadas), ("fallida", 0, []))
+                self.assertIn("Lo has dejado", estado["motivo"])
+                self.assertNotIn("puede que entre", estado["motivo"])
+                self.assertFalse(self.fusiones._marca(AGENTE).exists())
+
+    def test_dejarla_mientras_se_espera_a_que_conteste_no_da_otra_vuelta(self):
+        self.github.fallos = {("pr", "list"): SIN_RED}
+        self.github.antes_de[("pr", "list")] = lambda: self.fusiones.dejar(AGENTE)
+        self.aprobar()
+        self.assertEqual((self.paso()["paso"], self.github.veces("pr", "list")), ("fallida", 1))
+
+    def test_dejarla_tras_cerrar_managents_con_la_fusion_a_medio_pedir(self):
+        def se_cierra():
+            raise KeyboardInterrupt
+        self.github.antes_de[("pr", "merge")] = se_cierra
+        self.aprobar()
+        self.assertRaises(KeyboardInterrupt, self.paso)
+        self.fusiones = self.otras()
+        self.fusiones.dejar(AGENTE)
+        self.assertIn("puede que entre igual", self.fusiones.leer(AGENTE)["motivo"])
+
+    def test_dejarla_mientras_se_sube_no_abre_la_pr(self):
+        de_verdad = self.github.ejecutar
+
+        def ejecutar(orden, **mas):
+            if "push" in orden:
+                self.fusiones.dejar(AGENTE)
+            return de_verdad(orden, **mas)
+
+        self.fusiones._ejecutar = ejecutar
+        self.aprobar()
+        self.assertEqual((self.paso()["paso"], self.github.veces("push"), self.github.pr), ("fallida", 1, None))
+
+    def test_dejarla_con_la_fusion_ya_pedida(self):
+        """Si ha entrado, se dice que ha entrado; si no se sabe, que puede que entre."""
+        self.github.antes_de[("pr", "merge")] = lambda: self.fusiones.dejar(AGENTE)
+        self.aprobar()
+        self.assertEqual((self.paso()["paso"], [una["paso"] for una in self.acabadas]), ("fusionada", ["fusionada"]))
+        self.assertFalse(self.fusiones._marca(AGENTE).exists())
+        for como in ("sin contestar", "en cola"):
+            with self.subTest(como):
+                self.setUp()
+                self.github.cola = como == "en cola"
+                self.github.fallos = {("pr", "merge"): SIN_RED} if como == "sin contestar" else {}
+                self.aprobar()
+                self.paso()
+                self.fusiones.dejar(AGENTE)
+                self.assertIn("puede que entre igual", self.fusiones.leer(AGENTE)["motivo"])
+
+    def test_rechazada_por_github_no_se_dice_que_puede_entrar(self):
+        self.github.fallos = {("pr", "merge"): servicios.Resultado(1, "", "the base branch policy prohibits the merge")}
+        self.aprobar()
+        self.paso()
+        self.fusiones.dejar(AGENTE)
+        self.assertNotIn("puede que entre", self.fusiones.leer(AGENTE)["motivo"])
+
+    def test_una_marca_de_antes_no_deja_la_siguiente(self):
+        self.github.comprobaciones = [comprobacion("FAILURE")]
+        self.aprobar()
+        self.paso()
+        self.fusiones._marca(AGENTE).touch()
+        self.github.comprobaciones = [comprobacion()]
+        self.aprobar()
+        self.assertEqual(self.paso()["paso"], "fusionada")
+
+    def test_solo_la_lleva_uno_a_la_vez(self):
+        siguen = []
+        self.github.antes_de[("pr", "create")] = lambda: siguen.append(self.otras().paso(AGENTE))
+        self.aprobar()
+        self.assertEqual(self.paso()["paso"], "fusionada")
+        self.assertEqual((siguen, self.github.veces("pr", "create"), len(self.acabadas)), ([True], 1, 1))
+
+    def test_al_olvidarla_no_queda_nada_suyo(self):
+        self.aprobar()
+        self.paso()
+        self.fusiones.olvidar(AGENTE)
+        self.assertEqual(list((self.raiz / "datos" / "fusiones").iterdir()), [])
+
     def test_al_reabrir_sigue_por_donde_iba_con_la_misma_pr(self):
         self.github.comprobaciones = [comprobacion("")]
         self.aprobar()
@@ -618,11 +804,11 @@ class ConGitHubQueNoDeja(ConRama):
         self.assertEqual(self.paso()["paso"], "fusionada")
         self.assertEqual(self.github.veces("push"), 2)
 
-    def test_a_git_se_le_pide_que_no_traduzca(self):
+    def test_a_git_se_le_pide_que_no_traduzca_ni_pregunte_en_la_terminal(self):
         ordenes = []
         with mock.patch.object(self.fusiones, "_ejecutar", lambda orden, **_: ordenes.append(orden) or servicios.Resultado(0, "", "")):
             self.fusiones._git({"ruta": "."}, "status")
-        self.assertEqual(ordenes, [["env", "GIT_TERMINAL_PROMPT=0", "LANGUAGE=", "LC_ALL=C.UTF-8", "git", "status"]])
+        self.assertEqual(ordenes, [["env", "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS_REQUIRE=force", "LANGUAGE=", "LC_ALL=C.UTF-8", "git", "status"]])
 
 
 class ConPuertaLocal(ConRama):
@@ -662,6 +848,35 @@ class SinGitHub(ConRama):
         self.assertEqual(self.paso()["paso"], "fusionada")
         self.assertEqual((self.repo / "cola.py").read_text(encoding="utf-8"), "2\n")
         self.assertEqual(self.github.ordenes, [])
+
+    def test_si_la_mezcla_tarda_demasiado_no_se_repite_ni_la_deja_a_medias(self):
+        gancho = self.repo / ".git" / "hooks" / "commit-msg"
+        gancho.write_text("#!/bin/sh\nexec sleep 5\n", encoding="utf-8")
+        gancho.chmod(0o755)
+        self.fusiones._ejecutar = servicios.ejecutar
+        self.aprobar()
+        with mock.patch.object(fusion, "ESPERA", 1):
+            self.fallida(self.paso(), "se ha dejado como estaba: «git» no ha acabado en 1 segundos")
+        self.assertEqual((self.git("rev-parse", "HEAD"), self.git("status", "--porcelain")), (self.base, ""))
+
+    def test_si_no_se_puede_deshacer_no_dice_que_esta_como_estaba(self):
+        self.commit("cola.py", "otra cosa\n", "Mío")
+        de_verdad = self.github.ejecutar
+        self.fusiones._ejecutar = lambda orden, **mas: servicios.Resultado(128, "", "fatal") if "--abort" in orden else de_verdad(orden, **mas)
+        self.aprobar()
+        self.fallida(self.paso(), "ha quedado a medias")
+
+    def test_dejarla_a_mitad_no_mezcla(self):
+        de_verdad = self.github.ejecutar
+
+        def ejecutar(orden, **mas):
+            if "status" in orden:
+                self.fusiones.dejar(AGENTE)
+            return de_verdad(orden, **mas)
+
+        self.fusiones._ejecutar = ejecutar
+        self.aprobar()
+        self.assertEqual((self.paso()["paso"], self.git("rev-parse", "HEAD")), ("fallida", self.base))
 
     def test_no_toca_una_carpeta_con_cambios_ni_en_otra_rama(self):
         (self.repo / "a.txt").write_text("a medias\n", encoding="utf-8")

@@ -32,6 +32,7 @@ from managents.idioma import t
 from managents.informe import segundos_de
 
 GANCHO = Path(__file__).with_name("gancho.py")
+NOMBRAR = Path(__file__).with_name("nombrar.py")
 LINEA_DE_ESTADO = Path(__file__).with_name("linea_de_estado.py")
 # Las únicas por las que se lanza el gancho. Las dos últimas preguntan a la persona: su final dice cuándo contestó.
 HERRAMIENTAS = "Read|Edit|Write|NotebookEdit|Skill|Bash|AskUserQuestion|ExitPlanMode"
@@ -48,8 +49,18 @@ CADA_RELECTURA = 5  # segundos entre dos lecturas de una conversación que no es
 CABEZA = 1_048_576  # bytes del principio de una transcripción: ahí está la lista de skills
 
 
+def orden_de_nombrar(python=sys.executable):
+    """La orden con la que la sesión se pone nombre, sin el nombre. La del permiso y la de sus instrucciones son la misma."""
+    return shlex.join([str(python), "-I", "-S", str(NOMBRAR)])
+
+
+def fichero_de_nombre(avisos):
+    """Dónde deja su nombre la sesión que apunta en `avisos`."""
+    return Path(avisos).with_suffix(".nombre")
+
+
 def ajustes(avisos, python=sys.executable, gancho=GANCHO, linea=None, cuota=None):
-    """Ajustes de Claude Code con los ganchos que apuntan en `avisos`.
+    """Ajustes de Claude Code con los ganchos que apuntan en `avisos` y el permiso para que se ponga nombre.
 
     Con `linea` y `cuota`, también su línea de estado, que guarda en `cuota` lo que queda de la
     cuota de la suscripción."""
@@ -57,6 +68,8 @@ def ajustes(avisos, python=sys.executable, gancho=GANCHO, linea=None, cuota=None
     siempre = [{"hooks": [{"type": "command", "command": orden}]}]
     por_herramienta = [{"matcher": HERRAMIENTAS, "hooks": [{"type": "command", "command": orden}]}]
     resultado = {
+        "env": {"MANAGENTS_NOMBRE": str(fichero_de_nombre(avisos))},
+        "permissions": {"allow": [f"Bash({orden_de_nombrar(python)} *)"]},
         "hooks": {
             "SessionStart": siempre,
             "UserPromptSubmit": siempre,
@@ -333,7 +346,8 @@ class Seguimiento:
         principio = self._en_marcha.pop(clave, None)
         if principio is None:
             return
-        habia, hay = principio.get("rutas") or [], apunte.get("rutas") or []
+        # Ponerse nombre es cosa de ManAgents: su guion no es un fichero del trabajo.
+        habia, hay = ([ruta for ruta in uno.get("rutas") or [] if ruta != str(NOMBRAR)] for uno in (principio, apunte))
         desde = principio.get("t", momento) - SALTO_DEL_RELOJ
         nombrados = {ruta: cambio_de(ruta) for ruta in (*habia, *hay)}
         tocados = {ruta: ruta not in habia for ruta, cuando in nombrados.items() if cuando and desde <= cuando <= momento}
@@ -563,6 +577,8 @@ class _Seguida:
     def __init__(self, avisos, ajustes, raiz, transcripciones, sesion, aviso, antes=None, releer=None):
         self.avisos = Path(avisos)
         self.ajustes = Path(ajustes) if ajustes else None
+        self.fichero_de_nombre = fichero_de_nombre(avisos)
+        self.nombrada = None  # qué fichero de nombre se leyó por última vez
         self.raiz = Path(raiz)
         self.transcripciones = Path(transcripciones) if transcripciones is not None else None
         self.sesion = sesion  # la que se abrió; los avisos pueden traer otra (tras `/clear`)
@@ -646,8 +662,20 @@ class _Seguida:
             },
         }
 
+    def nombre_nuevo(self):
+        """El nombre que se ha puesto la sesión desde la última vez, o None."""
+        try:
+            estado = self.fichero_de_nombre.stat()
+            cual = (estado.st_ino, estado.st_mtime_ns)
+            if cual == self.nombrada:
+                return None
+            self.nombrada = cual
+            return self.fichero_de_nombre.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return None
+
     def borrar(self):
-        for fichero in (self.avisos, self.ajustes):
+        for fichero in (self.avisos, self.ajustes, self.fichero_de_nombre):
             if fichero:
                 fichero.unlink(missing_ok=True)
 
@@ -657,11 +685,13 @@ class Vigia:
 
     `publicar(identificador, resumen)` devuelve falso si esa terminal ya no está: se deja de seguir.
     `avisar(identificador, suceso)` recibe lo que merece un aviso de escritorio (`Seguimiento.sucesos`).
+    `nombrar(identificador, nombre)`, el nombre que se pone la propia sesión (nombrar.py).
     El hilo arranca con la primera sesión; `paso` hace lo mismo que el hilo, de una vez.
     """
 
-    def __init__(self, publicar, reloj=time.time, pausa=PAUSA, avisar=None):
+    def __init__(self, publicar, reloj=time.time, pausa=PAUSA, avisar=None, nombrar=None):
         self._publicar = publicar
+        self._nombrar = nombrar or (lambda identificador, nombre: None)
         self._avisar = avisar or (lambda identificador, suceso: None)
         self._reloj = reloj
         self._pausa = pausa
@@ -714,11 +744,18 @@ class Vigia:
                 except Exception:  # un aviso que no sale no deja sin «En vivo»
                     traceback.print_exc()
             resumen = seguida.resumen(self._reloj())
-            if resumen == seguida.publicado:
-                return
-            seguida.publicado = resumen
-            if not self._publicar(identificador, resumen):
-                self.soltar(identificador)
+            if resumen != seguida.publicado:
+                seguida.publicado = resumen
+                if not self._publicar(identificador, resumen):
+                    self.soltar(identificador)
+                    return
+            # Después de publicar: si la conversación es otra, el nombre es ya el suyo.
+            nombre = seguida.nombre_nuevo()
+            if nombre:
+                try:
+                    self._nombrar(identificador, nombre)
+                except Exception:  # un nombre que no se puede poner no deja sin «En vivo»
+                    traceback.print_exc()
 
     def _vigilar(self):
         while not self._fin.wait(self._pausa):

@@ -1,6 +1,8 @@
 import json
+import os
 import shlex
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -124,6 +126,32 @@ class Ajustes(unittest.TestCase):
             partes = shlex.split(orden)
             self.assertEqual(partes[-3], str(vivo.LINEA_DE_ESTADO))
             self.assertEqual(partes[-2], str(Path(tmp) / "cache" / "cuota" / "claude-code.json"))
+
+    def test_la_sesion_puede_ponerse_nombre_sin_pedir_permiso_y_solo_eso(self):
+        ajustes = vivo.ajustes(Path("/cache/vivo/a b.jsonl"), python="/con espacio/python3")
+        orden = vivo.orden_de_nombrar("/con espacio/python3")
+        self.assertEqual(shlex.split(orden), ["/con espacio/python3", "-I", "-S", str(vivo.NOMBRAR)])
+        self.assertEqual(ajustes["permissions"], {"allow": [f"Bash({orden} *)"]})
+        self.assertEqual(ajustes["env"], {"MANAGENTS_NOMBRE": "/cache/vivo/a b.nombre"})
+
+    def test_la_orden_de_nombrar_escribe_donde_se_le_dice_y_nunca_estorba(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            donde = Path(tmp) / "x.nombre"
+
+            def nombrar(resto, **entorno):
+                r = subprocess.run(f"{vivo.orden_de_nombrar()} {resto}", shell=True, capture_output=True, env=entorno, timeout=20)
+                self.assertEqual((r.returncode, r.stdout, r.stderr), (0, b"", b""))
+
+            nombrar('"Añadir la cola"', MANAGENTS_NOMBRE=str(donde), LANG="C.UTF-8")
+            self.assertEqual(donde.read_text(encoding="utf-8"), "Añadir la cola")
+            nombrar("Sin comillas", MANAGENTS_NOMBRE=str(donde))
+            self.assertEqual(donde.read_text(encoding="utf-8"), "Sin comillas")
+            for resto, entorno in (("", {"MANAGENTS_NOMBRE": str(donde)}), ('" "', {"MANAGENTS_NOMBRE": str(donde)}), ("a", {}),
+                                   ("a", {"MANAGENTS_NOMBRE": f"{tmp}/no/existe"})):
+                with self.subTest(resto=resto, entorno=entorno):
+                    nombrar(resto, **entorno)
+            self.assertEqual(donde.read_text(encoding="utf-8"), "Sin comillas")
+            self.assertEqual([uno.name for uno in Path(tmp).iterdir()], ["x.nombre"])
 
     def test_el_gancho_de_los_ajustes_funciona_de_verdad(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -790,6 +818,38 @@ class ElVigia(unittest.TestCase):
 
     def avisar(self, *apuntes):
         escribir(self.avisos, apuntes, "a")
+
+    def test_dice_el_nombre_que_se_pone_la_sesion_una_vez_por_cambio(self):
+        dichos = []
+
+        def nombrar(*que):
+            dichos.append(que)
+            self.assertTrue(self.publicados)  # antes, a qué conversación ha pasado
+            if que[1] == "Falla":
+                raise RuntimeError("no se pudo")
+
+        self.vigia = vivo.Vigia(self.publicar, reloj=lambda: self.ahora, pausa=0, nombrar=nombrar)
+        self.seguir()
+        fichero = self.avisos.with_suffix(".nombre")
+        entorno = {**os.environ, "MANAGENTS_NOMBRE": str(fichero)}
+        for nombre in ("Uno", "Uno", "Falla", "Dos"):
+            subprocess.run([sys.executable, "-I", "-S", vivo.NOMBRAR, nombre], env=entorno, check=True, timeout=20)
+            with mock.patch("sys.stderr"):
+                self.vigia.paso()
+                self.vigia.paso()
+        self.assertEqual(dichos, [("T1", "Uno"), ("T1", "Uno"), ("T1", "Falla"), ("T1", "Dos")])
+        self.vigia.soltar("T1")
+        self.assertFalse(fichero.exists())
+
+    def test_ponerse_nombre_no_cuenta_como_un_archivo_tocado(self):
+        self.seguir()
+        rutas = [str(vivo.NOMBRAR), str(self.repo / "a.py")]
+        (self.repo / "a.py").write_text("a", encoding="utf-8")
+        for suceso, t in (("antes", 1), ("despues", 2)):
+            self.avisar({"s": suceso, "t": t, "h": "Bash", "id": "t1", "carpetas": [str(self.repo)], "rutas": rutas})
+        self.vigia.paso()
+        archivos = self.publicados[-1][1]["archivos"]
+        self.assertEqual([archivo["ruta"] for archivo in archivos["lista"]], ["a.py"], archivos)
 
     def test_dice_lo_que_ha_ocurrido_y_de_que_terminal(self):
         avisados = []

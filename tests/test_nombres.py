@@ -190,6 +190,21 @@ class ElQueProponeElAgente(ConNombres):
                 self.assertEqual(self.en_la_lista(), (sale, sale))
         self.assertEqual(self.abrir(reanudar=ID)["titulo"], "A mano")
 
+    def test_las_sesiones_del_panel_llevan_como_ponerselo_y_las_de_fuera_no(self):
+        with mock.patch.object(self.panel.herramienta, "orden_de_sesion", wraps=self.panel.herramienta.orden_de_sesion) as orden:
+            self.abrir()
+            self.abrir(reanudar=ID)
+            self.assertEqual(self.pedir("POST", "/api/sesion", {"proyecto": "Demo", "fuera": True})[0], 200)
+        textos = [llamada.args[2].read_text(encoding="utf-8") for llamada in orden.call_args_list]
+        self.assertEqual(["nombrar.py" in texto for texto in textos], [True, True, False])
+
+    def test_lo_que_escribe_la_sesion_llega_a_su_pestana(self):
+        terminal = self.abrir(reanudar=ID)
+        (seguida,) = self.panel.vigia._seguidas.values()
+        seguida.avisos.with_suffix(".nombre").write_text("Corregir la suma", encoding="utf-8")
+        self.panel.vigia.paso()
+        self.assertEqual((terminal["id"], self.titulo()), (self.abiertas.lista()[-1]["id"], "Corregir la suma"))
+
     def test_una_terminal_que_ya_no_esta_no_guarda_nada(self):
         self.panel.proponer_nombre("nada", "Corregir la suma")
         self.assertEqual(self.panel.propuestos.todos(), {})

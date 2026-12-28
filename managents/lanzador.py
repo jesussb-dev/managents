@@ -5,7 +5,7 @@ import subprocess
 import threading
 from pathlib import Path
 
-from managents import boveda, sesiones
+from managents import boveda, sesiones, vivo
 from managents.idioma import largo, t
 
 # Lo que Claude Code deja en el entorno de lo que lanza para reconocerlo como cosa suya. Si
@@ -94,12 +94,17 @@ def orden_de_terminal(configuracion, directorio, orden):
     return [parte.replace("{dir}", str(directorio)) for parte in configuracion.terminal] + list(orden)
 
 
-def guardar_resumen(proyecto, configuracion):
-    """Escribe el resumen de arranque del proyecto y devuelve su ruta."""
+def guardar_resumen(proyecto, configuracion, nombrar=False):
+    """Escribe el resumen de arranque del proyecto y devuelve su ruta. Con `nombrar`, el de una sesión del panel, que lleva
+    además cómo ponerse nombre: va aparte, porque a la vez se puede abrir otra fuera."""
     reglas = boveda.leer(configuracion.boveda / "Agente" / "Reglas.md")
     lecciones = boveda.lecciones_de(configuracion.boveda)
     texto = boveda.construir_resumen(proyecto.nombre, proyecto.notas, reglas, configuracion.tope_resumen, lecciones)
-    ruta = Path(configuracion.cache) / "resumen" / f"{proyecto.nombre}.md"
+    carpeta = Path(configuracion.cache) / "resumen"
+    if nombrar:
+        carpeta = carpeta / "panel"
+        texto = texto.rstrip() + "\n\n" + largo("ponerse-nombre", orden=vivo.orden_de_nombrar())
+    ruta = carpeta / f"{proyecto.nombre}.md"
     ruta.parent.mkdir(parents=True, exist_ok=True)
     ruta.write_text(texto, encoding="utf-8")
     return ruta

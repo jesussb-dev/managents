@@ -142,7 +142,7 @@ class Panel:
         self.otras = {d.nombre: ADAPTADORES[d.nombre](d, configuracion) for d in detectadas if d.disponible}
         self.no_disponibles = {d.nombre: d.motivo for d in detectadas if not d.disponible}
         self.abiertas = abiertas or terminales.Terminales()
-        self.vigia = vigia or vivo.Vigia(self._publicar_vivo, avisar=self._avisar_de_sesion)
+        self.vigia = vigia or vivo.Vigia(self._publicar_vivo, avisar=self._avisar_de_sesion, nombrar=self.proponer_nombre)
         self.avisos = avisos.Avisos(configuracion.datos)  # sin escritorio hasta `empezar_a_avisar`
         self.vigia_de_agentes = avisos.VigiaDeAgentes(
             lambda: [proyecto.nombre for proyecto in config.descubrir(configuracion)],
@@ -717,7 +717,7 @@ class Panel:
             raise Fallo(409, t("{herramienta} no sabe continuar la última sesión.", herramienta=herramienta))
         hoy = self.hoy()
         nueva = str(uuid.uuid4()) if reanudar is None and not fuera else None
-        resumen = lanzador.guardar_resumen(proyecto, self.configuracion)
+        resumen = lanzador.guardar_resumen(proyecto, self.configuracion, nombrar=not fuera)
 
         def componer(ajustes=None):
             return self.herramienta.orden_de_sesion(

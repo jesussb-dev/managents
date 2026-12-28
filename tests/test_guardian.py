@@ -722,6 +722,11 @@ class LasComprobaciones(ConSkills):
             def ejecutar(orden, carpeta):
                 if orden[0] == "gh":
                     return subprocess.CompletedProcess(orden, codigo, salida, error)
+                if orden[0] == "ssh":
+                    real = {"git@trabajo": "github.com", "git@gitlab.com": "gitlab.com"}.get(orden[-1])
+                    return subprocess.CompletedProcess(orden, 0 if real else 255, f"user git\nhostname {real}\n" if real else "", "")
+                if "config" in orden:
+                    return subprocess.CompletedProcess(orden, 1, "", "")
                 return subprocess.CompletedProcess(orden, 0, remoto if "remote" in orden else "rama\n", "")
             return mock.patch.object(guardian, "_ejecutar", ejecutar)
 
@@ -729,6 +734,8 @@ class LasComprobaciones(ConSkills):
             (respuestas(0, "MERGED\n"), True), (respuestas(0, "OPEN\n"), False),
             (respuestas(1, "", 'no pull requests found for branch "rama"'), False), (respuestas(1, "", "HTTP 401"), True),
             (respuestas(1, "", "HTTP 401", remoto="git@gitlab.com:yo/r.git"), False),
+            (respuestas(0, "MERGED\n", remoto="git@trabajo:yo/r.git"), True), (respuestas(0, "OPEN\n", remoto="git@trabajo:yo/r.git"), False),
+            (respuestas(0, "OPEN\n", remoto="git@roto:yo/r.git"), True),
         ):
             with respuesta:
                 self.assertEqual(guardian.rama_ya_fusionada(self.orden("git push"), "/x"), esperado)

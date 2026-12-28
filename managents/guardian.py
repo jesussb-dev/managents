@@ -697,10 +697,17 @@ def npx_sin_dependencia(orden, carpeta):
 def rama_ya_fusionada(orden, carpeta):
     """Si se sube a la rama de una PR que ya se fusionó. Sin GitHub no hay PR; si `gh` no contesta, no se sabe."""
     base = orden.carpeta(carpeta)
-    remoto = _ejecutar(["git", "remote", "get-url", "origin"], base)
     rama = _ejecutar(["git", "branch", "--show-current"], base).stdout.strip()
-    if remoto.returncode != 0 or "github.com" not in remoto.stdout or not rama:
-        return False
+
+    def ejecutar(que):
+        hecho = _ejecutar(que, base)
+        return hecho.returncode, hecho.stdout, hecho.stderr
+
+    try:
+        if not rama or repo_de_origin(ejecutar) is None:
+            return False
+    except OrigenDesconocido:
+        return True
     estado = _ejecutar(["gh", "pr", "view", rama, "--json", "state", "--jq", ".state"], base)
     if estado.returncode != 0:
         return "no pull requests found" not in estado.stderr
@@ -922,6 +929,60 @@ def repo_de(texto):
     if not hallado and not re.fullmatch(r"([\w.-]+/)?[\w.-]+/[\w.-]+", texto):
         return None
     return (hallado[1] if hallado else "/".join(texto.split("/")[-2:])).lower().removesuffix(".git")
+
+
+class OrigenDesconocido(Exception):
+    """No se ha podido saber a qué servidor va `origin`. No es lo mismo que no estar en GitHub."""
+
+
+def _por_ssh(url):
+    """(usuario@servidor, ruta) de una dirección a la que git llega por SSH; None si va de otra manera."""
+    larga = re.fullmatch(r"(?i)(?:git\+)?ssh(?:\+git)?://([^/]+)/(.+)", url)
+    if larga:
+        return re.sub(r":\d*$", "", larga[1]), larga[2]
+    corta = None if "://" in url else re.fullmatch(r"([^/:\[\]]+|(?:[^/:@]+@)?\[[^\]/]+\]):(.+)", url)
+    return corta and (corta[1], corta[2])
+
+
+def repo_de_origin(ejecutar):
+    """`dueño/repo` de GitHub al que va `origin`, o None si consta que no hay o que es de otro servidor.
+
+    El servidor de una dirección SSH puede ser un alias de la configuración de la persona, así que se le pregunta a
+    `ssh`, que es quien lo resuelve al subir. Lo que no se puede saber es `OrigenDesconocido`, nunca None: con None se
+    fusiona sin PR ni CI. `ejecutar` recibe la orden y devuelve (código, salida, error)."""
+    def pedir(*orden):
+        try:
+            return ejecutar(list(orden))
+        except (OSError, subprocess.SubprocessError) as error:
+            raise OrigenDesconocido(f"{orden[0]}: {error}") from error
+
+    codigo, url, error = pedir("git", "remote", "get-url", "origin")
+    if codigo == 2:  # lo que da git si no hay ninguno con ese nombre
+        return None
+    url = url.strip()
+    if codigo != 0 or not url:
+        raise OrigenDesconocido(error.strip() or f"git remote: {codigo}")
+    if "github.com" not in url.lower():
+        destino = _por_ssh(url)
+        if destino is None:
+            return None
+        servidor, ruta = destino
+        codigo, dicho, error = pedir("ssh", "-G", "--", servidor)
+        real = re.search(r"(?m)^hostname (\S+)$", dicho)
+        if codigo != 0 or not real:
+            raise OrigenDesconocido(error.strip() or f"ssh -G {servidor}: {codigo}")
+        if not re.search(r"(^|\.)github\.com$", real[1].lower()):
+            # Con otra orden de SSH, el alias puede estar en otra configuración. No se ejecuta para verlo: la del
+            # proyecto la puede haber escrito un agente.
+            otra = os.environ.get("GIT_SSH_COMMAND") or os.environ.get("GIT_SSH") or pedir("git", "config", "--get", "core.sshCommand")[1].strip()
+            if otra and "." not in real[1]:
+                raise OrigenDesconocido(f"{servidor}: core.sshCommand / GIT_SSH")
+            return None
+        url = f"github.com/{ruta.lstrip('/')}"
+    repo = repo_de(url.lower())
+    if repo is None:
+        raise OrigenDesconocido(re.sub(r"//[^/@]*@", "//", url))
+    return repo
 
 
 class Puerta:

@@ -44,13 +44,25 @@ def _consultar(ejecutar, ruta, *orden):
         raise NoContesta(str(error)) from error
 
 
+def repo_de_origin(ruta, ejecutar=servicios.ejecutar):
+    """El repo de GitHub del proyecto, o None si consta que no está allí. Si no se puede saber, `NoContesta`."""
+    def pedir(orden):
+        hecho = ejecutar(orden, directorio=ruta)
+        return hecho.codigo, hecho.salida, hecho.error
+
+    try:
+        return guardian.repo_de_origin(pedir)
+    except guardian.OrigenDesconocido as error:
+        raise NoContesta(t("no se sabe a qué servidor va «origin»: {motivo}", motivo=error)) from error
+
+
 def situacion(ruta, ejecutar=servicios.ejecutar):
     """Quién exige las pruebas al fusionar en este proyecto, preguntándoselo a GitHub."""
-    remoto = ejecutar(["git", "remote", "get-url", "origin"], directorio=ruta)
-    repo = guardian.repo_de(remoto.salida.strip()) if remoto.codigo == 0 and "github.com" in remoto.salida else None
-    if repo is None:
-        return Situacion(SIN_GITHUB)
+    repo = ""
     try:
+        repo = repo_de_origin(ruta, ejecutar)
+        if repo is None:
+            return Situacion(SIN_GITHUB)
         datos = _consultar(ejecutar, ruta, "repo", "view", repo, "--json", "defaultBranchRef") or {}
         principal = (datos.get("defaultBranchRef") or {}).get("name")
         if not principal:

@@ -27,6 +27,9 @@ writeFileSync(NOTA, `# Tareas — ManAgents
   - [ ] Hija
     - nota de la hija
 - [ ] Sin nada debajo
+- [ ] Nombrar un \`<!--\` no esconde nada <!-- esto sí -->
+  - ni \`<!--\` aquí
+- [ ] La última, con \`-->\`
 `);
 let mal = 0;
 const exigir = (bien, que) => { if (!bien) mal += 1; console.log(`${bien ? 'bien' : 'MAL '} ${que}`); };
@@ -35,7 +38,7 @@ const c = await conectar(9333);
 await c.tamano(1500, 950);
 await c.ir(`http://127.0.0.1:${PUERTO}/#t=${token}`);
 const filas = `[...document.querySelectorAll('section[aria-label="Notas del proyecto"] li.tarea')]`;
-await c.hasta(`${filas}.length === 4`, 20000, 'las tareas');
+await c.hasta(`${filas}.length === 6`, 20000, 'las tareas');
 const leer = (nodo) => c.evaluar(`(${nodo})?.innerText.replace(/\\s*\\n\\s*/g, ' | ') ?? ''`);
 
 const larga = await leer(`${filas}[0]`);
@@ -45,6 +48,9 @@ const madre = await leer(`${filas}[1]`);
 exigir(madre.includes('nota de la madre <b>sin pintar</b>') && !madre.includes('hija'), `la madre, solo lo suyo: ${madre}`);
 exigir((await leer(`${filas}[2]`)).includes('nota de la hija'), 'la hija, lo suyo');
 exigir(await c.evaluar(`!${filas}[3].querySelector('.debajo')`), 'sin nada debajo no queda hueco');
+const nombra = await leer(`${filas}[4]`);
+exigir(nombra.includes('Nombrar un <!-- no esconde nada') && nombra.includes('ni <!-- aquí') && !nombra.includes('esto sí'), `la que nombra un comentario: ${nombra}`);
+exigir((await leer(`${filas}[5]`)).includes('La última, con -->'), 'y la de debajo');
 for (const ancho of [1500, 820, 390]) {
   await c.tamano(ancho, 950);
   await c.dormir(400);
@@ -65,10 +71,10 @@ await c.teclear('más adentro');
 await c.hasta(`${filas}.length === 1`, 5000, 'una encontrada');
 exigir((await leer(`${filas}[0]`)).includes('más adentro'), 'se encuentra por lo que lleva debajo');
 await c.tecla('Escape', 'Escape', 27);
-await c.hasta(`${filas}.length === 4`, 5000, 'todas otra vez');
+await c.hasta(`${filas}.length === 6`, 5000, 'todas otra vez');
 
 await c.evaluar(`document.querySelector('section[aria-label="Notas del proyecto"] button.archivar').click()`);
-await c.hasta(`${filas}.length === 3`, 8000, 'archivada');
+await c.hasta(`${filas}.length === 5`, 8000, 'archivada');
 await c.evaluar(`document.querySelector('section[aria-label="Notas del proyecto"] [data-foco="archivadas"]').click()`);
 await c.hasta(`document.querySelector('dialog[open] ul.filas .debajo')`, 8000, 'la archivada con lo suyo');
 await c.dormir(500);

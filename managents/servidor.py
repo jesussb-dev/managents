@@ -423,7 +423,7 @@ class Panel:
                 None,
             )
             datos.update(
-                ficha=ficha,
+                ficha=boveda.sin_comentarios(ficha),
                 actualizada=cabecera.get("actualizada", ""),
                 bitacora=[asdict(entrada) for entrada in entradas],
                 arranque=resumen and {

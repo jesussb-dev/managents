@@ -47,6 +47,23 @@ class ElTituloDeUnaTarea(ConNode):
         self.comprobar("Probar en otro sitio, p. ej. en un portátil", "Probar en otro sitio, p. ej. en un portátil", "")
 
 
+class ElMarkdown(ConNode):
+    def test_nombrar_un_comentario_no_esconde_nada(self):
+        """Un informe con `<!--` en una afirmación y `-->` en otra enseñaba las dos sin lo de en medio."""
+        guion = """
+globalThis.Node = class { constructor() { this.hijos = []; } append(...h) { this.hijos.push(...h); } setAttribute() {}
+  get childNodes() { return this.hijos; } get textContent() { return this.hijos.map((h) => h.textContent ?? h).join(' '); } };
+globalThis.document = { createElement: () => new Node(), createDocumentFragment: () => new Node(), createTextNode: (t) => t };
+const { markdown } = await import(process.argv[1]);
+console.log(markdown(process.argv[2]).textContent);"""
+        texto = "- Usa `<!--`\n- ✗ No pasa\n\nNi `-->`"
+        resultado = subprocess.run(
+            [shutil.which("node"), "--input-type=module", "-e", guion, MD.as_uri(), texto], capture_output=True, text=True, timeout=30
+        )
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        self.assertEqual(resultado.stdout.split(), ["Usa", "<!--", "✗", "No", "pasa", "Ni", "-->"])
+
+
 class LasEntradasDeUnRegistro(ConNode):
     def entradas(self, texto):
         return [tuple(e.get(c, "") for c in ("clase", "hora", "nombre", "texto")) for e in self.llamar("entradasDeRegistro", texto, idioma.en_todos("Encargo:"))]

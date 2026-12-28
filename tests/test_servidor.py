@@ -435,6 +435,13 @@ class Proyectos(ConServidor):
         )
         self.assertLessEqual(datos["arranque"]["caracteres"], 7000)
 
+    def test_la_ficha_llega_sin_comentarios_y_entera_aunque_los_nombre(self):
+        ficha = self.notas / "Ficha.md"
+        ficha.write_text(ficha.read_text(encoding="utf-8") + "\n<!-- tope -->\n\nUsa `<!--` aquí\n\ny `-->` allí\n", encoding="utf-8")
+        _, datos = self.pedir("GET", "/api/proyecto?nombre=Demo")
+        self.assertNotIn("tope", datos["ficha"])
+        self.assertIn("Usa `<!--` aquí\n\ny `-->` allí", datos["ficha"])
+
     def test_un_proyecto_sin_ficha_no_tiene_paso_siguiente(self):
         _, datos = self.pedir("GET", "/api/proyecto?nombre=SinFicha")
         self.assertIsNone(datos["seguir_por"])

@@ -208,7 +208,7 @@ class ArchivarHechas(CarpetaTemporal):
                 self.assertEqual(self.archivar(f"- [x] Una\n{ajena}\n"), (f"{ajena}\n", "- 2026-11-12 · Una\n"))
 
     def test_un_texto_sin_sangrar_solo_la_continua_si_va_pegado_a_un_parrafo_suyo(self):
-        for suyo in ("  ```\n  código\n  ```\n", "  <!-- nota -->\n"):
+        for suyo in ("  ```\n  código\n  ```\n", "  <!-- nota -->\n", "  ```\n  sin cerrar\n"):
             with self.subTest(suyo):
                 self.assertEqual(self.archivar(f"- [x] Una\n{suyo}de nadie\n"), ("de nadie\n", f"- 2026-11-12 · Una\n{suyo}"))
 
@@ -245,12 +245,17 @@ class ArchivarHechas(CarpetaTemporal):
             ("- [ ] Abajo\n", "- 2026-11-12 · Una\n  <!-- nota\nlarga -->\n  detalle\n"),
         )
 
-    def test_un_comentario_que_abarca_otras_tareas_no_se_las_lleva(self):
-        abarca = "  usa <!--\n- [ ] Escondida\n- [ ] Otra -->\n"
-        self.assertEqual(self.archivar(f"- [x] Una\n{abarca}"), (abarca, "- 2026-11-12 · Una\n"))
-
-    def test_un_comentario_sin_cerrar_no_llega_a_las_hechas_donde_las_esconderia(self):
-        self.assertEqual(self.archivar("- [x] Una\n  <!-- sin cerrar\n"), ("  <!-- sin cerrar\n", "- 2026-11-12 · Una\n"))
+    def test_un_comentario_no_sale_de_su_tarea_y_se_archiva_sin_esconder_nada(self):
+        for suyo, archivado in (
+            ("  <!-- sin cerrar\n  detalle\n", "  \\<!-- sin cerrar\n  detalle\n"),
+            ("  - <!-- sin cerrar\n", "  - \\<!-- sin cerrar\n"),
+            ("  usa <!--\n", "  usa <!--\n"),  # a media frase no abre nada: no hace falta tocarlo
+        ):
+            with self.subTest(suyo):
+                abajo = "- [ ] A la vista\n- [ ] Otra -->\n"
+                self.assertEqual(self.archivar(f"- [x] Una\n{suyo}{abajo}"), (abajo, f"- 2026-11-12 · Una\n{archivado}"))
+                hechas = boveda.leer_hechas(f"- 2026-11-12 · Una\n{archivado}- 2026-11-01 · Antigua -->\n")
+                self.assertEqual([hecha.fecha for hecha in hechas], ["2026-11-12", "2026-11-01"])
 
     def test_si_la_nota_no_acaba_en_salto_lo_suyo_no_se_junta_con_la_siguiente(self):
         self.escribir("Tareas.md", "- [x] Una\n  detalle")
@@ -464,6 +469,96 @@ class LoQueLlevaDebajo(CarpetaTemporal):
         ruta = self.escribir("Tareas.md", "- [ ] Una que\n  sigue\n- [ ] Una que\n  acaba\n")
         boveda.marcar_tarea(ruta, 9, "Una que acaba", True)
         self.assertEqual(ruta.read_text(encoding="utf-8"), "- [ ] Una que\n  sigue\n- [x] Una que\n  acaba\n")
+
+
+class Comentarios(CarpetaTemporal):
+    """Un `<!--` solo esconde lo que esconde en Markdown."""
+
+    def textos(self, nota):
+        return [(tarea.texto, tarea.debajo) for tarea in boveda.leer_tareas(nota)]
+
+    def test_nombrarlo_en_una_tarea_no_esconde_ni_esa_ni_las_de_debajo(self):
+        for texto in (
+            "Un `<!--` la esconde",
+            "Un <!-- a media frase",
+            "Un ``a ` <!--`` con dos comillas",
+            r"Un \<!-- escapado --> y cerrado",
+            "`<!--` y `-->`",
+            "Un `<!--` y luego -->",
+        ):
+            with self.subTest(texto):
+                self.assertEqual(self.textos(f"- [ ] {texto}\n- [ ] Abajo -->\n"), [(texto, ""), ("Abajo -->", "")])
+
+    def test_uno_cerrado_se_quita_y_la_tarea_se_queda(self):
+        for nota in (
+            "- [ ] Una <!-- nota #auto --> tarea\n",
+            "- [ ] <!-- nota --> Una tarea\n",
+            "- [ ] Una tarea <!-- nota -->\n",
+            "- [ ] Una <!-- nota\n  larga\n  y más --> tarea\n",
+            "- [ ] Una <!--> tarea\n",
+        ):
+            with self.subTest(nota):
+                self.assertEqual(self.textos(nota), [("Una tarea", "")])
+                self.assertFalse(boveda.leer_tareas(nota)[0].auto)
+
+    def test_una_comilla_sin_pareja_no_convierte_en_codigo_un_comentario(self):
+        self.assertEqual(self.textos("- [ ] Una ` suelta <!-- nota -->\n- [ ] Otra `\n"), [("Una ` suelta", ""), ("Otra `", "")])
+        self.assertEqual(self.textos("- [ ] Una `` y ``` más <!-- nota --> `\n"), [("Una `` y ``` más `", "")])  # ninguna es pareja de otra
+
+    def test_uno_sin_cerrar_no_esconde_nada_este_donde_este(self):
+        self.assertEqual(self.textos("<!-- olvidado\n\n- [ ] Una\n"), [("Una", "")])
+        self.assertEqual(
+            self.textos("- [ ] Una\n  <!-- olvidado\n  - detalle\n- [ ] Otra\n\n<!-- cerrado -->\n"),
+            [("Una", "<!-- olvidado\n- detalle"), ("Otra", "")],
+        )
+
+    def test_en_un_bloque_de_codigo_no_es_un_comentario_ni_una_casilla_es_una_tarea(self):
+        for valla in ("```", "~~~~"):
+            with self.subTest(valla):
+                codigo = f"{valla}html\n<!-- así\n- [ ] de ejemplo\n## Tampoco\n{valla}"
+                sangrado = "".join(f"  {linea}\n" for linea in codigo.split("\n"))
+                self.assertEqual(self.textos(f"- [ ] Una\n{sangrado}- [ ] Otra\n"), [("Una", codigo), ("Otra", "")])
+                (tarea,) = boveda.leer_tareas(f"## Ámbito\n\n{codigo}\n\n- [ ] Una\n")
+                self.assertEqual(tarea.ambito, "Ámbito")
+
+    def test_una_valla_sin_cerrar_acaba_con_su_tarea(self):
+        self.assertEqual(self.textos("- [ ] Una\n  ```\n  x\n- [ ] Otra <!-- nota -->\n"), [("Una", "```\nx"), ("Otra", "")])
+
+    def test_una_valla_dentro_de_un_comentario_no_abre_codigo(self):
+        self.assertEqual(self.textos("<!--\n```\n-->\n- [ ] Una <!-- nota -->\n"), [("Una", "")])
+
+    def test_lo_que_sigue_a_un_comentario_en_su_linea_se_ve_pero_no_es_una_tarea(self):
+        self.assertEqual(self.textos("<!-- nota --> - [ ] No\n- [ ] Una\n"), [("Una", "")])
+        self.assertEqual(boveda.sin_comentarios("<!-- a --> uno <!-- b -->\ndos\n"), " uno\ndos")
+        self.assertEqual(boveda.sin_comentarios("<!-- a\nb\nc --> uno\ndos\n"), "\n uno\ndos")
+
+    def test_se_marca_y_se_archiva_con_su_comentario(self):
+        nota = "- [ ] Una <!-- nota --> con `<!--`\n- [ ] Otra\n"
+        ruta = self.escribir("Tareas.md", nota)
+        (una, _) = boveda.leer_tareas(nota)
+        boveda.marcar_tarea(ruta, una.linea, una.texto, True)
+        self.assertEqual(ruta.read_text(encoding="utf-8"), nota.replace("[ ]", "[x]", 1))
+        boveda.archivar_hechas(self.carpeta, "2026-11-12")
+        self.assertEqual(ruta.read_text(encoding="utf-8"), "- [ ] Otra\n")
+        hechas = boveda.leer(self.carpeta / "Tareas-hechas.md")
+        self.assertIn("- 2026-11-12 · Una <!-- nota --> con `<!--`\n", hechas)
+        self.assertEqual(boveda.leer_hechas(hechas), [boveda.Hecha("2026-11-12", "Una con `<!--`")])
+
+    def test_en_la_bitacora_no_esconde_ni_su_linea_ni_las_entradas_de_debajo(self):
+        nota = "# Bitácora\n\n## Dos\n\n- Hecho: x <!-- no -->\n- Seguir por: un `<!--` suelto\n\n## Una\n\n```\n## no\n```\n"
+        entradas = boveda.leer_bitacora(nota)
+        self.assertEqual([entrada.titulo for entrada in entradas], ["Dos", "Una"])
+        self.assertEqual(entradas[0].cuerpo, "- Hecho: x\n- Seguir por: un `<!--` suelto")
+        self.assertEqual(boveda.seguir_por(entradas[0].cuerpo), "un `<!--` suelto")
+        self.assertEqual(entradas[1].cuerpo, "```\n## no\n```")
+
+    def test_en_un_titulo_no_pasa_de_su_linea(self):
+        self.assertEqual(boveda.leer_bitacora("## Una <!-- a\nb -->\n"), [boveda.Entrada("Una <!-- a", "b -->")])
+
+    def test_una_entrada_nueva_va_arriba_aunque_la_ultima_lo_nombre(self):
+        ruta = self.escribir("Bitacora.md", "# Bitácora\n\nCon `<!--`.\n\n## Una\n")
+        boveda.anadir_a_bitacora(ruta, "## Dos")
+        self.assertEqual([entrada.titulo for entrada in boveda.leer_bitacora(boveda.leer(ruta))], ["Dos", "Una"])
 
 
 class LeerHechas(CarpetaTemporal):

@@ -171,12 +171,20 @@ código) es lo de debajo: se ve en el panel y en «Archivadas», lo encuentra el
 al agente en sus instrucciones. Una casilla de dentro es otra tarea, con lo suyo. El nombre y la rama del agente salen
 solo de la primera línea: así, apuntar un detalle debajo no separa a la tarea de su agente.
 
+### Qué es un comentario
+
+Un `<!-- … -->` no se ve, con las reglas de Markdown (CommonMark) y no por aparecer sin más. Entre comillas de código, en un
+bloque de código o escapado es texto. A media frase no sale de su párrafo; al principio de una línea llega hasta su
+`-->`, sin salir de la tarea que lo contiene. En una cosa se aparta a propósito: uno sin cerrar no es un comentario, para
+que un descuido no esconda el resto de la nota. Una casilla o un título dentro de un bloque de código tampoco lo son.
+Lo decide solo `boveda._leer_lineas`: la página y la aplicación pintan lo que les llega, sin quitar nada.
+
 ### Quién escribe
 
 - El panel marca casillas en `Tareas.md` y, con «Archivar», pasa las hechas a `Tareas-hechas.md`, cada una
   con lo que Markdown pinta dentro de ella: lo más sangrado de debajo y el texto que la continúa. Una
-  subtarea abierta no se va con la suya: se queda y sube a su sitio. Un comentario sin cerrar no se mueve,
-  porque escondería las archivadas. Una
+  subtarea abierta no se va con la suya: se queda y sube a su sitio. Un comentario sin cerrar se archiva
+  escapado (`\<!--`): se lee igual, y en Markdown no esconde las demás. Una
   tarea se identifica por su línea y su texto: si el fichero ha cambiado y no se encuentra una sola
   vez, no se escribe nada. Las archivadas se vuelven a ver, por fechas, en «Archivadas», al pie de las
   tareas.

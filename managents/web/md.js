@@ -1,5 +1,6 @@
 // Construcción de nodos y Markdown de la bóveda convertido a nodos de texto.
-// Nada de lo que viene de las notas se interpreta como HTML.
+// Nada de lo que viene de las notas se interpreta como HTML. Tampoco los comentarios: los quita el servidor
+// (`boveda.sin_comentarios`), y un `<!--` que llegue hasta aquí es texto.
 
 export function h(etiqueta, atributos = {}, ...hijos) {
   const nodo = document.createElement(etiqueta);
@@ -83,7 +84,7 @@ function tabla(filas) {
 
 export function markdown(texto, { sinTitulo = false } = {}) {
   const raiz = h('div', { clase: 'texto-md' });
-  const lineas = texto.replace(/<!--[\s\S]*?-->/g, '').split('\n');
+  const lineas = texto.split('\n');
   let parrafo = [];
   const cerrarParrafo = () => {
     if (parrafo.length) raiz.append(h('p', {}, enLinea(parrafo.join(' '))));

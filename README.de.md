@@ -72,10 +72,12 @@ Die Entscheidungen, die es am stärksten geprägt haben:
   Fragen und füllt die Übersicht und die ersten Aufgaben aus. „Delete project…“ verschiebt den Ordner und die Notizen
   in den Papierkorb des Systems.
 - **Sitzungen.** Listet die vorhandenen mit Kontext und Kosten auf und warnt vor zu schweren. Öffnet sie und
-  setzt sie fort, in einem Tab der App oder in deinem Terminal.
+  setzt sie fort, in einem Tab der App oder in deinem Terminal. Die in einem Tab benennen sich nach ihrer Arbeit, und mit
+  dem Stift gibst du ihnen einen anderen Namen.
 - **Live.** Zeigt neben der Sitzung den Kontext, die Dateien und die Skills, die sie gerade nutzt.
 - **Autonome Agenten.** Du gibst ihnen eine Aufgabe, und sie arbeiten allein, mit Grenzen und einem Bericht
-  über das Erledigte.
+  über das Erledigte. Du siehst die Änderungen in ihrem Branch, und wenn du sie freigibst, öffnet ManAgents den PR und
+  führt ihn zusammen, sobald die CI durchläuft.
 - **Desktop-Benachrichtigungen.** Meldet, wenn ein Agent fertig ist oder auf eine Antwort wartet und wenn eine Sitzung um
   Erlaubnis bittet, etwas fragt, eine lange Runde beendet oder durch einen Fehler oder das Nutzungslimit abbricht, auch bei
   geschlossenem Fenster. Die Glocke schaltet sie aus.
@@ -154,11 +156,18 @@ So geht es:
 2. **Klicke auf „Launch agent“** bei dieser Aufgabe und wähle das Modell.
 3. **Lies seinen Bericht**, wenn er fertig ist. Die Aufgabe ist dann von `#auto` zu `#revisar` (zu prüfen)
    gewechselt.
-4. **Prüfe seinen Branch** unter „Changes“, neben dem Bericht, und klicke auf „Approve and merge“, wenn er dich überzeugt:
-   Er wird von selbst zusammengeführt, sobald die CI durchläuft; wenn nicht, wirst du benachrichtigt.
+4. **Prüfe seinen Branch** unter „Changes“, neben dem Bericht, und klicke auf „Approve and merge“, wenn er dich überzeugt.
 
-„Attach“ öffnet die Sitzung des Agenten in einem Tab, um ihm zu antworten oder ihn um mehr zu bitten. Das Schließen des Tabs
-hält ihn nicht an, und sein Zeitlimit beginnt von vorn.
+Nach deiner Freigabe pusht ManAgents den Branch, öffnet den PR und führt ihn zusammen, sobald alle seine Prüfungen grün sind.
+Dafür nutzt es `gh` und dein GitHub-Konto. Danach hakt es die Aufgabe ab, behält den Bericht und benachrichtigt dich. Wenn
+etwas dagegenspricht, bleibt der PR offen, und die Benachrichtigung nennt den Grund. Solange ManAgents geschlossen ist, geht
+es nicht weiter; beim nächsten Öffnen macht es dort weiter, wo es war. In zwei Fällen läuft keine CI, und die Bestätigung
+weist darauf hin: Ein GitHub-Repo ohne CI wird ohne sie zusammengeführt, und ein Repo, das nicht auf GitHub liegt, wird in
+deinem Ordner zusammengeführt, wenn dieser auf dem Hauptbranch steht und keine offenen Änderungen hat.
+
+„Attach“ öffnet die Sitzung des Agenten in einem Tab, um ihm zu antworten oder ihn um mehr zu bitten. Bei Claude Code hält das
+Schließen des Tabs ihn nicht an, und sein Zeitlimit beginnt von vorn. Bei OpenCode geht das erst, wenn der Agent fertig ist,
+und das Schließen des Tabs beendet diese Sitzung.
 
 Öffne bei Claude Code vorher `claude` einmal im Ordner des Projekts und einmal in dem des Vaults und bestätige
 die Vertrauensabfrage: Sonst weigert es sich, den Agenten zu starten.
@@ -166,7 +175,9 @@ die Vertrauensabfrage: Sonst weigert es sich, den Agenten zu starten.
 Jeder Agent arbeitet innerhalb dieser Grenzen:
 
 - Er hat einen eigenen git-*Worktree* und Branch und fasst deine Arbeitskopie nicht an.
-- Er ist angewiesen, weder `git push` auszuführen noch zu mergen oder einen PR zu öffnen.
+- Es gibt nur einen pro Aufgabe: Um einen weiteren auf dieselbe anzusetzen, lösche zuerst den vorherigen.
+- Er ist angewiesen, weder `git push` auszuführen noch zu mergen oder einen PR zu öffnen. Das übernimmt ManAgents, wenn du
+  es freigibst.
 - Er stoppt bei Erreichen seines Zeitlimits, standardmäßig 30 Minuten, auch wenn du ManAgents schließt.
 - Fehlt ihm eine Entscheidung, hinterlässt er die Frage im Logbuch und beendet die Arbeit.
 
@@ -254,10 +265,11 @@ Branch-Schutz.
 
 Um viele Agenten gleichzeitig zu führen, gibt es Werkzeuge mit mehr Funktionen, etwa
 [Orca](https://github.com/stablyai/orca), [Paradev](https://github.com/ParadevAI/Paradev) oder
-[Emdash](https://github.com/generalaction/emdash): Sie zeigen die Änderungen jedes Agenten, öffnen den PR, ohne dass
-du die App verlässt, und arbeiten auch auf entfernten Rechnern. Wenn du das suchst, passen sie besser zu dir.
+[Emdash](https://github.com/generalaction/emdash), die auch auf entfernten Rechnern arbeiten. Wenn du das suchst, passen sie
+besser zu dir.
 
-ManAgents konzentriert sich auf etwas anderes:
+ManAgents zeigt ebenfalls die Änderungen jedes Agenten und bringt seinen PR bis zum Merge, konzentriert sich aber auf etwas
+anderes:
 
 - **Mit wenig Kontext anfangen.** Jede Sitzung startet mit einer Zusammenfassung des Projekts und hält am Ende fest, wo
   es weitergeht.
@@ -278,9 +290,9 @@ ManAgents konzentriert sich auf etwas anderes:
 | Live | Kontext, Dateien und Skills | Kontext und Dateien | Nein |
 | Autonome Agenten | Ja, mit Modellwahl | Ja, mit dem konfigurierten Modell | Nein |
 | Kontingent | 5 Stunden und wöchentlich (Pro oder Max) | Nutzung der letzten 5 Stunden | 5 Stunden und wöchentlich ¹ |
-| Desktop-Benachrichtigungen | Ja | Für Agenten und lange Runden, nicht für Berechtigungen | Nein |
+| Desktop-Benachrichtigungen | Ja | Ja, außer bei einer durch einen Fehler oder das Limit abgebrochenen Runde | Nein |
 | Kostenbuch | Ja | Ja | Nur Tokens ¹ |
-| Zuletzt getestete Version | 2.1.354 | 1.19.6 | Keine mit Konto |
+| Zuletzt getestete Version | 2.1.358 | 1.19.6 | Keine mit Konto |
 
 ¹ Aus den lokalen Protokollen von Codex gelesen. Das Format wurde nicht mit einem echten Konto geprüft.
 
@@ -298,6 +310,7 @@ funktionieren.
 | Ein Browser | Für das Web-Panel | Getestet mit Chrome und Firefox. Die 3D-Szene nutzt WebGL; ohne funktioniert der Rest |
 | Claude Code oder OpenCode | Für Sitzungen | „Create overview“ und „Define it with Claude“ nutzen immer Claude Code |
 | git | Für Agenten | Ihre Worktrees und Branches; `/bitacora` nutzt es ebenfalls |
+| `gh` (GitHub CLI), mit deinem Konto | Optional | Den PR eines Agenten öffnen und zusammenführen und mit der lokalen Schranke grüne Tests verlangen |
 | systemd auf Benutzerebene | Für Agenten und `proceso`-Dienste | Das Zeitlimit und die Hintergrundprozesse |
 | Docker mit Compose v2 | Optional | `compose`-Dienste |
 | Konsole oder ein anderes Terminal | Optional | Sitzungen und Agenten außerhalb von ManAgents öffnen. Standard ist Konsole; änderbar mit `terminal` in der Konfiguration |
@@ -336,8 +349,13 @@ tar xzf managents-escritorio-*.tar.gz
 managents-escritorio-*/instalar.sh
 ```
 
-Sie landet in `~/.local`, ohne `sudo`, und erscheint im Menü als „ManAgents“. Zum Aktualisieren machst du dasselbe mit dem
-neuen Download; `instalar.sh --uninstall` entfernt sie und lässt deine Notizen und Sitzungen unberührt.
+Sie landet in `~/.local`, ohne `sudo`, und erscheint im Menü als „ManAgents“. `instalar.sh --uninstall` entfernt sie und
+lässt deine Notizen und Sitzungen unberührt.
+
+### Aktualisieren
+
+Aktualisiere immer beide Teile. Zuerst den Befehl, mit `pipx upgrade managents`, und starte ManAgents neu; das schließt seine
+offenen Sitzungen, die du mit „Resume“ zurückholst. Installiere danach den neuen Download wie beim ersten Mal.
 
 ### Die App kompilieren
 
@@ -483,7 +501,7 @@ Auf Spanisch:
 - [Entwurf](docs/diseno.md): wie es gebaut ist und warum, die API und die Konfiguration.
 - [Die Sitzung im Browser](docs/diseno-sesion-en-navegador.md): das Terminal, „Live“ und die Umlaufbahn.
 - [Durchgesetzte Regeln](docs/diseno-reglas.md): was jede Kontrolle abdeckt und was nicht.
-- [Desktop-App](escritorio/PARIDAD.md): was sie schon kann und was ihr gegenüber dem Web noch fehlt.
+- [Desktop-App](escritorio/PARIDAD.md): was sie genauso macht wie das Web-Panel und worin sie sich unterscheidet.
 - [Claude Code](docs/herramientas/claude-code.md), [OpenCode](docs/herramientas/opencode.md) und
   [Codex](docs/herramientas/codex.md): wie jedes eingebunden ist und wo seine Grenzen liegen.
 

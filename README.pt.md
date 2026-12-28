@@ -69,10 +69,11 @@ As decisões que mais o marcaram:
 - **Projetos novos.** “+” cria a pasta com git e suas notas. Se você quiser, o Claude faz perguntas e
   preenche a ficha e as primeiras tarefas. “Delete project…” manda a pasta e as notas para a lixeira do sistema.
 - **Sessões.** Lista as que você já tem, com contexto e custo, e avisa sobre as pesadas demais. Abre e retoma
-  sessões em uma aba do aplicativo ou no seu terminal.
+  sessões em uma aba do aplicativo ou no seu terminal. As de uma aba se dão um nome conforme o trabalho, e com o lápis
+  você escolhe outro.
 - **Ao vivo.** Ao lado da sessão, mostra o contexto, os arquivos e as skills que ela está usando.
 - **Agentes autônomos.** Você passa uma tarefa e eles trabalham sozinhos, com limites e um relatório do que
-  fizeram.
+  fizeram. Você vê as mudanças da branch deles e, se as aprovar, o ManAgents abre o PR e faz o merge quando a CI passa.
 - **Avisos na área de trabalho.** Avisa quando um agente termina ou espera uma resposta, e quando uma sessão pede
   permissão, faz uma pergunta, termina um turno longo ou é interrompida por um erro ou pelo limite de uso, mesmo com a
   janela fechada. O sino os desliga.
@@ -149,11 +150,17 @@ Para usar um:
 
 2. **Clique em “Launch agent”** nessa tarefa e escolha o modelo.
 3. **Leia o relatório** quando ele terminar. A tarefa terá passado de `#auto` para `#revisar`.
-4. **Revise a branch dele** em “Changes”, ao lado do relatório, e clique em “Approve and merge”, se ela convencer você: o
-   merge é feito sozinho quando a CI passar, e você é avisado se não passar.
+4. **Revise a branch dele** em “Changes”, ao lado do relatório, e clique em “Approve and merge”, se ela convencer você.
 
-“Attach” abre a sessão do agente em uma aba, para responder a ele ou pedir algo mais. Fechar a aba não o interrompe, e o
-limite de tempo dele recomeça.
+Depois da sua aprovação, o ManAgents envia a branch, abre o PR e faz o merge quando todas as verificações dele estão verdes.
+Para isso usa o `gh` e a sua conta do GitHub. Em seguida marca a tarefa, guarda o relatório e avisa você. Se algo impedir, o
+PR fica aberto e o aviso diz por quê. Com o ManAgents fechado, nada avança; ao abri-lo, ele continua de onde parou. Há dois
+casos sem CI, e a confirmação avisa sobre eles: em um repositório do GitHub que não tem CI, o merge é feito sem ela, e em um
+que não está no GitHub, o merge é feito na sua pasta, se ela estiver na branch principal e sem mudanças pendentes.
+
+“Attach” abre a sessão do agente em uma aba, para responder a ele ou pedir algo mais. Com o Claude Code, fechar a aba não o
+interrompe, e o limite de tempo dele recomeça. Com o OpenCode, só é possível quando o agente já terminou, e fechar a aba
+encerra essa sessão.
 
 Com o Claude Code, abra antes `claude` uma vez na pasta do projeto e outra na do cofre, e aceite o aviso de
 confiança: sem isso, ele se recusa a lançar o agente.
@@ -161,7 +168,8 @@ confiança: sem isso, ele se recusa a lançar o agente.
 Cada agente trabalha dentro destes limites:
 
 - Tem seu próprio *worktree* do git e sua branch, e não mexe na sua cópia de trabalho.
-- Tem instruções para não fazer `git push`, nem merge, nem abrir um PR.
+- Só há um por tarefa: para lançar outro na mesma, apague antes o anterior.
+- Tem instruções para não fazer `git push`, nem merge, nem abrir um PR. Disso cuida o ManAgents, quando você aprova.
 - Para ao atingir seu limite de tempo, 30 minutos por padrão, mesmo que você feche o ManAgents.
 - Se faltar uma decisão, deixa a pergunta no diário e termina.
 
@@ -245,10 +253,10 @@ os possíveis. O que não pode falhar, exija também no servidor, com a CI e a p
 
 Para conduzir muitos agentes ao mesmo tempo, há ferramentas com mais funções, como
 [Orca](https://github.com/stablyai/orca), [Paradev](https://github.com/ParadevAI/Paradev) ou
-[Emdash](https://github.com/generalaction/emdash): elas mostram as mudanças de cada agente, abrem a PR sem sair do
-aplicativo e também trabalham em máquinas remotas. Se é isso que você procura, elas vão servir melhor.
+[Emdash](https://github.com/generalaction/emdash), que também trabalham em máquinas remotas. Se é isso que você procura, elas
+vão servir melhor.
 
-O ManAgents se concentra em outra coisa:
+O ManAgents também mostra as mudanças de cada agente e leva o PR dele até o merge, mas se concentra em outra coisa:
 
 - **Começar com pouco contexto.** Cada sessão começa com um resumo do projeto e termina anotando por onde continuar.
 - **Verificar o que o agente diz.** O relatório confronta suas afirmações com os comandos que ele executou e com o git.
@@ -267,9 +275,9 @@ O ManAgents se concentra em outra coisa:
 | Ao vivo | Contexto, arquivos e skills | Contexto e arquivos | Não |
 | Agentes autônomos | Sim, escolhendo o modelo | Sim, com o modelo configurado | Não |
 | Cota | 5 horas e semanal (Pro ou Max) | Uso das últimas 5 horas | 5 horas e semanal ¹ |
-| Avisos na área de trabalho | Sim | De agentes e turnos longos, não de permissões | Não |
+| Avisos na área de trabalho | Sim | Sim, menos o de um turno interrompido por um erro ou pelo limite | Não |
 | Registro de custos | Sim | Sim | Só tokens ¹ |
-| Última versão testada | 2.1.354 | 1.19.6 | Nenhuma com conta |
+| Última versão testada | 2.1.358 | 1.19.6 | Nenhuma com conta |
 
 ¹ Lido dos logs locais do Codex. O formato não foi verificado com uma conta real.
 
@@ -286,6 +294,7 @@ opções e formatos que essas ferramentas mudam com frequência: com outra vers�
 | Um navegador | Para o painel web | Testado no Chrome e no Firefox. A cena 3D usa WebGL; sem ele, o resto funciona |
 | Claude Code ou OpenCode | Para as sessões | “Create overview” e “Define it with Claude” usam sempre o Claude Code |
 | git | Para os agentes | Seus worktrees e branches; `/bitacora` também o usa |
+| `gh` (GitHub CLI), com a sua conta | Opcional | Abrir o PR de um agente e fazer o merge, e exigir testes verdes com a barreira local |
 | systemd de usuário | Para agentes e serviços `proceso` | O limite de tempo e os processos em segundo plano |
 | Docker com Compose v2 | Opcional | Os serviços `compose` |
 | Konsole ou outro terminal | Opcional | Abrir sessões e agentes fora do ManAgents. O Konsole é o padrão; muda-se com `terminal` na configuração |
@@ -324,8 +333,13 @@ tar xzf managents-escritorio-*.tar.gz
 managents-escritorio-*/instalar.sh
 ```
 
-Vai para `~/.local`, sem `sudo`, e aparece no menu como “ManAgents”. Para atualizar, faça o mesmo com o novo download;
-`instalar.sh --uninstall` o remove sem tocar nas suas notas nem nas suas sessões.
+Vai para `~/.local`, sem `sudo`, e aparece no menu como “ManAgents”. `instalar.sh --uninstall` o remove sem tocar nas suas
+notas nem nas suas sessões.
+
+### Atualizar
+
+Atualize sempre as duas peças. Primeiro o comando, com `pipx upgrade managents`, e reinicie o ManAgents, o que fecha as
+sessões abertas; “Resume” as recupera. Depois, instale o novo download do mesmo jeito que na primeira vez.
 
 ### Compilar o aplicativo
 
@@ -468,7 +482,7 @@ Em espanhol:
 - [Projeto](docs/diseno.md): como é feito e por quê, a API e a configuração.
 - [A sessão no navegador](docs/diseno-sesion-en-navegador.md): o terminal, “Live” e a órbita.
 - [Regras que são cumpridas](docs/diseno-reglas.md): o que cada controle cobre e o que não cobre.
-- [Aplicativo de desktop](escritorio/PARIDAD.md): o que já faz e o que falta em relação à web.
+- [Aplicativo de desktop](escritorio/PARIDAD.md): o que faz igual ao painel web e em que se diferencia.
 - [Claude Code](docs/herramientas/claude-code.md), [OpenCode](docs/herramientas/opencode.md) e
   [Codex](docs/herramientas/codex.md): como cada um é integrado e quais são seus limites.
 

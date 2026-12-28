@@ -2,7 +2,7 @@
 
 Cómo usa ManAgents [Claude Code](https://claude.com/claude-code), qué opciones y ficheros necesita de él y
 qué comportamientos hay que conocer. Es la herramienta por defecto y la única que ofrece todas las funciones
-del panel. Última versión probada: **2.1.354**. El diseño general está en [`../diseno.md`](../diseno.md).
+del panel. Última versión probada: **2.1.358**. El diseño general está en [`../diseno.md`](../diseno.md).
 
 ## De qué depende cada función
 

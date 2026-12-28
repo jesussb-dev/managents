@@ -370,8 +370,9 @@ y «Volver a intentarlo» sigue con la misma PR sin aprobarla de nuevo.
   deja como estaba.
 - **Lo que tarda.** El estado se guarda en `fusiones/`, en la carpeta de datos: con ManAgents cerrado no avanza, y al
   abrirlo sigue por donde iba. Un corte de red se reintenta sin avisar. A la hora sin acabar, se para y se dice.
-- **Al fusionarse.** Conserva el informe, marca la tarea y hace `git fetch`; la carpeta de la persona no se toca. No borra la
-  rama ni el agente.
+- **Al fusionarse.** Hace `git fetch`, conserva el informe y marca la tarea, y solo entonces se da por fusionado: la web y la
+  aplicación releen las notas una vez, al verlo. Si se cierra ManAgents entre medias, lo termina al volver a abrirlo. La
+  carpeta de la persona no se toca. No borra la rama ni el agente.
 - **Qué se publica.** El título y el texto de la PR son los asuntos de sus commits, nada de la bóveda, que es privada.
 
 ### Conservar y borrar

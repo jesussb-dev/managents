@@ -374,6 +374,40 @@ class ConGitHub(ConRama):
         self.github.pr["state"] = "MERGED"
         self.assertEqual(self.paso()["paso"], "fusionada")
 
+    def al_acabar(self, hacer):
+        self.fusiones = self.otras()
+        self.fusiones._al_acabar = hacer
+
+    def test_no_se_da_por_acabada_hasta_que_esta_hecho_lo_de_despues(self):
+        # Las interfaces releen las notas una vez, al verla acabada: la tarea tiene que estar ya marcada.
+        for conclusion, acaba in (("SUCCESS", "fusionada"), ("FAILURE", "fallida")):
+            with self.subTest(acaba):
+                self.setUp()
+                vistos = []
+                self.al_acabar(lambda estado: vistos.append((estado["paso"], self.fusiones.leer(AGENTE)["paso"])))
+                self.github.comprobaciones = [comprobacion(conclusion)]
+                self.aprobar()
+                self.assertEqual(self.paso()["paso"], acaba)
+                self.assertEqual([(dicho, en_disco in fusion.EN_CURSO) for dicho, en_disco in vistos], [(acaba, True)])
+
+    def test_si_lo_de_despues_revienta_queda_acabada_igual(self):
+        self.al_acabar(lambda estado: 1 / 0)
+        self.aprobar()
+        with mock.patch("traceback.print_exc") as traza:
+            self.assertEqual(self.paso()["paso"], "fusionada")
+        self.assertTrue(traza.called)
+
+    def test_si_se_cierra_justo_al_fusionar_lo_de_despues_se_hace_al_reabrir(self):
+        def se_cierra(estado):
+            raise KeyboardInterrupt
+        self.al_acabar(se_cierra)
+        self.aprobar()
+        self.assertRaises(KeyboardInterrupt, self.paso)
+        self.fusiones = self.otras()
+        self.assertEqual(self.fusiones.activas(), [AGENTE])
+        self.assertEqual(self.paso()["paso"], "fusionada")
+        self.assertEqual(([una["paso"] for una in self.acabadas], self.github.veces("pr", "merge")), (["fusionada"], 1))
+
     def test_en_verde_pero_bloqueada_espera_un_poco_y_lo_dice(self):
         self.github.estado = "BLOCKED"
         self.aprobar()
@@ -446,11 +480,20 @@ class SinGitHub(ConRama):
 class ElHilo(ConRama):
     def test_las_lleva_hasta_el_final_y_una_que_revienta_no_para_a_las_demas(self):
         listas = threading.Event()
-        self.fusiones = fusion.Fusiones(self.raiz / "datos", self.github.ejecutar, al_acabar=lambda estado: listas.set())
+        self.fusiones = fusion.Fusiones(self.raiz / "datos", self.github.ejecutar)
         self.addCleanup(self.fusiones.parar)
         de_verdad = self.fusiones.paso
         with mock.patch("traceback.print_exc") as traza:
-            self.fusiones.paso = lambda agente: de_verdad(agente) if agente == AGENTE else 1 / 0
+
+            def paso(agente):
+                if agente != AGENTE:
+                    return 1 / 0
+                sigue = de_verdad(agente)
+                if not sigue:
+                    listas.set()
+                return sigue
+
+            self.fusiones.paso = paso
             (self.raiz / "datos/fusiones").mkdir(parents=True)
             (self.raiz / "datos/fusiones/aaaaaaaa.json").write_text('{"paso": "pruebas"}', encoding="utf-8")
             self.aprobar()

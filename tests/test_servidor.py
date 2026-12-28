@@ -2578,6 +2578,22 @@ class Agentes(ConServidor):
         self.assertFalse(self.cambios()[1]["aprobar"]["puede"])
         self.assertIsNone(agente["fusion"]["aviso"])
 
+    def test_quien_la_ve_fusionada_ya_encuentra_la_tarea_marcada_y_el_informe(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        self.aprobar(punta)
+        guardar, vistos = self.panel.fusiones._guardar, []
+
+        def guardar_y_mirar(estado):  # lo que leería una ventana que pregunta en ese mismo momento
+            guardar(estado)
+            (agente,) = self.pedir("GET", "/api/agentes?nombre=Demo")[1]["agentes"]
+            marcada = f"- [x] {self.AUTO}" in (self.notas / "Tareas.md").read_text(encoding="utf-8")
+            vistos.append((agente["fusion"]["paso"], marcada, agente["conservado"]))
+
+        self.panel.fusiones._guardar = guardar_y_mirar
+        self.panel.fusiones.paso(self.CORTO)
+        self.assertEqual(vistos, [("fusionada", True, True)])
+
     def test_si_la_tarea_cambio_mientras_tanto_se_fusiona_y_se_dice_que_no_se_ha_marcado(self):
         _, punta = self.con_rama()
         self.con_git_de_verdad()

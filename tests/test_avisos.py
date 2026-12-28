@@ -15,13 +15,14 @@ from managents import avisos, informe
 # Con bash y no con sh: el de Ubuntu (dash) no sabe escribir en un descriptor de dos cifras, y el del testigo puede serlo.
 NOTIFY = """#!/usr/bin/env bash
 if [ "$1" = --help ]; then cat "{raiz}/ayuda"; exit; fi
+# Antes de dar el número: en cuanto lo lee, ManAgents ya puede mandarle la señal.
+trap 'echo $$ >> "{raiz}/quitados"; exit 0' INT
 for uno in "$@"; do
   printf '%s\\n' "$uno"
   case $uno in --activation-token-fd=*) fd=${{uno#*=}} ;; esac
 done > "{raiz}/$$.nuevo"
 mv "{raiz}/$$.nuevo" "{raiz}/$(date +%s%N).pedido"
 echo 41
-trap 'echo $$ >> "{raiz}/quitados"; exit 0' INT
 n=0
 while [ $n -lt 200 ]; do
   if [ -f "{raiz}/pulsa" ]; then

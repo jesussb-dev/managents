@@ -2243,6 +2243,52 @@ class Agentes(ConServidor):
         self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})
         self.assertIn("parado_a_mano", self.apunte())
 
+    def test_quien_mira_mientras_se_para_ya_ve_que_lo_pararon_desde_el_panel(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        de_verdad = self.panel.herramienta.parar_agente
+
+        def y_otra_consulta(*argumentos):  # ya está parado y aún no se ha contestado a quien lo pidió
+            de_verdad(*argumentos)
+            parada = self.sesion(sessionId=OTRO_ID, state="stopped")
+            del parada["pid"]
+            self.hay(parada)
+            self.pedir("GET", "/api/agentes?nombre=Demo")
+            self.assertTrue(self.borrador().is_file())
+
+        with mock.patch.object(self.panel.herramienta, "parar_agente", y_otra_consulta):
+            self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})[0], 200)
+        self.pedir("GET", "/api/agentes?nombre=Demo")
+        self.assertIn("**Cómo acabó:** No terminó su turno: la pararon desde el panel.", self.borrador().read_text(encoding="utf-8"))
+
+    def test_si_se_para_para_borrarlo_y_no_se_puede_borrar_consta_quien_lo_paro(self):
+        self.acabado(*self.PRUEBAS, self.FIN)
+        viva = self.sesion(sessionId=OTRO_ID, state="done", status="idle")
+        self.hay(viva)
+        self.maquina.responder(["claude", "rm"], servicios.Resultado(1, "", "su rama tiene commits"))
+        estado, _ = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "borrar", "id": self.CORTO})
+        self.assertEqual((estado, len(self.maquina.lanzadas(["claude", "stop"]))), (409, 1))
+        parada = {**viva, "state": "stopped"}
+        del parada["pid"], parada["status"]
+        self.hay(parada)
+        self.pedir("GET", "/api/agentes?nombre=Demo")
+        self.assertIn(
+            "**Cómo acabó:** Terminó su turno solo; después, la sesión, ya sin trabajar, la pararon desde el panel.",
+            self.borrador().read_text(encoding="utf-8"),
+        )
+
+    def test_si_no_se_pudo_parar_no_queda_apuntado_que_se_paro(self):
+        self.lanzar()
+        for antes in (None, "2026-12-20T10:00:00+01:00"):  # la segunda, de una parada anterior: se queda
+            informe.anotar_parada(self.configuracion.datos, self.CORTO, antes)
+            for fallo in (servicios.Resultado(1, "", "no se deja"), RuntimeError("otra cosa")):
+                with self.subTest(antes=antes, fallo=fallo), mock.patch("sys.stderr", io.StringIO()):
+                    self.panel.vigia_de_agentes.seguir("Demo", self.CORTO)
+                    self.maquina.responder(["claude", "stop"], fallo)
+                    estado, _ = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})
+                    self.assertEqual((estado, self.apunte()["parado_a_mano"]), (500, antes))
+                    self.assertTrue(self.apunte()["informe"])
+                    self.assertEqual(self.panel.vigia_de_agentes.olvidar(self.CORTO), ("Demo", "trabajando"))
+
     def test_si_la_parada_no_se_puede_apuntar_se_dice_y_el_agente_queda_parado(self):
         with mock.patch.object(informe, "anotar_parada", side_effect=OSError("disco lleno")), mock.patch("sys.stderr", io.StringIO()) as dicho:
             estado, datos = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})

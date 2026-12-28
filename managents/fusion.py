@@ -73,7 +73,8 @@ def veredicto(comprobaciones):
 
 class Fusiones:
     """`puerta_de(estado)` da la puerta local del proyecto (`guardian.Puerta`), si la tiene puesta. `al_acabar(estado)`
-    recibe cada una que acaba, bien o mal, una sola vez, y devuelve lo que haya quedado por hacer, si queda algo."""
+    recibe cada una que acaba, bien o mal, antes de que se vea acabada, y devuelve lo que haya quedado por hacer, si queda algo.
+    Es una sola vez, salvo que el panel se cierre justo entonces: al volver a abrirlo se repite."""
 
     def __init__(self, datos, ejecutar=servicios.ejecutar, puerta_de=lambda estado: None, al_acabar=lambda estado: None, reloj=time.time):
         self._carpeta = Path(datos) / "fusiones"
@@ -195,19 +196,19 @@ class Fusiones:
                 return False
 
     def _acabar(self, estado):
+        """Se guarda al final: la web y la aplicación releen las notas una vez, al verla acabada, y la tarea tiene que estar ya
+        marcada."""
         estado["aviso"] = None
-        self._guardar(estado)
         if estado["paso"] == FUSIONADA and estado["caso"] != puerta.SIN_GITHUB:
             try:  # que git sepa que esos commits ya están en la principal; la carpeta de la persona no se toca
                 self._git(estado, "fetch", "-q", "origin", estado["principal"])
             except (NoSePuede, _MasTarde):
                 pass
         try:
-            queda = self._al_acabar(estado)
-            if queda:
-                self._guardar({**estado, "aviso": queda})
+            estado["aviso"] = self._al_acabar(estado) or None
         except Exception:  # fusionada está: que falle lo de después no lo cambia
             traceback.print_exc()
+        self._guardar(estado)
 
     def _exigir_la_aprobada(self, estado):
         cabeza = self._git(estado, "rev-parse", "--verify", "-q", f"refs/heads/{estado['rama']}").salida.strip()

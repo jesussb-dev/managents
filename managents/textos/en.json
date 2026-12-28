@@ -213,6 +213,8 @@
   "- Informe → `{informe}`": "- Report → `{informe}`",
   "## Tareas abiertas\n\nNinguna.\n": "## Open tasks\n\nNone.\n",
   "\n\n[Ficha recortada: entera, en `{ruta}`]\n": "\n\n[Overview cut short: in full, in `{ruta}`]\n",
+  "\n[Tareas recortadas: enteras, en `{ruta}`]\n": "\n[Tasks cut short: in full, in `{ruta}`]\n",
+  "\n\n[Entrada recortada: entera, en `{ruta}`]\n": "\n\n[Entry cut short: in full, in `{ruta}`]\n",
   "## Lecciones de proceso\n\n": "## Process lessons\n\n",
   "\n\n[Recortadas: enteras en `Agente/Lecciones/Proceso.md`]\n": "\n\n[Cut short: in full in `Agente/Lecciones/Proceso.md`]\n",
   "{primeras} de {abiertas}; el resto, en `Tareas.md`": "{primeras} of {abiertas}; the rest, in `Tareas.md`",

@@ -299,6 +299,63 @@ class ConstruirResumen(CarpetaTemporal):
         self.assertIn("Busca primero en la bóveda.", resumen)
         self.assertIn(str(self.carpeta / "Ficha.md"), resumen)
 
+    def resumen_con(self, ficha=FICHA, tareas=TAREAS, bitacora=BITACORA, reglas=REGLAS, tope=3000):
+        self.preparar(ficha=ficha, tareas=tareas)
+        self.escribir("Bitacora.md", bitacora)
+        return boveda.construir_resumen("Demo", self.carpeta, reglas, tope=tope)
+
+    def test_las_reglas_van_enteras_sea_cual_sea_la_nota_larga(self):
+        reglas = REGLAS + "".join(f"- Regla {n}.\n" for n in range(30)) + "- La última regla.\n"
+        largo = "palabra " * 1500
+        largas = {
+            "ficha": {"ficha": FICHA + largo},
+            "tareas": {"tareas": "".join(f"- [ ] Tarea {n} {largo}\n" for n in range(1, 6))},
+            "entrada": {"bitacora": f"## 2026-11-12 · Larga\n\n- Hecho: {largo}\n"},
+            "título de la entrada": {"bitacora": f"## 2026-11-12 · {largo}\n\n- Hecho: algo\n"},
+        }
+        largas["todas"] = {**largas["ficha"], **largas["tareas"], **largas["entrada"]}
+        for cual, notas in largas.items():
+            with self.subTest(cual):
+                resumen = self.resumen_con(reglas=reglas, **notas)
+                self.assertTrue(resumen.endswith(reglas.strip("\n") + "\n"))
+                self.assertLessEqual(len(resumen), 3000)
+
+    def test_unas_reglas_mayores_que_el_tope_tampoco_se_cortan(self):
+        reglas = "".join(f"- Regla {n}.\n" for n in range(400))
+        self.assertTrue(self.resumen_con(reglas=reglas).endswith(reglas))
+
+    def test_una_entrada_enorme_no_echa_ni_la_ficha_ni_las_tareas_y_conserva_por_donde_seguir(self):
+        enorme = "## 2026-11-12 · Larga\n\n- Hecho: " + "palabra " * 1500 + "\n- Seguir por: `fichero.py`\n- Rama: main\n"
+        resumen = self.resumen_con(bitacora=enorme)
+        self.assertIn("Una cosa de prueba.", resumen)
+        self.assertIn("- [ ] Cuarta\n", resumen)
+        self.assertIn("2026-11-12 · Larga", resumen)
+        self.assertIn("- Seguir por: `fichero.py`\n", resumen)
+        self.assertIn(str(self.carpeta / "Bitacora.md"), resumen)
+
+    def test_por_donde_seguir_no_se_repite_si_ya_se_ve(self):
+        enorme = "## 2026-11-12 · Larga\n\n- Seguir por: `fichero.py`\n- Hecho: " + "palabra " * 1500 + "\n"
+        self.assertEqual(self.resumen_con(bitacora=enorme).count("fichero.py"), 1)
+
+    def test_las_tareas_largas_se_acortan_pero_estan_todas(self):
+        """El panel dice que las cinco primeras entran en el resumen."""
+        largas = "".join(f"- [ ] Tarea {n} {'palabra ' * 200}\n" for n in (1, 2, 4, 5))
+        resumen = self.resumen_con(tareas="- [ ] Tarea 3, corta\n" + largas)
+        for n in range(1, 6):
+            self.assertIn(f"- [ ] Tarea {n}", resumen)
+        self.assertIn("- [ ] Tarea 3, corta\n", resumen)
+        self.assertIn(str(self.carpeta / "Tareas.md"), resumen)
+        self.assertIn("Una cosa de prueba.", resumen)
+
+    def test_lo_que_cabe_no_se_toca(self):
+        resumen = self.resumen_con()
+        self.assertNotIn("recortad", resumen)
+        self.assertNotIn("…", resumen)
+
+    def test_lo_que_no_gastan_las_demas_es_para_la_ficha(self):
+        resumen = self.resumen_con(ficha=FICHA + "palabra " * 1500)
+        self.assertGreater(len(resumen), 2980)
+
     def test_un_proyecto_sin_tareas_ni_bitacora_tambien_tiene_resumen(self):
         self.escribir("Ficha.md", FICHA)
         resumen = boveda.construir_resumen("Demo", self.carpeta, REGLAS)

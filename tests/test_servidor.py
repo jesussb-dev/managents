@@ -944,6 +944,15 @@ class SesionesDentro(ConServidor):
         self.assertIs(datos["terminal"]["viva"], True)
         self.assertEqual(self.lanzamientos, [])
 
+    def test_antes_de_abrirla_se_reponen_los_controles_de_las_reglas(self):
+        with mock.patch.object(reglas, "reponer") as reponer:
+            self.pedir("POST", "/api/sesion", {"proyecto": "Demo"})
+            self.assertEqual(reponer.call_args.args[0].nombre, "Demo")
+        with mock.patch.object(reglas, "reponer", side_effect=PermissionError(13, "sin permiso")):
+            estado, datos = self.pedir("POST", "/api/sesion", {"proyecto": "Demo"})
+        self.assertEqual((estado, len(self.abiertas.pedidas)), (500, 1))
+        self.assertIn("reponer los controles", datos["error"])
+
     def test_la_sesion_no_hereda_las_marcas_de_otra_sesion_de_claude(self):
         marcas = {"CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDECODE": "1", "MANAGENTS_DE_PRUEBA": "si"}
         with mock.patch.dict("os.environ", marcas):

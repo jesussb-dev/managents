@@ -90,11 +90,33 @@ Un guion nuevo, aparte de `gancho.py`, que es solo de apuntar y sale siempre con
 - **Una regla incumplida se rechaza siempre**, también con la persona delante: así el agente lee el motivo y
   se corrige solo. Solo se pregunta al cambiar los propios controles, que es lo que hace `/bitacora` al
   añadir una regla; al agente autónomo, eso también se le rechaza. La pregunta, sin comprobar en vivo.
+- **Un control cuenta aunque no se nombre.** La ruta se mira desde la carpeta a la que haya ido la orden (`cd .claude && …`), con
+  sus comodines, y también si se toca entera una carpeta que lo lleva dentro (`rm -rf .claude`, `mv`, `cp -r`, `find … -delete`).
 - **Excepciones.** Las da la persona desde su terminal con `managents reglas permitir <regla>`, para una sola
   vez. Es la misma orden para B y para D, y B se la prohíbe al agente.
 - **Dónde.** En `.claude/settings.local.json` del proyecto, conservando lo que haya, y anotado en
   `.git/info/exclude` si git no lo ignora. No se sube: a otra persona le bloquearía el trabajo. El
   agente autónomo lo recibe con `--settings`, junto a [cómo ponerse nombre](diseno.md#sesiones), porque trabaja en un worktree.
+
+### Quitarlos a media sesión no sirve
+
+Claude Code relee sus ajustes cuando cambian en el disco. Ensayado (2026-12-28, 2.1.358): con borrar, vaciar o mover
+`.claude/settings.local.json`, o con `disableAllHooks`, la orden siguiente ya no pasaba por el guardián. Reconocer la orden que
+lo hace no basta, porque un guion lo hace sin que se vea. Por eso lo que se cierra es el efecto:
+
+- **`ConfigChange`.** Claude Code lo lanza antes de aplicar unos ajustes cambiados, y el guardián le dice que no los aplique si
+  dejarían de llamarlo. Si falla, tampoco se aplican.
+- **Se reponen.** En `.claude/settings.local.json` vuelven a quedar los nuestros, con lo demás que hubiera: lo que se dejara en el disco
+  entraría en la recarga siguiente o en la próxima sesión. Un JSON roto no se pisa; no se aplica y ya está.
+- **Al abrir una sesión** desde ManAgents (`reglas.reponer`), si faltan o son de una versión anterior, se ponen.
+- **El agente autónomo** los lleva por `--settings`, que no se relee y manda sobre los demás: con `disableAllHooks` a falso no se
+  apagan desde el proyecto. Y los lleva aunque alguien los haya quitado de los ajustes, si siguen en git.
+- **Cómo se sabe que los quita la persona.** `desactivar` empieza por git (`hook.managents`): sin ella, el guardián deja
+  aplicar el cambio, también en las sesiones abiertas.
+
+Por qué no se vio antes: se daba por hecho que los ganchos cargados al empezar duraban toda la sesión, y nadie probó a quitarlos con ella
+en marcha. Las pruebas de «cambiar los controles» usaban siempre la ruta entera, así que tampoco vieron que solo la puerta de
+fusión seguía los `cd`.
 
 ## D: ganchos de git
 
@@ -174,7 +196,8 @@ terminal, donde B se los rechaza al agente. La ventana da las órdenes de desact
 ## Lo que no garantiza
 
 - El agente usa la misma cuenta del sistema y de GitHub que la persona. B vigila los caminos conocidos
-  para apagar los controles, no todos los posibles. Cerrarlo del todo pide otro usuario del sistema y un
+  para apagar los controles, no todos los posibles: un guion que quitara a la vez los de git y los de Claude Code pasaría por la
+  persona, y uno que cambiara el propio guardián, también. Cerrarlo del todo pide otro usuario del sistema y un
   token sin permisos de administración, que queda fuera de este diseño.
 - Por lo mismo, no se puede asegurar que «Aprobar y fusionar» lo haya pulsado la persona: un agente que consiguiera la
   llave del panel podría pedirlo. Las pruebas se le exigirían igual.

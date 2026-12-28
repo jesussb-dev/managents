@@ -228,6 +228,7 @@ _SIN_SERVICIO = re.compile(r"background service may be restarting")
 UNIDAD_DEL_SERVICIO = "managents-servicio-de-claude"
 ESPERA_DEL_SERVICIO = 10  # segundos que se le dan para arrancar
 _PAUSA_DEL_SERVICIO = 0.25
+INTENTOS_DE_PARAR = 3
 
 
 def orden_del_servicio(claude, camino):
@@ -403,7 +404,9 @@ class Agentes:
         except reglas.NoSePuede as error:  # sin saber si lleva controles, no se lanza sin ellos
             raise Fallo(str(error)) from error
         ajustes = fichero.with_suffix(".json")  # uno por agente: dice dónde deja su nombre
-        suyos = vivo.con_nombre({"hooks": controles or {}}, vivo.fichero_de_nombre(afirmaciones))
+        # `--settings` manda sobre los ajustes del proyecto y los de la persona: desde ahí no se apagan sus controles.
+        suyos = {"hooks": controles, "disableAllHooks": False} if controles else {"hooks": {}}
+        suyos = vivo.con_nombre(suyos, vivo.fichero_de_nombre(afirmaciones))
         ajustes.write_text(json.dumps(suyos, ensure_ascii=False), encoding="utf-8")
         orden = orden_de_lanzamiento(
             proyecto, configuracion, tarea, fichero, claude=self.claude, modelo=modelo, ajustes=ajustes
@@ -418,11 +421,15 @@ class Agentes:
             raise Fallo(motivo if motivo != servicios.motivo(resultado) else t("claude no ha dicho qué sesión ha abierto: {motivo}", motivo=motivo))
 
         minutos = configuracion.tope_agente
-        tope = self._correr(orden_de_tope(identificador, minutos, self.claude, self.camino))
-        if tope.codigo != 0:
+        try:
+            tope = self._correr(orden_de_tope(identificador, minutos, self.claude, self.camino))
+            motivo = servicios.motivo(tope) if tope.codigo != 0 else None
+        except Fallo as error:  # systemd-run no está o no contesta
+            motivo = str(error).rstrip(".")
+        if motivo is not None:
             # Sin tope no hay agente: nada lo pararía si se queda dando vueltas.
-            self._correr([self.claude, "stop", identificador], directorio=proyecto.ruta)
-            raise Fallo(t("No se pudo poner el tope de tiempo ({motivo}), así que el agente se ha parado.", motivo=servicios.motivo(tope)))
+            self._parar_como_sea(proyecto, identificador, motivo)
+            raise Fallo(t("No se pudo poner el tope de tiempo ({motivo}), así que el agente se ha parado.", motivo=motivo))
         return {
             "id": identificador,
             "tope": minutos,
@@ -430,6 +437,21 @@ class Agentes:
             "afirmaciones": str(afirmaciones),
             "informe": str(guardado),
         }
+
+    def _parar_como_sea(self, proyecto, identificador, motivo):
+        """Para a uno que se ha quedado sin tope. Si no se deja, lo dice: que nadie crea que no hay ninguno en marcha."""
+        for intento in range(INTENTOS_DE_PARAR):
+            if intento:
+                self.dormir(_PAUSA_DEL_SERVICIO)
+            try:
+                return self.parar(proyecto, identificador)
+            except Fallo as error:
+                fallo = error
+        raise Fallo(
+            t(
+                "No se pudo poner el tope de tiempo ({motivo}) y el agente no se deja parar ({fallo}): SIGUE TRABAJANDO sin tope. "
+                "Páralo desde tu terminal: {orden}", motivo=motivo, fallo=str(fallo).rstrip("."), orden=f"claude stop {identificador}")
+        )
 
     def renovar_tope(self, identificador):
         """Su tope empieza a contar de nuevo. Dice si lo tenía: si no (saltó, o se paró al agente), no lo crea."""

@@ -278,7 +278,8 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   afirmaciones: varios agentes a la vez se la pisaban al reescribir el fichero. Se apunta una vez, cuando el
   panel ve que ha acabado; con el panel cerrado, al volver a abrir el proyecto.
 - **Tope de tiempo.** 30 minutos por defecto (`tope_agente`). Lo vigila systemd, así que se cumple
-  aunque el panel esté cerrado. Si no se puede poner el tope, el agente se para.
+  aunque el panel esté cerrado. Si no se puede poner el tope, aunque sea porque systemd falta o no contesta, el agente se
+  para; y si no se deja, el error dice que sigue trabajando y con qué orden pararlo.
 - **Controles.** Si el proyecto tiene activadas las [reglas](diseno-reglas.md), el agente de Claude Code las lleva
   con `--settings`; el de OpenCode solo encuentra los ganchos de git.
 - **Revisión humana.** Nada del agente llega a la rama principal sin que la persona lo apruebe en «Cambios», y aun así

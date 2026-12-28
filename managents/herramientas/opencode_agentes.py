@@ -12,6 +12,7 @@ Code (`<repo>/.claude/worktrees/auto-…`, rama `worktree-auto-…`): el informe
 igual.
 """
 
+import contextlib
 import json
 import os
 import pwd
@@ -305,6 +306,18 @@ class AgentesDeOpenCode:
             raise Fallo(t("systemctl no ha dicho cómo están los agentes: {motivo}", motivo=servicios.motivo(resultado)))
         return {i for i, estado in zip(identificadores, estados) if estado in ACTIVOS}
 
+    def _deshacer(self, proyecto, identificador, suya, worktree, rama):
+        """Quita lo creado para un agente que no ha llegado a arrancar: aún no tiene nada suyo. Que falle un paso no quita
+        los demás. Se empieza por parar su unidad: que systemd no contestara a tiempo no quiere decir que no arrancara."""
+        for paso in (
+            lambda: self._correr(["systemctl", "--user", "kill", "--signal=KILL", unidad(identificador)]),
+            lambda: self._git("worktree", "remove", "--force", str(worktree), donde=proyecto.ruta),
+            lambda: self._git("branch", "-D", rama, donde=proyecto.ruta),
+        ):
+            with contextlib.suppress(Fallo):
+                paso()
+        shutil.rmtree(suya, ignore_errors=True)
+
     # ---------- Lo que pide el panel ----------
 
     def lanzar(self, proyecto, configuracion, tarea, modelo):
@@ -332,50 +345,56 @@ class AgentesDeOpenCode:
         if comun.codigo != 0 or not comun.salida.strip():
             raise Fallo(t("No se pudo saber dónde guarda git sus commits: {motivo}", motivo=servicios.motivo(comun)))
         original = self._git("symbolic-ref", "--short", "-q", "HEAD", donde=proyecto.ruta)
-        creado = self._git("worktree", "add", "-b", rama, str(worktree), "HEAD", donde=proyecto.ruta, espera=ESPERA_DE_LANZAMIENTO)
+        try:
+            creado = self._git("worktree", "add", "-b", rama, str(worktree), "HEAD", donde=proyecto.ruta, espera=ESPERA_DE_LANZAMIENTO)
+        except Fallo:  # cortado a medias. Con `-d`, no `-D`: si la rama ya estaba y tiene commits, no se pierden
+            for paso in (("worktree", "remove", "--force", str(worktree)), ("branch", "-d", rama)):
+                with contextlib.suppress(Fallo):
+                    self._git(*paso, donde=proyecto.ruta)
+            raise
         if creado.codigo != 0:
             raise Fallo(t("No se pudo crear su worktree: {motivo}", motivo=servicios.motivo(creado)))
 
-        afirmaciones, guardado = informe.rutas(proyecto.notas, configuracion.datos, proyecto.nombre, nombre, self.ahora())
-        afirmaciones.parent.mkdir(parents=True, exist_ok=True)
         suya = self._suya(identificador)
-        suya.mkdir(parents=True)
-        fichero = suya / "instrucciones.md"
-        reglas = agentes.instrucciones(proyecto, configuracion, tarea, rutas=(afirmaciones, guardado))
-        nombrarse = largo("ponerse-nombre", orden=vivo.orden_de_nombrar())
-        fichero.write_text(f"{reglas.rstrip()}\n\n{nombrarse}", encoding="utf-8")
-        apunte = {
-            "id": identificador,
-            "proyecto": proyecto.nombre,
-            "ruta": str(proyecto.ruta),
-            "worktree": str(worktree),
-            "rama": rama,
-            "base": base.salida.strip(),
-            "rama_original": original.salida.strip() if original.codigo == 0 else None,
-            "nombre": agentes.nombre_de_sesion(proyecto.nombre, tarea.texto),
-            "tarea": agentes.titulo(tarea.texto),
-            "modelo": modelo,
-            "tope": configuracion.tope_agente,
-            "desde": self.reloj(),
-        }
-        (suya / "agente.json").write_text(json.dumps(apunte, ensure_ascii=False, indent=1), encoding="utf-8")
+        try:
+            afirmaciones, guardado = informe.rutas(proyecto.notas, configuracion.datos, proyecto.nombre, nombre, self.ahora())
+            afirmaciones.parent.mkdir(parents=True, exist_ok=True)
+            suya.mkdir(parents=True)
+            fichero = suya / "instrucciones.md"
+            reglas = agentes.instrucciones(proyecto, configuracion, tarea, rutas=(afirmaciones, guardado))
+            nombrarse = largo("ponerse-nombre", orden=vivo.orden_de_nombrar())
+            fichero.write_text(f"{reglas.rstrip()}\n\n{nombrarse}", encoding="utf-8")
+            apunte = {
+                "id": identificador,
+                "proyecto": proyecto.nombre,
+                "ruta": str(proyecto.ruta),
+                "worktree": str(worktree),
+                "rama": rama,
+                "base": base.salida.strip(),
+                "rama_original": original.salida.strip() if original.codigo == 0 else None,
+                "nombre": agentes.nombre_de_sesion(proyecto.nombre, tarea.texto),
+                "tarea": agentes.titulo(tarea.texto),
+                "modelo": modelo,
+                "tope": configuracion.tope_agente,
+                "desde": self.reloj(),
+            }
+            (suya / "agente.json").write_text(json.dumps(apunte, ensure_ascii=False, indent=1), encoding="utf-8")
 
-        conf = configuracion_del_agente(fichero, configuracion.boveda, afirmaciones)
-        orden = orden_de_lanzamiento(
-            identificador, suya, worktree, self.opencode, modelo, apunte["nombre"], agentes.encargo(proyecto, tarea),
-            configuracion.tope_agente, conf, self.entorno,
-            rutas_escribibles(
-                worktree, comun.salida.strip(), configuracion.boveda, afirmaciones, suya, self.datos, self.entorno
-            ),
-            afirmaciones,
-        )
-        resultado = self._correr(orden, directorio=str(worktree), espera=ESPERA_DE_LANZAMIENTO)
-        if resultado.codigo != 0:
-            # Sin unidad no hay agente: se deshace lo creado, que aún no tiene nada suyo.
-            self._git("worktree", "remove", "--force", str(worktree), donde=proyecto.ruta)
-            self._git("branch", "-D", rama, donde=proyecto.ruta)
-            shutil.rmtree(suya, ignore_errors=True)
-            raise Fallo(t("No se pudo arrancar su unidad de systemd: {motivo}", motivo=servicios.motivo(resultado)))
+            conf = configuracion_del_agente(fichero, configuracion.boveda, afirmaciones)
+            orden = orden_de_lanzamiento(
+                identificador, suya, worktree, self.opencode, modelo, apunte["nombre"], agentes.encargo(proyecto, tarea),
+                configuracion.tope_agente, conf, self.entorno,
+                rutas_escribibles(
+                    worktree, comun.salida.strip(), configuracion.boveda, afirmaciones, suya, self.datos, self.entorno
+                ),
+                afirmaciones,
+            )
+            resultado = self._correr(orden, directorio=str(worktree), espera=ESPERA_DE_LANZAMIENTO)
+            if resultado.codigo != 0:
+                raise Fallo(t("No se pudo arrancar su unidad de systemd: {motivo}", motivo=servicios.motivo(resultado)))
+        except BaseException:
+            self._deshacer(proyecto, identificador, suya, worktree, rama)
+            raise
         return {
             "id": identificador,
             "tope": configuracion.tope_agente,

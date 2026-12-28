@@ -182,9 +182,10 @@ Le **rapport** n'est pas ce que raconte l'agent, mais ce que ManAgents vérifie 
 commandes exécutées et celles qui ont échoué, commits, fichiers, durée et coût. Chaque affirmation de
 l'agent est marquée selon que sa preuve a été trouvée ou non. « Keep » l'enregistre dans le coffre.
 
-Ces limites évitent les étourderies, mais ce n'est pas un environnement isolé : l'agent exécute des
-commandes sur votre ordinateur avec votre utilisateur. Avec OpenCode, systemd met en plus en lecture seule
-le disque dont il n'a pas besoin.
+Les **commandes de l'agent sont isolées** : elles ne peuvent écrire que dans son worktree, le coffre, `/tmp` et les caches. Avec
+Claude Code, elles n'atteignent pas non plus les règles qui le surveillent ; en contrepartie, `docker` et `gh` n'y fonctionnent pas, et si
+votre système ne peut pas l'isoler, il n'est pas lancé. Cela évite les étourderies, mais ce n'est pas une frontière de
+sécurité : l'agent utilise toujours votre utilisateur.
 
 ## Règles appliquées
 
@@ -306,6 +307,7 @@ de fonctionner.
 | git | Pour les agents | Leurs worktrees et branches ; `/bitacora` l'utilise aussi |
 | `gh` (GitHub CLI), avec votre compte | Facultatif | Ouvrir et fusionner la PR d'un agent, et exiger des tests au vert avec la barrière locale |
 | systemd utilisateur | Pour les agents et les services `proceso` | La limite de temps et les processus en arrière-plan |
+| `bubblewrap` et `socat` | Pour les agents Claude Code | Isoler leurs commandes. Sous Ubuntu, il peut aussi falloir [l'autoriser dans AppArmor](https://code.claude.com/docs/en/sandbox-troubleshooting#apparmor-restriction-stops-bubblewrap) |
 | Docker avec Compose v2 | Facultatif | Les services `compose` |
 | Konsole ou un autre terminal | Facultatif | Ouvrir des sessions et des agents hors de ManAgents. Konsole par défaut ; se change avec `terminal` dans la configuration |
 | `notify-send` (libnotify) | Facultatif | Les notifications de bureau |

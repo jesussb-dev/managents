@@ -23,7 +23,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from managents import agentes, encuentro, informe, servicios, sesiones, vivo
+from managents import agentes, aislamiento, encuentro, informe, servicios, sesiones, vivo
 from managents.herramientas import opencode_base
 from managents.herramientas.base import FalloDeHerramienta
 from managents.idioma import largo, t
@@ -41,9 +41,6 @@ ENTORNO = ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CA
 # líneas compuestas (`cd . && git push`) las mira orden a orden. El informe las sigue buscando por su
 # texto (`informe.prohibidas`): estas reglas no ven todo.
 NEGADAS = ("git push*", "git * push*", "git merge*", "git * merge*", "gh pr *")
-# Cachés de herramientas de desarrollo, dentro de HOME: sin ellas un agente no podría instalar
-# dependencias ni pasar las pruebas de un proyecto con npm o Maven.
-CACHES = (".npm", ".m2/repository", ".m2/wrapper")
 # Lo que ejecuta la unidad: a OpenCode y, si muere al abrir su base porque otro la tenía bloqueada, otra vez, hasta cinco.
 # La 1.19.6 pone `journal_mode` antes que `busy_timeout`, así que en ese momento no espera nada. Solo si no ha dejado
 # ningún suceso: con la sesión empezada, repetir sería hacer la tarea dos veces. `$$` es un `$` para systemd.
@@ -104,7 +101,7 @@ def rutas_escribibles(worktree, git_comun, boveda, afirmaciones, carpeta, datos,
         Path(entorno.get("XDG_STATE_HOME") or casa / ".local" / "state") / "opencode",
         Path(entorno.get("XDG_CACHE_HOME") or casa / ".cache"),
     ]
-    quizas = dict.fromkeys([*de_opencode, *(casa / cache for cache in CACHES)])
+    quizas = dict.fromkeys([*de_opencode, *(casa / cache for cache in aislamiento.CACHES)])
     return [worktree, git_comun, boveda, Path(afirmaciones).parent, carpeta, "/tmp", *(f"-{ruta}" for ruta in quizas)]
 
 

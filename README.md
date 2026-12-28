@@ -178,8 +178,9 @@ The **report** is not what the agent says, but what ManAgents checks in its sess
 ran and which ones failed, commits, files, duration and cost. Each of the agent's claims is marked
 according to whether its proof was found. “Keep” saves it in the vault.
 
-These limits prevent slips, but they are not a sandbox: the agent runs commands on your computer as your
-user. With OpenCode, systemd also makes the disk it does not need read-only.
+The agent's **commands run isolated**: they can only write to its worktree, the vault, `/tmp` and the caches. With Claude Code
+they cannot reach the rules that watch it either; in exchange, `docker` and `gh` do not work inside, and the agent is not launched
+if your system cannot isolate it. This prevents slips, but it is not a security boundary: the agent still runs as your user.
 
 ## Enforced rules
 
@@ -298,6 +299,7 @@ formats that these tools change often: with another version, something may stop 
 | git | For agents | Their worktrees and branches; `/bitacora` uses it too |
 | `gh` (GitHub CLI), with your account | Optional | Opening and merging an agent's PR, and requiring passing tests with the local gate |
 | User-level systemd | For agents and `proceso` services | The time limit and the background processes |
+| `bubblewrap` and `socat` | For Claude Code agents | Isolating their commands. On Ubuntu you may also have to [allow it in AppArmor](https://code.claude.com/docs/en/sandbox-troubleshooting#apparmor-restriction-stops-bubblewrap) |
 | Docker with Compose v2 | Optional | `compose` services |
 | Konsole or another terminal | Optional | Opening sessions and agents outside ManAgents. Konsole is the default; change it with `terminal` in the configuration |
 | `notify-send` (libnotify) | Optional | Desktop notifications |

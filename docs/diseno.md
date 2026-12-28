@@ -61,6 +61,7 @@ Principios:
 | `managents/avisos.py` | Avisos de escritorio y vigilancia de los agentes que nadie mira |
 | `managents/servicios.py` | docker compose y unidades de systemd de usuario |
 | `managents/agentes.py`, `informe.py` | Agente autónomo de Claude Code e informe de cualquier agente |
+| `managents/aislamiento.py` | Con qué se aíslan las órdenes del agente de Claude Code |
 | `managents/adjuntados.py` | Renueva el tope de los agentes que tienen su pestaña abierta |
 | `managents/cambios.py` | Las líneas que cambió un agente en su rama, leídas de git |
 | `managents/fusion.py` | Lleva hasta la rama principal el trabajo que la persona aprueba, cuando pasa la CI |
@@ -282,6 +283,9 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   para; y si no se deja, el error dice que sigue trabajando y con qué orden pararlo.
 - **Controles.** Si el proyecto tiene activadas las [reglas](diseno-reglas.md), el agente de Claude Code las lleva
   con `--settings`; el de OpenCode solo encuentra los ganchos de git.
+- **Órdenes aisladas.** Las del agente de Claude Code solo pueden escribir en lo que necesita, y no llegan a sus controles ni al
+  panel; a cambio, no tiene `docker` ni `gh` ([cómo](diseno-reglas.md#el-agente-autónomo-aislado)). El de OpenCode va en una unidad de
+  systemd con el disco en solo lectura.
 - **Revisión humana.** Nada del agente llega a la rama principal sin que la persona lo apruebe en «Cambios», y aun así
   tiene que pasar la CI ([cómo](#aprobar-y-fusionar)).
 

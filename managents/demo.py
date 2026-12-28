@@ -15,7 +15,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from managents import config, vivo
+from managents import agentes, config, vivo
 from managents.idioma import TEXTOS, actual, marca, t
 from managents.libro import Libro
 from managents.sesiones import carpeta_de_sesiones
@@ -114,7 +114,7 @@ def _inventar_gasto(configuracion, ahora):
 
 def _claude(raiz, sesiones):
     """Un ejecutable propio: al instalar el paquete se puede perder el permiso de ejecución."""
-    ruta = raiz / "claude-de-mentira"
+    ruta = raiz / agentes.CLAUDE_DE_MENTIRA
     orden = shlex.join([sys.executable, str(EJEMPLO / "claude.py")])
     entorno = f"MANAGENTS_DEMO_SESIONES={shlex.quote(str(sesiones))} MANAGENTS_DEMO_TEXTOS={shlex.quote(str(TEXTOS / f'{actual()}.json'))}"
     _escribir(ruta, f'#!/bin/sh\nexport {entorno}\nexec {orden} "$@"\n')

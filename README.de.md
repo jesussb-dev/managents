@@ -185,9 +185,10 @@ Der **Bericht** ist nicht das, was der Agent erzählt, sondern das, was ManAgent
 prüft: ausgeführte Befehle und welche davon fehlschlugen, Commits, Dateien, Dauer und Kosten. Jede Aussage des
 Agenten ist danach markiert, ob ihr Beleg gefunden wurde. „Keep“ speichert ihn im Vault.
 
-Diese Grenzen verhindern Versehen, sind aber keine Sandbox: Der Agent führt Befehle auf deinem Rechner mit
-deinem Benutzer aus. Bei OpenCode macht systemd zusätzlich den nicht benötigten Teil der Festplatte
-schreibgeschützt.
+Die **Befehle des Agenten laufen isoliert**: Sie können nur in seinen Worktree, den Vault, `/tmp` und die Caches schreiben. Bei
+Claude Code kommen sie auch nicht an die Regeln heran, die ihn überwachen; dafür funktionieren `docker` und `gh` darin nicht, und wenn
+dein System ihn nicht isolieren kann, wird er nicht gestartet. Das verhindert Versehen, ist aber keine Sicherheitsgrenze: Der
+Agent läuft weiterhin mit deinem Benutzer.
 
 ## Durchgesetzte Regeln
 
@@ -312,6 +313,7 @@ funktionieren.
 | git | Für Agenten | Ihre Worktrees und Branches; `/bitacora` nutzt es ebenfalls |
 | `gh` (GitHub CLI), mit deinem Konto | Optional | Den PR eines Agenten öffnen und zusammenführen und mit der lokalen Schranke grüne Tests verlangen |
 | systemd auf Benutzerebene | Für Agenten und `proceso`-Dienste | Das Zeitlimit und die Hintergrundprozesse |
+| `bubblewrap` und `socat` | Für Claude-Code-Agenten | Ihre Befehle isolieren. Unter Ubuntu muss man es eventuell zusätzlich [in AppArmor erlauben](https://code.claude.com/docs/en/sandbox-troubleshooting#apparmor-restriction-stops-bubblewrap) |
 | Docker mit Compose v2 | Optional | `compose`-Dienste |
 | Konsole oder ein anderes Terminal | Optional | Sitzungen und Agenten außerhalb von ManAgents öffnen. Standard ist Konsole; änderbar mit `terminal` in der Konfiguration |
 | `notify-send` (libnotify) | Optional | Die Desktop-Benachrichtigungen |

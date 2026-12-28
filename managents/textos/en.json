@@ -231,7 +231,7 @@
   "«{proyecto}» no tiene esa sesión en segundo plano.": "“{proyecto}” does not have that background session.",
   "Falta «{clave}» o no tiene el tipo esperado.": "“{clave}” is missing or is not of the expected type.",
   "No existe.": "Not found.",
-  "La acción debe ser «teclas», «tamano» o «cerrar».": "The action must be “teclas”, “tamano” or “cerrar”.",
+  "La acción debe ser «teclas», «tamano», «nombre» o «cerrar».": "The action must be “teclas”, “tamano”, “nombre” or “cerrar”.",
   "Panel local para gestionar proyectos.": "Local panel to manage projects.",
   "puerto en 127.0.0.1 (por defecto, uno libre)": "port on 127.0.0.1 (by default, a free one)",
   "ManAgents se ha reiniciado y esta ventana sigue con la llave de antes.": "ManAgents has restarted and this window still has the old key.",
@@ -887,7 +887,7 @@
   "El agente no ha dejado ningún commit.": "The agent left no commits.",
   "Hay cambios sin commit en su worktree: haz commit o descártalos.": "There are uncommitted changes in its worktree: commit or discard them.",
   "Su rama tiene commits de después de su sesión, que aquí no se ven: fusiónala a mano.": "Its branch has commits from after its session, which are not shown here: merge it by hand.",
-  "La acción debe ser «lanzar», «parar», «adjuntar», «conservar», «fusionar» o «borrar».": "The action must be “lanzar”, “parar”, “adjuntar”, “conservar”, “fusionar” or “borrar”.",
+  "La acción debe ser «lanzar», «parar», «adjuntar», «conservar», «fusionar», «nombrar» o «borrar».": "The action must be “lanzar”, “parar”, “adjuntar”, “conservar”, “fusionar”, “nombrar” or “borrar”.",
   "Su trabajo se está fusionando: espera a que acabe para borrarlo.": "Its work is being merged: wait until that ends to delete it.",
   "Falta decir qué commit se aprueba.": "The commit being approved is missing.",
   "No se pudo preguntar a GitHub qué exige para fusionar: {motivo}": "GitHub could not be asked what it requires to merge: {motivo}",
@@ -905,5 +905,13 @@
   "En su rama no hay flujos de GitHub Actions: si no sale ninguna comprobación, se fusiona sin pruebas.": "Its branch has no GitHub Actions workflows: if no check shows up, it is merged without tests.",
   "No se puede aprobar: {porque}": "It cannot be approved: {porque}",
   "Aprobar y fusionar": "Approve and merge",
-  "Sí, aprobar": "Yes, approve"
+  "Sí, aprobar": "Yes, approve",
+  "El agente aún no ha empezado su conversación: inténtalo en un momento.": "The agent has not started its conversation yet: try again in a moment.",
+  "El nombre no puede pasar de {n} caracteres.": "The name cannot be longer than {n} characters.",
+  "El nombre vale para esta pestaña, pero no se pudo guardar.": "The name works for this tab, but it could not be saved.",
+  "No se pudo guardar el nombre.": "The name could not be saved.",
+  "managents: no se pudo guardar el nombre de la sesión: {error}": "managents: could not save the session name: {error}",
+  "Ponerle nombre": "Give it a name",
+  "Si lo dejas vacío, vuelve el automático.": "Leave it empty to go back to the automatic one.",
+  "Guardar": "Save"
 }

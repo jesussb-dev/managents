@@ -20,6 +20,9 @@ node $H/falso-2-pestanas.mjs $T     # cabina ↔ sesiones, reanudar, «Volver»,
 node $H/falso-3-vivo.mjs $T         # «En vivo» y la órbita: vacía, trabajando, fin de turno, ancha, recarga, cabina
 node $H/falso-4-tareas.mjs $T       # «Tareas» en la columna, marcar desde el modo sesión, buscador en los dos modos
 node $H/un-planeta.mjs $T           # con `/clear` el planeta sigue siendo el mismo, y el número del proyecto es el de planetas (código 1 si no)
+# Ponerle nombre a una sesión y a un agente (otro ManAgents)
+AGENTE_DE_MENTIRA=1 RUTA_DEL_PROYECTO=$T/repo python3 $H/lanzar.py falso 8791 $T/datos-falso > $T/managents-falso.log 2>&1 &
+node $H/nombre.mjs $T               # la ventana, la pestaña, la lista, un `/clear`, recargar, la tarjeta del agente y quitárselo
 node $H/cabecera.mjs $T 2           # reparto de la cabecera de 1920 a 360 px, con N pestañas (código 1 si algo va mal); la cuota sale si antes de
                                     # `lanzar.py` hay un datos-falso/cache/cuota/claude-code.json
 # Reanudar una conversación recién compactada, con archivos de antes (otro ManAgents)
@@ -61,6 +64,20 @@ env HOME=$T/home XDG_CONFIG_HOME=$T/home/.config XDG_DATA_HOME=$T/home/.local/sh
   XDG_CACHE_HOME=$T/home/.cache RUTA_DEL_PROYECTO=$T/repo OPENCODE=<opencode> OPENCODE_MODELO=opencode/big-pickle \
   OPENCODE_DATOS=$T/home/.local/share/opencode TOPE_AGENTE=3 python3 $H/lanzar.py falso 8791 $T/datos-falso > $T/managents-falso.log 2>&1 &
 node $H/opencode-agente.mjs $T 8      # lanza tres, para uno, el tope corta otro, informes, conservar, registro, adjuntar, borrar
+```
+
+Para `opencode-en-vivo.mjs` (al reanudar, tras un turno, tras `/new` y al recargar) el modelo es de mentira: no hace falta
+cuenta y nada sale del equipo. Con OpenCode instalado en una carpeta desechable (en el `PATH`) y `HOME` y `XDG_*` a una casa
+desechable, en cada orden:
+
+```bash
+# $XDG_CONFIG_HOME/opencode/opencode.json:
+# {"model": "mentira/m1", "small_model": "mentira/m1", "share": "disabled", "autoupdate": false, "provider": {"mentira":
+#  {"npm": "@ai-sdk/openai-compatible", "options": {"baseURL": "http://127.0.0.1:8799/v1", "apiKey": "x"}, "models": {"m1": {}}}}}
+node $H/opencode-modelo.mjs 8799 $T/repo &     # $T/repo: de git, con leida.md, segunda.md, tercera.md y un editada.md que diga «viejo»
+(cd $T/repo && opencode run --auto --title "prueba uno" "turno uno" < /dev/null)         # la conversación que se reanuda
+OPENCODE_DATOS=$XDG_DATA_HOME/opencode RUTA_DEL_PROYECTO=$T/repo python3 $H/lanzar.py falso 8791 $T/datos-falso > $T/managents-falso.log 2>&1 &
+node $H/opencode-en-vivo.mjs $T                # cuando acabe de precalentar; sin escena, SIN_ESCENA=1
 ```
 
 Para `opencode-agente.mjs`: el `HOME` nuevo hace que OpenCode no lea el `~/.claude` de nadie (sus reglas y skills

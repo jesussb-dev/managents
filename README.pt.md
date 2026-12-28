@@ -117,7 +117,7 @@ managents --port 8800     # em uma porta fixa
 ![Duas sessões de projetos diferentes abertas em abas, com as tarefas de cada uma](docs/imagenes/en/varias-sesiones.webp)
 
 *Uma aba por sessão, de qualquer projeto. Enquanto uma trabalha, você pode voltar à cabine ou abrir outra, e
-manter ao lado as tarefas do projeto.*
+manter ao lado as tarefas do projeto. O lápis dá um nome a cada uma.*
 
 O aplicativo e o painel são duas faces do mesmo servidor. Para usar os dois ao mesmo tempo, inicie antes o `managents`: o
 aplicativo se conecta a ele e os dois mostram as mesmas sessões. [O que muda entre eles](escritorio/PARIDAD.md) (em espanhol)

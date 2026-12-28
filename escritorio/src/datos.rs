@@ -309,6 +309,12 @@ pub struct Agente {
     pub id: String,
     /// Vacía si la sesión no tiene nombre.
     pub tarea: String,
+    /// El que le puso la persona, que manda sobre la tarea; vacío, ninguno.
+    #[serde(default)]
+    pub nombre: String,
+    /// Su conversación: sin ella todavía no se le puede poner nombre.
+    #[serde(default)]
+    pub sesion: Option<String>,
     /// Lo lanzó ManAgents.
     pub auto: bool,
     pub estado: String,

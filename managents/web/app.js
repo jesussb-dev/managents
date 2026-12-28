@@ -53,6 +53,7 @@ const PUNTO = ['M12 10a2 2 0 1 0 0 4 2 2 0 0 0 0-4z'];
 const PARAR = ['M7 7h10v10H7z'];
 const AGENTE = ['M12 3v3', 'M10 3h4', 'M6 6h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z', 'M9 11v2', 'M15 11v2', 'M2 11v3', 'M22 11v3'];
 const TERMINAL = ['M4 5h16a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z', 'M7 9l3 3-3 3', 'M13 15h4'];
+const LAPIZ = ['M4 20h4L19.5 8.5a2.8 2.8 0 0 0-4-4L4 16z', 'M13.5 6.5l4 4'];
 const PAPELERA = ['M4 7h16', 'M10 11v6', 'M14 11v6', 'M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12', 'M9 7V4h6v3'];
 const ESCUDO = ['M12 3l8 3v6c0 4.500-3.200 7.800-8 9-4.800-1.200-8-4.500-8-9V6z', 'M9 12l2 2 4-4'];
 const ATRAS = ['M19 12H5', 'M11 18l-6-6 6-6'];
@@ -1100,7 +1101,8 @@ function filaDeAgente(agente) {
     h('div', { clase: 'flex items-start gap-2.5' },
       luz(aspecto),
       h('div', { clase: 'min-w-0 flex-1' },
-        h('p', { clase: 'leading-tight font-semibold wrap-anywhere' }, agente.tarea || t('Sin nombre')),
+        h('p', { clase: 'leading-tight font-semibold wrap-anywhere' }, agente.nombre || agente.tarea || t('Sin nombre')),
+        agente.nombre && agente.tarea && h('p', { clase: 'mt-0.5 text-xs text-tinta-2 wrap-anywhere' }, agente.tarea),
         h('p', { clase: 'mt-0.5 flex flex-wrap items-center gap-x-2 text-xs' },
           h('span', { clase: `font-semibold ${aspecto.tono}` }, aspecto.nombre),
           agente.desde && h('span', { clase: 'text-tinta-3' }, cuando(agente.desde)),
@@ -1111,6 +1113,11 @@ function filaDeAgente(agente) {
           : t('La paró el tope de tiempo o alguien a mano. Lo que dejó dicho está en el registro.')),
         agente.rama && h('p', { clase: 'mt-1 flex items-start gap-1.5 text-xs text-tinta-3' },
           icono(RAMA, 12, 'mt-0.5'), h('code', { clase: 'min-w-0 wrap-anywhere' }, agente.rama))),
+      agente.sesion && h('button', {
+        clase: '-mt-1 -mr-1 inline-flex flex-none items-center rounded-lg border border-transparent p-1.5 text-tinta-3 transition-colors hover:border-oro/60 hover:text-oro focus-visible:border-oro/60 focus-visible:text-oro',
+        type: 'button', title: t('Ponerle nombre'), 'aria-label': t('Ponerle nombre'), 'data-foco': `nombrar-${agente.id}`,
+        on: { click: () => nombrarAgente(agente) },
+      }, icono(LAPIZ, 14)),
       agente.estado !== 'trabajando' && h('button', {
         clase: '-mt-1 -mr-1 inline-flex flex-none items-center rounded-lg border border-transparent p-1.5 text-tinta-3 transition-colors hover:border-coral/60 hover:bg-coral/10 hover:text-coral focus-visible:border-coral/60 focus-visible:text-coral disabled:cursor-wait disabled:opacity-50',
         type: 'button', disabled: ocupado,
@@ -2078,6 +2085,9 @@ async function marcar(tarea, casilla) {
 
 // ---------- Proyecto nuevo ----------
 
+const BOTON_DE_FORMULARIO = 'inline-flex items-center gap-1.5 rounded-lg bg-oro px-4 py-1.5 text-sm font-bold text-oro-tinta transition-opacity disabled:cursor-wait disabled:opacity-50';
+const VENTANA_DE_FORMULARIO = 'm-auto w-[min(32rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-niebla/20 bg-panel/95 p-0 text-tinta shadow-2xl backdrop:bg-abismo/75 backdrop:backdrop-blur-sm';
+
 // La página solo manda los textos: dónde se crea y qué se ejecuta lo decide el servidor (`alta.py`).
 const nombreNuevo = h('input', { clase: CAMPO, type: 'text', name: 'nombre', required: '', maxlength: '60', autocomplete: 'off', spellcheck: 'false' });
 const resumenNuevo = h('input', { clase: CAMPO, type: 'text', name: 'resumen', required: '', maxlength: '200', autocomplete: 'off', placeholder: t('En una frase: para quién es y qué hace') });
@@ -2085,7 +2095,7 @@ const tareaNueva = h('input', { clase: CAMPO, type: 'text', name: 'tarea', maxle
 const definirNuevo = h('input', { clase: 'mt-1 size-4 shrink-0 accent-oro', type: 'checkbox', name: 'definir' });
 const rutaNueva = h('p', { clase: 'mt-1.5 font-mono text-xs wrap-anywhere text-tinta-3' });
 const errorNuevo = h('p', { clase: 'text-sm text-coral', role: 'alert', hidden: true });
-const botonCrear = h('button', { clase: 'inline-flex items-center gap-1.5 rounded-lg bg-oro px-4 py-1.5 text-sm font-bold text-oro-tinta transition-opacity disabled:cursor-wait disabled:opacity-50', type: 'submit' }, t('Crear'));
+const botonCrear = h('button', { clase: BOTON_DE_FORMULARIO, type: 'submit' }, t('Crear'));
 const formularioNuevo = h('form', { clase: 'grid gap-4 px-5 py-4' },
   h('div', {}, h('label', { clase: 'block text-sm font-semibold' }, t('Nombre'), nombreNuevo), rutaNueva),
   h('label', { clase: 'block text-sm font-semibold' }, t('Qué es'), resumenNuevo),
@@ -2096,10 +2106,7 @@ const formularioNuevo = h('form', { clase: 'grid gap-4 px-5 py-4' },
   errorNuevo,
   h('div', { clase: 'flex justify-end gap-2' },
     h('button', { clase: BOTON, type: 'button', on: { click: () => ventanaNuevo.close() } }, t('Cancelar')), botonCrear));
-const ventanaNuevo = h('dialog', {
-  clase: 'm-auto w-[min(32rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-niebla/20 bg-panel/95 p-0 text-tinta shadow-2xl backdrop:bg-abismo/75 backdrop:backdrop-blur-sm',
-  'aria-labelledby': 'titulo-nuevo',
-},
+const ventanaNuevo = h('dialog', { clase: VENTANA_DE_FORMULARIO, 'aria-labelledby': 'titulo-nuevo' },
   h('h2', { id: 'titulo-nuevo', clase: 'border-b border-niebla/15 px-5 py-3.5 font-titulo text-2xl leading-tight' }, t('Proyecto nuevo')),
   formularioNuevo);
 document.body.append(ventanaNuevo);
@@ -2137,6 +2144,62 @@ async function crearProyecto(suceso) {
   } finally {
     botonCrear.disabled = false;
   }
+}
+
+// ---------- Ponerle nombre a una sesión o a un agente ----------
+
+const nombrePuesto = h('input', { clase: CAMPO, type: 'text', name: 'nombre', maxlength: '80', autocomplete: 'off', spellcheck: 'false' });
+const errorDeNombre = h('p', { clase: 'text-sm text-coral', role: 'alert', hidden: true });
+const botonDeNombre = h('button', { clase: BOTON_DE_FORMULARIO, type: 'submit' }, t('Guardar'));
+const formularioDeNombre = h('form', { clase: 'grid gap-4 px-5 py-4' },
+  h('div', {}, h('label', { clase: 'block text-sm font-semibold' }, t('Nombre'), nombrePuesto),
+    h('p', { clase: 'mt-1.5 text-xs text-tinta-3' }, t('Si lo dejas vacío, vuelve el automático.'))),
+  errorDeNombre,
+  h('div', { clase: 'flex justify-end gap-2' },
+    h('button', { clase: BOTON, type: 'button', on: { click: () => ventanaDeNombre.close() } }, t('Cancelar')), botonDeNombre));
+const ventanaDeNombre = h('dialog', { clase: VENTANA_DE_FORMULARIO, 'aria-labelledby': 'titulo-nombre' },
+  h('h2', { id: 'titulo-nombre', clase: 'border-b border-niebla/15 px-5 py-3.5 font-titulo text-2xl leading-tight' }, t('Ponerle nombre')),
+  formularioDeNombre);
+document.body.append(ventanaDeNombre);
+let guardarNombre = null; // lo que hace con el nombre quien abrió la ventana
+
+function pedirNombre(actual, guardar) {
+  guardarNombre = guardar;
+  nombrePuesto.value = actual;
+  errorDeNombre.hidden = true;
+  ventanaDeNombre.showModal();
+  nombrePuesto.select();
+}
+
+formularioDeNombre.addEventListener('submit', async (suceso) => {
+  suceso.preventDefault();
+  if (botonDeNombre.disabled) return;
+  botonDeNombre.disabled = true;
+  errorDeNombre.hidden = true;
+  try {
+    await guardarNombre(nombrePuesto.value);
+    ventanaDeNombre.close();
+  } catch (error) {
+    if (error instanceof SinLlave) { ventanaDeNombre.close(); fallo(error); return; }
+    errorDeNombre.textContent = error.message;
+    errorDeNombre.hidden = false;
+  } finally {
+    botonDeNombre.disabled = false;
+  }
+});
+
+// La pestaña cambia con lo que llega por el flujo; la lista de sesiones hay que leerla otra vez.
+const nombrarSesion = (datos) => pedirNombre(datos.titulo, async (nombre) => {
+  await api('/api/terminal', { id: datos.id, accion: 'nombre', nombre });
+  cargar().catch(fallo);
+});
+
+function nombrarAgente(agente) {
+  const proyecto = estado.elegido;
+  pedirNombre(agente.nombre || agente.tarea, async (nombre) => {
+    const datos = await api('/api/agente', { proyecto, accion: 'nombrar', id: agente.id, nombre });
+    if (estado.elegido === proyecto) ponerAgentes({ agentes: datos.agentes, tope: estado.tope });
+  });
 }
 
 // ---------- Borrar un proyecto ----------
@@ -2486,6 +2549,7 @@ else {
     alPerderLlave: () => fallo(new SinLlave()),
     alVolver: () => cambiarModo('cabina'),
     nueva: (boton) => abrirDentro(boton, '/api/sesion'),
+    nombrar: nombrarSesion,
     tareas: { nodo: tareasDeSesion },
     alVerTareas: () => cargar().catch(fallo),
     alDejarDeBuscar: limpiarBusqueda,

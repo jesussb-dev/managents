@@ -118,7 +118,7 @@ managents --port 8800     # on a fixed port
 ![Two sessions from different projects open in tabs, with each one's tasks](docs/imagenes/en/varias-sesiones.webp)
 
 *One tab per session, from any project. While one works you can go back to the cockpit or open another,
-and keep the project's tasks beside it.*
+and keep the project's tasks beside it. The pencil gives each one a name.*
 
 The app and the panel are two faces of the same server. To use both at once, start `managents` first: the app joins it and
 both show the same sessions. [What changes between them](escritorio/PARIDAD.md) (in Spanish) is kept up to date.

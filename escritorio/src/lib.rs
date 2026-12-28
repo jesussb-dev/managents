@@ -16,6 +16,7 @@ pub mod http;
 pub mod identidad;
 pub mod idioma;
 pub mod md;
+pub mod nombre;
 pub mod notas;
 pub mod orbita;
 pub mod piezas;

@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from managents import adjuntados, agentes, alta, avisos, baja, boveda, cambios, config, demo, editor, encuentro, fusion, guardian, idioma, informe, lanzador, puerta, reglas, servicios, sesiones, terminales, vivo
+from managents import adjuntados, agentes, alta, avisos, baja, boveda, cambios, config, demo, editor, encuentro, fusion, guardian, idioma, informe, lanzador, nombres, puerta, reglas, servicios, sesiones, terminales, vivo
 from managents.cuota import a_json as cuota_a_json
 from managents.herramientas import FalloDeHerramienta, codex_cuota, detectar
 from managents.herramientas.claude_code import ClaudeCode
@@ -129,6 +129,7 @@ class Panel:
     ):
         self.configuracion = configuracion
         self.libro = libro or Libro(configuracion.datos / "libro.jsonl")
+        self.nombres = nombres.Nombres(configuracion.datos / "nombres.json")
         self.lanzar = lanzar
         self.hoy = hoy or (lambda: date.today().isoformat())
         self.operador = operador or servicios.Operador()
@@ -212,6 +213,9 @@ class Panel:
                     avisos.append(str(error))
                     ilegibles.add(otra.nombre)
         las_sesiones.sort(key=lambda sesion: sesion.fecha, reverse=True)
+        puestos = self.nombres.todos()
+        for sesion in las_sesiones:
+            sesion.nombre = puestos.get(sesion.id, "")
         self.volcar(proyecto, las_sesiones)
         for herramienta in self._con_agentes():
             de_agentes = getattr(herramienta, "sesiones_de_agentes", None)
@@ -354,7 +358,7 @@ class Panel:
         las_sesiones, avisos = self._todas_las_sesiones(proyecto)
         datos = {
             **self._basico(proyecto),
-            "sesiones": [{**asdict(sesion), "borrable": sesion.herramienta in self._borrables()} for sesion in las_sesiones],
+            "sesiones": [{**asdict(sesion), "titulo": sesion.nombre or sesion.titulo, "borrable": sesion.herramienta in self._borrables()} for sesion in las_sesiones],
             "planetas": sesiones.planetas(las_sesiones),
             "aviso_sesiones": avisos,
             "tareas": self._tareas_para_la_pagina(proyecto),
@@ -431,6 +435,7 @@ class Panel:
             raise Fallo(500, t("No se pudo borrar la conversación: {error}", error=error.strerror or error)) from error
         except FalloDeHerramienta as fallo:
             raise Fallo(500, t("No se pudo borrar la conversación: {fallo}", fallo=fallo)) from fallo
+        self._guardar_nombre(sesion, "")
         return {"borrada": sesion}
 
     def _herramientas_de_sesion(self):
@@ -483,11 +488,58 @@ class Panel:
 
     def _publicar_vivo(self, identificador, resumen):
         """Lo que el vigía ve de una sesión va a su terminal; falso si ya no está abierta."""
+        sesion = resumen.get("sesion")
         try:
-            self.abiertas.anotar(identificador, resumen, sesion=resumen.get("sesion"))
+            cambia = self.abiertas.anotar(identificador, resumen, sesion=sesion, titulo_de_nueva=self._titulo_de_nueva)
         except terminales.NoExiste:
             return False
+        # Se le puso antes de su primer mensaje, o la conversación nació de otra con `/clear` o `/new`: lo hereda.
+        if cambia and (nombre := self.abiertas.nombre_de(identificador)):
+            self._guardar_nombre(sesion, nombre)
         return True
+
+    def _titulo_de_nueva(self, proyecto, herramienta):
+        """El de una sesión que aún no tiene el suyo."""
+        de_otra = f" · {herramienta}" if herramienta not in (None, self.herramienta.nombre) else ""
+        return f"{proyecto} · {self.hoy()}{de_otra}"
+
+    def _guardar_nombre(self, sesion, nombre):
+        """Sin que un fallo al escribirlo tumbe lo demás: la pestaña ya lo enseña. Devuelve si se pudo."""
+        try:
+            self.nombres.poner(sesion, nombre)
+        except OSError as error:
+            print(t("managents: no se pudo guardar el nombre de la sesión: {error}", error=error), file=sys.stderr)
+            return False
+        return True
+
+    @staticmethod
+    def _nombre_valido(texto):
+        nombre = nombres.limpiar(texto)
+        if len(nombre) > nombres.LARGO:
+            raise Fallo(400, t("El nombre no puede pasar de {n} caracteres.", n=nombres.LARGO))
+        return nombre
+
+    def nombrar_terminal(self, identificador, texto):
+        """El nombre que la persona pone a la sesión de una pestaña; vacío, vuelve el automático. Una nueva de
+        OpenCode no tiene conversación hasta su primer mensaje: se guarda entonces (`_publicar_vivo`)."""
+        nombre = self._nombre_valido(texto)
+        try:
+            terminal = self.abiertas.nombrar(identificador, nombre)
+        except terminales.NoExiste as error:
+            raise Fallo(404, t("Esa terminal ya no está abierta.")) from error
+        if terminal["sesion"] and not self._guardar_nombre(terminal["sesion"], nombre):
+            raise Fallo(500, t("El nombre vale para esta pestaña, pero no se pudo guardar."))
+        return {"titulo": terminal["titulo"]}
+
+    def _nombrar_agente(self, proyecto, agente, texto):
+        nombre = self._nombre_valido(texto)
+        if not agente.get("sesion"):
+            raise Fallo(409, t("El agente aún no ha empezado su conversación: inténtalo en un momento."))
+        if not self._guardar_nombre(agente["sesion"], nombre):
+            raise Fallo(500, t("No se pudo guardar el nombre."))
+        if abierta := self._pestana_de(agente):
+            self.abiertas.nombrar(abierta["id"], nombre)
+        return {"agentes": self._como_quedan(proyecto)}
 
     def _abrir_dentro(self, proyecto, titulo, componer, sesion=None):
         """Dentro del panel: en una terminal propia, que la página pinta.
@@ -508,6 +560,7 @@ class Panel:
                 sesion=sesion,
                 entorno=self.herramienta.entorno_de_sesion(),
                 herramienta=self.herramienta.nombre,
+                nombre=self.nombres.de(sesion),
             )
         except OSError as error:
             for fichero in (ajustes, avisos):
@@ -554,7 +607,7 @@ class Panel:
             if ultima is not None:
                 continuar, reanudar, titulo = False, ultima.id, ultima.titulo
         if reanudar is None:
-            return self._dentro_con_otra(proyecto, otra, resumen, hoy, f"{proyecto.nombre} · {hoy} · {otra.nombre}", continuar)
+            return self._dentro_con_otra(proyecto, otra, resumen, hoy, self._titulo_de_nueva(proyecto.nombre, otra.nombre), continuar)
         with self._apertura:
             abierta = self.abiertas.de_sesion(reanudar)
             if abierta:
@@ -588,6 +641,7 @@ class Panel:
                 sesion=reanudar,
                 entorno=self.herramienta.entorno_de_sesion(),
                 herramienta=otra.nombre,
+                nombre=self.nombres.de(reanudar),
             )
         except OSError as error:
             if avisos:
@@ -640,7 +694,7 @@ class Panel:
         if fuera:
             return self._abrir(proyecto, componer())
         if reanudar is None:
-            return self._abrir_dentro(proyecto, f"{proyecto.nombre} · {hoy}", componer, sesion=nueva)
+            return self._abrir_dentro(proyecto, self._titulo_de_nueva(proyecto.nombre, None), componer, sesion=nueva)
         with self._apertura:
             abierta = self.abiertas.de_sesion(reanudar)
             if abierta:
@@ -878,7 +932,9 @@ class Panel:
                 agente.setdefault("adjuntable", True)
             lista.extend(suyos)
         lista.sort(key=lambda agente: agente["desde"], reverse=True)
+        puestos = self.nombres.todos()
         for agente in lista:
+            agente["nombre"] = puestos.get(agente.get("sesion"), "")
             quieto = agente.pop("quieto", False)
             # Una sesión que ya había acabado su turno y se paró después (el tope llega aunque no
             # trabaje) no está «parada sin acabar»: Claude Code la da por parada igual.
@@ -996,9 +1052,10 @@ class Panel:
         except Fallo:
             return None
 
-    def actuar_sobre_agente(self, nombre, identificador, accion, commit=None, fuera=False):
-        if accion not in ("parar", "adjuntar", "conservar", "borrar", "fusionar"):
-            raise Fallo(400, t("La acción debe ser «lanzar», «parar», «adjuntar», «conservar», «fusionar» o «borrar»."))
+    def actuar_sobre_agente(self, nombre, identificador, accion, commit=None, fuera=False, texto=""):
+        """`texto`: con «nombrar», el nombre."""
+        if accion not in ("parar", "adjuntar", "conservar", "borrar", "fusionar", "nombrar"):
+            raise Fallo(400, t("La acción debe ser «lanzar», «parar», «adjuntar», «conservar», «fusionar», «nombrar» o «borrar»."))
         proyecto = self._buscar(nombre)
         agente = self._agente(proyecto, identificador)
         if accion == "conservar":
@@ -1007,6 +1064,8 @@ class Panel:
             return self._borrar_agente(proyecto, agente)
         if accion == "fusionar":
             return self._aprobar(proyecto, agente, commit)
+        if accion == "nombrar":
+            return self._nombrar_agente(proyecto, agente, texto)
         herramienta = self._de_agentes(agente["herramienta"])
         # El que para la persona no avisa. Antes de pararlo: el vigía puede estar preguntando a la vez.
         seguido = self.vigia_de_agentes.olvidar(agente["id"]) if accion == "parar" else None
@@ -1056,6 +1115,7 @@ class Panel:
                     herramienta=herramienta.nombre,
                     agente=agente["id"] if sigue else None,
                     de_agente=True,
+                    nombre=self.nombres.de(agente.get("sesion")),
                 )
             except OSError as error:
                 raise Fallo(500, t("No se pudo abrir la terminal: {error}", error=error)) from error
@@ -1119,6 +1179,8 @@ class Panel:
                 Path(apunte["afirmaciones"]).unlink(missing_ok=True)
         except (OSError, FalloDeHerramienta) as error:
             raise Fallo(500, t("Se quitó el agente, pero no su conversación: {error}", error=getattr(error, 'strerror', None) or error)) from error
+        if agente.get("sesion"):
+            self._guardar_nombre(agente["sesion"], "")
         self._informes.pop(agente["id"], None)
         self.fusiones.olvidar(agente["id"])
         return {"agentes": self._como_quedan(proyecto)}
@@ -1558,6 +1620,11 @@ def _campo(datos, clave, tipo):
     return valor
 
 
+def _texto(datos, clave):
+    """Un texto que puede ir vacío."""
+    return "" if datos.get(clave) == "" else _campo(datos, clave, str)
+
+
 class Manejador(BaseHTTPRequestHandler):
     server_version = "ManAgents"
 
@@ -1718,7 +1785,10 @@ class Manejador(BaseHTTPRequestHandler):
                 return panel.lanzar_agente(
                     proyecto, _campo(datos, "linea", int), _campo(datos, "texto", str), modelo=modelo, herramienta=herramienta
                 )
-            return panel.actuar_sobre_agente(proyecto, _campo(datos, "id", str), datos["accion"], datos.get("commit"), fuera=datos.get("fuera") is True)
+            texto = _texto(datos, "nombre") if datos["accion"] == "nombrar" else ""
+            return panel.actuar_sobre_agente(
+                proyecto, _campo(datos, "id", str), datos["accion"], datos.get("commit"), fuera=datos.get("fuera") is True, texto=texto
+            )
         raise Fallo(404, t("No existe."))
 
     @staticmethod
@@ -1735,7 +1805,9 @@ class Manejador(BaseHTTPRequestHandler):
             return panel.redimensionar(identificador, filas, columnas)
         if accion == "cerrar":
             return panel.cerrar_terminal(identificador)
-        raise Fallo(400, t("La acción debe ser «teclas», «tamano» o «cerrar»."))
+        if accion == "nombre":
+            return panel.nombrar_terminal(identificador, _texto(datos, "nombre"))
+        raise Fallo(400, t("La acción debe ser «teclas», «tamano», «nombre» o «cerrar»."))
 
     def _flujo(self):
         """Flujo que no se cierra: una línea JSON por suceso de las terminales abiertas.

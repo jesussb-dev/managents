@@ -119,7 +119,7 @@ managents --port 8800     # sur un port fixe
 ![Deux sessions de projets différents ouvertes dans des onglets, avec les tâches de chacune](docs/imagenes/en/varias-sesiones.webp)
 
 *Un onglet par session, de n'importe quel projet. Pendant que l'une travaille, vous pouvez revenir au
-cockpit ou en ouvrir une autre, en gardant les tâches du projet à côté.*
+cockpit ou en ouvrir une autre, en gardant les tâches du projet à côté. Le crayon donne un nom à chacune.*
 
 L'application et le panneau sont deux visages du même serveur. Pour utiliser les deux à la fois, démarrez d'abord
 `managents` : l'application s'y connecte et les deux montrent les mêmes sessions. [Ce qui change de l'un à l'autre](escritorio/PARIDAD.md)

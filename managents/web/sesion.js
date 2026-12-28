@@ -21,6 +21,7 @@ const MAS = ['M12 5v14', 'M5 12h14'];
 const ASPA = ['M6 6l12 12', 'M18 6L6 18'];
 const ENSANCHAR = ['M14 4h6v6', 'M20 4l-7 7', 'M10 20H4v-6', 'M4 20l7-7'];
 const ESTRECHAR = ['M20 10h-6V4', 'M14 10l6-6', 'M4 14h6v6', 'M10 14l-6 6'];
+const LAPIZ = ['M4 20h4L19.5 8.5a2.8 2.8 0 0 0-4-4L4 16z', 'M13.5 6.5l4 4'];
 const HECHO = ['M9 11l3 3 8-8', 'M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9'];
 
 const PESTANA = 'inline-flex shrink-0 items-center rounded-full border border-transparent text-tinta-2 transition-colors hover:bg-niebla/8 hover:text-tinta data-[activa=true]:border-oro/55 data-[activa=true]:bg-oro/12 data-[activa=true]:text-tinta data-[viva=false]:opacity-60';
@@ -52,6 +53,7 @@ const esperar = (ms) => new Promise((resolver) => { setTimeout(resolver, ms); })
 // alCambiar(): tras cada alta, fin o baja · alQuedarVacio(): al quitarse la última
 // alPerderLlave(): el flujo responde 403 · alVolver(): «← Cabina» · nueva(boton): «+»
 // escena: la escena 3D (o null sin WebGL), que en este modo enseña la órbita de la sesión
+// nombrar(datos): la persona quiere ponerle nombre a esa sesión
 // planetaDe(sesion): el planeta de una sesión de la lista; nada, si aún no está en ella
 // tareas: { nodo }, la cara de las tareas, que pinta app.js · alVerTareas(): se va a ver (o la
 // sesión acaba un turno con ella a la vista): toca leerlas otra vez · alDejarDeBuscar(): se ha
@@ -59,7 +61,7 @@ const esperar = (ms) => new Promise((resolver) => { setTimeout(resolver, ms); })
 // sesión que se ve es otra, o de otro proyecto · alAcabarTurno(): una sesión acaba un turno (lo
 // gastado ha cambiado)
 export function crearModoSesion({
-  llave, api, avisar, fallo, guardado, clases, escena, planetaDe, alCambiar, alQuedarVacio, alPerderLlave, alVolver, nueva,
+  llave, api, avisar, fallo, guardado, clases, escena, planetaDe, alCambiar, alQuedarVacio, alPerderLlave, alVolver, nueva, nombrar,
   tareas, alVerTareas, alDejarDeBuscar, alCambiarDeSesion, alAcabarTurno,
 }) {
   const terminales = new Map(); // id → entrada, en el orden en que se abrieron
@@ -80,6 +82,10 @@ export function crearModoSesion({
   const pestanas = document.getElementById('sesiones-abiertas');
   const luz = h('span', { clase: LUZ_VIVA });
   const titulo = h('h2', { clase: 'min-w-0 truncate font-bold' });
+  const botonNombre = h('button', {
+    clase: `${DE_CABECERA} -ml-2`, type: 'button', title: t('Ponerle nombre'), 'aria-label': t('Ponerle nombre'), hidden: true,
+    on: { click: () => { const actual = terminales.get(activa); if (actual) nombrar(actual.datos); } },
+  }, icono(LAPIZ, 14));
   const astro = h('span', { clase: 'size-1.5 rounded-full shadow-[0_0_8px_currentColor]' });
   const deProyecto = h('span');
   const detalle = h('span', { clase: 'min-w-0 truncate text-sm text-tinta-3' }); // modelo y rama
@@ -109,7 +115,7 @@ export function crearModoSesion({
     'aria-label': t('Sesión'),
   },
     h('header', { clase: 'flex flex-none items-center gap-3 border-b border-niebla/15 py-2 pr-2.5 pl-5' },
-      luz, titulo,
+      luz, titulo, botonNombre,
       h('span', { clase: 'inline-flex shrink-0 items-center gap-1.5 rounded-full border border-niebla/20 bg-niebla/5 px-2.5 py-0.5 text-xs text-tinta-2' }, astro, deProyecto),
       detalle,
       h('span', { clase: 'ml-auto hidden shrink-0 text-xs text-tinta-3 2xl:block' },
@@ -262,6 +268,7 @@ export function crearModoSesion({
       else entrada.terminal.ocultar();
     }
     vacio.hidden = Boolean(actual);
+    botonNombre.hidden = !actual;
     // La sesión que se ve es otra (o de otro proyecto): que app.js ponga al día lo suyo.
     const clave = actual ? `${actual.id}/${actual.datos.proyecto}` : '';
     if (dentro && clave !== avisada) {
@@ -459,6 +466,12 @@ export function crearModoSesion({
       // Al acabar un turno la sesión puede haber tocado las tareas: si se están viendo, se releen.
       if (acabaElTurno && suceso.id === activa && viendoTareas()) alVerTareas();
       if (acabaElTurno) alAcabarTurno();
+    } else if (suceso.t === 'titulo') {
+      // La persona le ha puesto nombre, o la conversación es otra (`/clear`, `/new`).
+      const entrada = terminales.get(suceso.id);
+      if (!entrada) return;
+      entrada.datos = { ...entrada.datos, titulo: suceso.titulo };
+      pintar();
     } else if (suceso.t === 'fin') {
       const entrada = terminales.get(suceso.id);
       if (entrada) terminar(entrada, suceso.codigo);

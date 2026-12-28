@@ -30,6 +30,11 @@ pub enum Suceso {
         id: String,
         vivo: Value,
     },
+    /// La persona le ha puesto nombre, o la conversación es otra (`/clear`, `/new`).
+    Titulo {
+        id: String,
+        titulo: String,
+    },
     Fin {
         id: String,
         codigo: Option<i32>,
@@ -127,6 +132,10 @@ mod pruebas {
             Suceso::Salida { id: "x".into(), bytes: "á\x1b[".into() }
         );
         assert_eq!(leer(r#"{"t": "fin", "id": "x", "codigo": -9}"#), Suceso::Fin { id: "x".into(), codigo: Some(-9) });
+        assert_eq!(
+            leer(r#"{"t": "titulo", "id": "x", "titulo": "Portada"}"#),
+            Suceso::Titulo { id: "x".into(), titulo: "Portada".into() }
+        );
         assert_eq!(leer(r#"{"t": "al_dia"}"#), Suceso::AlDia);
         assert_eq!(leer(r#"{"t": "de_otra_version", "id": 3}"#), Suceso::Otro);
     }

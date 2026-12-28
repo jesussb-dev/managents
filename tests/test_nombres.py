@@ -1,0 +1,124 @@
+"""Ponerle nombre a una sesión: dónde se guarda, dónde se ve y qué pasa cuando la conversación es otra."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from managents import nombres
+from tests.test_servidor import ID, OTRO_ID, ConServidor, al_dia
+
+
+class ElFichero(unittest.TestCase):
+    def setUp(self):
+        carpeta = tempfile.TemporaryDirectory()
+        self.addCleanup(carpeta.cleanup)
+        self.ruta = Path(carpeta.name) / "datos" / "nombres.json"
+        self.nombres = nombres.Nombres(self.ruta)
+
+    def test_se_recuerda_se_cambia_y_se_quita(self):
+        self.nombres.poner("a", "Portada")
+        self.nombres.poner("b", "Pagos")
+        self.nombres.poner("a", "Portada nueva")
+        self.assertEqual(nombres.Nombres(self.ruta).todos(), {"a": "Portada nueva", "b": "Pagos"})
+        self.nombres.poner("a", "")
+        self.assertEqual((self.nombres.de("a"), self.nombres.de("b"), self.nombres.de(None)), ("", "Pagos", ""))
+        self.assertEqual([uno.name for uno in self.ruta.parent.iterdir()], ["nombres.json"])
+
+    def test_quitar_el_que_no_hay_no_escribe_nada(self):
+        self.nombres.poner("a", "")
+        self.assertFalse(self.ruta.exists())
+
+    def test_un_fichero_roto_es_como_si_no_hubiera_ninguno(self):
+        self.ruta.parent.mkdir()
+        for roto in (b"{", b"[]", b"\xff", b'{"a": 3, "b": ""}'):
+            with self.subTest(roto=roto):
+                self.ruta.write_bytes(roto)
+                self.assertEqual(self.nombres.todos(), {})
+
+    def test_el_texto_queda_en_una_linea_y_sin_caracteres_de_control(self):
+        self.assertEqual(nombres.limpiar("  La\n portada\t \x1b[31mroja\x07 "), "La portada [31mroja")
+        self.assertEqual(nombres.limpiar(" \n "), "")
+
+
+class Sesiones(ConServidor):
+    def abrir(self, **cuerpo):
+        estado, datos = self.pedir("POST", "/api/sesion", {"proyecto": "Demo", **cuerpo})
+        self.assertEqual(estado, 200)
+        return datos["terminal"]
+
+    def nombrar(self, terminal, nombre):
+        return self.pedir("POST", "/api/terminal", {"id": terminal["id"], "accion": "nombre", "nombre": nombre})
+
+    def en_la_lista(self):
+        _, datos = self.pedir("GET", "/api/proyecto?nombre=Demo")
+        return datos["sesiones"][0]["titulo"], datos["planetas"][0]["titulo"]
+
+    def titulo(self):
+        return self.abiertas.lista()[-1]["titulo"]
+
+    def test_se_ve_en_la_pestana_y_en_la_lista_y_sigue_al_volver_a_abrirla(self):
+        automatico = self.en_la_lista()
+        terminal = self.abrir(reanudar=ID)
+        self.assertEqual((terminal["titulo"], terminal["titulo"]), automatico)
+        respuesta = self.flujo()
+        self.hasta(respuesta, al_dia)
+        self.assertEqual(self.nombrar(terminal, "  La   portada "), (200, {"titulo": "La portada"}))
+        self.hasta(respuesta, lambda s: s == {"t": "titulo", "id": terminal["id"], "titulo": "La portada"})
+        self.assertEqual(self.en_la_lista(), ("La portada", "La portada"))
+        self.pedir("POST", "/api/terminal", {"id": terminal["id"], "accion": "cerrar"})
+        otra_vez = self.abrir(reanudar=ID)
+        self.assertEqual(otra_vez["titulo"], "La portada")
+        # Y al quitárselo, vuelve el suyo: no el nombre con el que se abrió.
+        self.assertEqual(self.nombrar(otra_vez, ""), (200, {"titulo": automatico[0]}))
+        self.assertEqual(self.en_la_lista(), automatico)
+
+    def test_uno_demasiado_largo_o_que_no_es_texto_se_rechaza(self):
+        terminal = self.abrir()
+        estado, datos = self.nombrar(terminal, "x" * 81)
+        self.assertEqual((estado, datos["error"]), (400, "El nombre no puede pasar de 80 caracteres."))
+        for malo in (None, 7, ["x"]):
+            with self.subTest(malo=malo):
+                self.assertEqual(self.nombrar(terminal, malo)[0], 400)
+        self.assertEqual(self.nombrar(terminal, "x" * 80)[0], 200)
+
+    def test_una_terminal_que_ya_no_esta(self):
+        estado, datos = self.nombrar({"id": "nada"}, "x")
+        self.assertEqual((estado, datos["error"]), (404, "Esa terminal ya no está abierta."))
+
+    def test_si_no_se_puede_guardar_se_dice_y_la_pestana_lo_lleva(self):
+        terminal = self.abrir()
+        with mock.patch.object(nombres.os, "replace", side_effect=OSError("disco lleno")), mock.patch("sys.stderr"):
+            estado, datos = self.nombrar(terminal, "Portada")
+        self.assertEqual((estado, datos["error"]), (500, "El nombre vale para esta pestaña, pero no se pudo guardar."))
+        self.assertEqual(self.titulo(), "Portada")
+
+    def test_tras_un_clear_la_pestana_deja_el_titulo_de_la_conversacion_de_antes(self):
+        terminal = self.abrir(reanudar=ID)
+        antes = terminal["titulo"]
+        self.panel._publicar_vivo(terminal["id"], {"sesion": ID})
+        self.assertEqual(self.titulo(), antes)
+        self.panel._publicar_vivo(terminal["id"], {"sesion": OTRO_ID})
+        self.assertEqual(self.titulo(), "Demo · 2026-11-12")
+        self.assertNotEqual(self.titulo(), antes)
+        self.assertEqual(self.panel.nombres.todos(), {})
+
+    def test_el_nombre_puesto_sigue_tras_un_clear_y_es_tambien_el_de_la_nueva(self):
+        terminal = self.abrir(reanudar=ID)
+        self.nombrar(terminal, "Portada")
+        self.panel._publicar_vivo(terminal["id"], {"sesion": OTRO_ID})
+        self.assertEqual(self.titulo(), "Portada")
+        self.assertEqual(self.panel.nombres.todos(), {ID: "Portada", OTRO_ID: "Portada"})
+        # Quitárselo ya no devuelve el título de la conversación anterior.
+        self.assertEqual(self.nombrar(terminal, ""), (200, {"titulo": "Demo · 2026-11-12"}))
+
+    def test_al_borrar_la_conversacion_se_olvida_su_nombre(self):
+        self.panel.nombres.poner(ID, "Portada")
+        self.panel.nombres.poner(OTRO_ID, "Otra")
+        self.assertEqual(self.pedir("POST", "/api/borrar", {"proyecto": "Demo", "sesion": ID})[0], 200)
+        self.assertEqual(json.loads(self.panel.nombres.ruta.read_text(encoding="utf-8")), {OTRO_ID: "Otra"})
+
+
+if __name__ == "__main__":
+    unittest.main()

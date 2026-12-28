@@ -322,7 +322,7 @@ class AgentesDeOpenCode:
             raise Fallo(t("El agente solo toma tareas abiertas marcadas con #auto."))
         if not modelo:
             raise Fallo(t("OpenCode no tiene modelo: el agente no se lanza con uno que elija OpenCode por su cuenta."))
-        nombre = agentes.worktree(tarea.texto)
+        nombre = agentes.worktree(tarea.primera)
         worktree = Path(proyecto.ruta) / ".claude" / "worktrees" / nombre
         rama = f"worktree-{nombre}"
         if worktree.exists():
@@ -369,8 +369,8 @@ class AgentesDeOpenCode:
                 "rama": rama,
                 "base": base.salida.strip(),
                 "rama_original": original.salida.strip() if original.codigo == 0 else None,
-                "nombre": agentes.nombre_de_sesion(proyecto.nombre, tarea.texto),
-                "tarea": agentes.titulo(tarea.texto),
+                "nombre": agentes.nombre_de_sesion(proyecto.nombre, tarea.primera),
+                "tarea": agentes.titulo(tarea.primera),
                 "modelo": modelo,
                 "tope": configuracion.tope_agente,
                 "desde": self.reloj(),

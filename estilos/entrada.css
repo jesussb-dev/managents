@@ -234,6 +234,7 @@
   /* ----- Markdown de la bóveda ----- */
   .texto-md { color: var(--color-tinta-2); font-size: 1rem; }
   .texto-md > * + * { margin-top: 0.7rem; }
+  .debajo > .texto-md { font-size: 0.875rem; overflow-wrap: anywhere; } /* lo que una tarea lleva debajo de su texto */
   .texto-md strong { color: var(--color-tinta); font-weight: 600; }
 
   .texto-md h3 {

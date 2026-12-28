@@ -638,6 +638,7 @@ mod pruebas {
             linea: 1,
             ambito: String::new(),
             texto: "x".into(),
+            debajo: String::new(),
             hecha: false,
             auto: false,
             revisar: true,

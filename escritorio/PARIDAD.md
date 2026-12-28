@@ -47,7 +47,7 @@ Cambia a propósito:
 - [x] Indicadores: gasto por sesión, acumulado del libro y tokens sin precio
 - [x] Sesiones por recientes, contexto o coste, con su barra, el umbral y la herramienta si no es Claude Code
 - [x] Borrar una conversación con confirmación en el sitio; nunca la que está abierta
-- [x] Tareas por ámbito: número de las que entran en el resumen, casilla, detalle, punteros, `#auto` y `#revisar`
+- [x] Tareas por ámbito: número de las que entran en el resumen, casilla, detalle, punteros, lo que lleva debajo, `#auto` y `#revisar`
 - [x] Marcar una tarea cuya línea ha cambiado no escribe nada y lo dice
 - [x] Archivar las hechas y ver las archivadas por fecha
 - [x] Bitácora con sus campos en cualquier idioma, y ficha en Markdown

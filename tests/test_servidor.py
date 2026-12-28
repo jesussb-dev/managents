@@ -471,14 +471,19 @@ class Tareas(ConServidor):
         self.assertEqual([t["texto"] for t in datos["tareas"]], ["Primera"])
 
     def test_las_archivadas_se_cuentan_con_el_proyecto_y_se_leen_aparte(self):
-        (self.notas / "Tareas-hechas.md").write_text("# Tareas hechas — Demo\n\n- 2026-11-01 · Una antigua\n", encoding="utf-8")
+        (self.notas / "Tareas-hechas.md").write_text(
+            "# Tareas hechas — Demo\n\n- 2026-11-01 · Una antigua\n  - con su nota\n", encoding="utf-8"
+        )
         self.assertEqual(self.pedir("GET", "/api/proyecto?nombre=Demo")[1]["archivadas"], 1)
         self.assertEqual(self.pedir("POST", "/api/archivar", {"proyecto": "Demo"})[1]["archivadas"], 2)
         estado, datos = self.pedir("GET", "/api/archivadas?nombre=Demo")
         self.assertEqual(estado, 200)
         self.assertEqual(
             datos["archivadas"],
-            [{"fecha": "2026-11-12", "texto": "Segunda, ya hecha"}, {"fecha": "2026-11-01", "texto": "Una antigua"}],
+            [
+                {"fecha": "2026-11-12", "texto": "Segunda, ya hecha", "debajo": ""},
+                {"fecha": "2026-11-01", "texto": "Una antigua", "debajo": "- con su nota"},
+            ],
         )
 
     def test_sin_tareas_hechas_no_hay_archivadas(self):
@@ -1904,6 +1909,20 @@ class Agentes(ConServidor):
         _, lista = self.pedir("GET", "/api/agentes?nombre=Demo")
         self.assertEqual(tarea["rama"], lista["agentes"][0]["rama"])
 
+    def con_detalle(self):
+        """Alguien apunta algo justo debajo de la tarea, que en Markdown sigue su texto."""
+        ruta = self.notas / "Tareas.md"
+        nota = ruta.read_text(encoding="utf-8")
+        ruta.write_text(nota.replace(self.AUTO, f"{self.AUTO}\n  Falla solo a veces."), encoding="utf-8")
+
+    def test_un_detalle_apuntado_debajo_no_separa_a_la_tarea_de_su_agente(self):
+        self.con_detalle()
+        self.test_cada_tarea_dice_la_rama_de_su_agente()
+        texto = f"{self.AUTO} Falla solo a veces."
+        self.assertEqual(self.lanzar(antes=[self.sesion()], texto=texto)[0], 409)
+        self.assertEqual(self.lanzar(texto=texto)[0], 200)
+        self.assertEqual(informe.leer_apunte(self.configuracion.datos, self.CORTO)["tarea"], "Tercera, para el agente")
+
     def test_parar_detiene_una_sesion_del_proyecto(self):
         estado, datos = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})
         self.assertEqual(estado, 200)
@@ -2472,6 +2491,20 @@ class Agentes(ConServidor):
         self.assertTrue(all(t["informe"] is None and t["borrador"] is None for t in datos["tareas"] if not t["revisar"]))
         return tarea
 
+    def test_con_un_detalle_debajo_la_tarea_sigue_enlazando_su_informe(self):
+        self.acabado(*self.PRUEBAS, self.FIN, afirmaciones=self.DICE)
+        self.con_detalle()
+        self.pedir("GET", "/api/agentes?nombre=Demo")
+        tarea = self.por_revisar()
+        self.assertEqual((tarea["texto"], tarea["borrador"]), ("Tercera, para el agente #revisar Falla solo a veces.", self.CORTO))
+        self.assertEqual(self.conservar()[0], 200)
+        self.assertEqual(self.por_revisar()["informe"], Path(self.apunte()["informe"]).name)
+
+    def test_con_un_detalle_debajo_el_informe_encuentra_la_tarea(self):
+        self.acabado(*self.PRUEBAS, self.FIN, afirmaciones=self.DICE)
+        self.con_detalle()
+        self.assertIn("  - Tarea: sigue con `#auto`.", self.pedir("GET", f"/api/informe?nombre=Demo&id={self.CORTO}")[1]["informe"])
+
     def test_la_tarea_por_revisar_abre_el_borrador_y_conservado_su_informe_de_la_boveda(self):
         self.acabado(*self.PRUEBAS, self.FIN, afirmaciones=self.DICE)
         self.pedir("GET", "/api/agentes?nombre=Demo")
@@ -2657,6 +2690,15 @@ class Agentes(ConServidor):
         self.panel.fusiones._guardar = guardar_y_mirar
         self.panel.fusiones.paso(self.CORTO)
         self.assertEqual(vistos, [("fusionada", True, True)])
+
+    def test_con_un_detalle_debajo_al_fusionar_se_marca_igual(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        self.aprobar(punta)
+        self.con_detalle()
+        self.panel.fusiones.paso(self.CORTO)
+        self.assertEqual(self.panel.fusiones.leer(self.CORTO)["paso"], "fusionada")
+        self.assertIn(f"- [x] {self.AUTO}\n  Falla solo a veces.\n", (self.notas / "Tareas.md").read_text(encoding="utf-8"))
 
     def test_si_la_tarea_cambio_mientras_tanto_se_fusiona_y_se_dice_que_no_se_ha_marcado(self):
         _, punta = self.con_rama()

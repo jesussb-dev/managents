@@ -102,6 +102,9 @@ fn una_tarea(proyecto: &str, tarea: &Tarea, turno: Option<usize>, marcha: &LaMar
     // Sus botones van fuera de lo que marca la tarea al pulsarlo.
     let todo = columna(0, &[partes.upcast_ref()]);
     todo.set_hexpand(true);
+    if !tarea.debajo.is_empty() {
+        todo.append(&bajado(6, markdown(&tarea.debajo, false, None)));
+    }
     if tarea.auto && !tarea.hecha {
         todo.append(&bajado(6, boton_de_lanzar(proyecto, tarea, marcha, acciones)));
     }
@@ -131,8 +134,8 @@ pub fn tareas(detalle: &Detalle, busqueda: &str, marcha: &LaMarcha, acciones: &A
         }
         return columna(0, &[&nada, pie_de_tareas(0, detalle.archivadas, acciones).upcast_ref()]).upcast();
     }
-    let visibles: Vec<&Tarea> =
-        detalle.tareas.iter().filter(|tarea| coincide(&format!("{} {}", tarea.texto, tarea.ambito), busqueda)).collect();
+    let se_busca = |tarea: &&Tarea| coincide(&format!("{} {} {}", tarea.texto, tarea.debajo, tarea.ambito), busqueda);
+    let visibles: Vec<&Tarea> = detalle.tareas.iter().filter(se_busca).collect();
     if visibles.is_empty() {
         return vacio(&t_con("Ninguna tarea contiene «{busqueda}».", &[("busqueda", &busqueda)]));
     }
@@ -226,6 +229,9 @@ pub fn archivadas(todas: &[Archivada]) -> gtk::Widget {
         todo.append(&titulo_de_grupo(&if fecha.is_empty() { t("Sin fecha") } else { fecha.into() }, suyas.len()));
         for (i, una) in suyas.into_iter().enumerate() {
             let (partes, _) = partes_de_tarea(&una.texto, false, &[]);
+            if !una.debajo.is_empty() {
+                partes.append(&bajado(2, markdown(&una.debajo, false, None)));
+            }
             partes.add_css_class("tarea");
             if i > 0 {
                 partes.add_css_class("con-raya");
@@ -505,7 +511,7 @@ mod pruebas {
 
     #[test]
     fn las_archivadas_se_juntan_por_dia_en_el_orden_en_que_llegan() {
-        let una = |fecha: &str, texto: &str| Archivada { fecha: fecha.into(), texto: texto.into() };
+        let una = |fecha: &str, texto: &str| Archivada { fecha: fecha.into(), texto: texto.into(), debajo: String::new() };
         let todas = [una("2026-12-02", "a"), una("2026-12-01", "b"), una("", "c"), una("2026-12-02", "d")];
         let dias =
             por_fecha(&todas).into_iter().map(|(dia, suyas)| (dia, suyas.iter().map(|una| &*una.texto).collect::<String>()));

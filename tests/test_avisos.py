@@ -248,6 +248,10 @@ class CuandoSeAvisa(unittest.TestCase):
                     self.dichos(), [("agente:a1", f"Puerto · {que}", f"«Validar»\n{detalle}", ("proyecto", "Puerto"))]
                 )
 
+    def test_de_un_agente_con_nombre_se_dice_su_nombre(self):
+        self.avisos.de_agente("Puerto", {"id": "a1", "tarea": "Validar", "nombre": "Colas", "estado": "terminado", "desde": LANZADO})
+        self.assertIn("«Colas»", self.dichos()[0][2])
+
     def test_de_un_agente_no_se_avisa_si_se_mira_su_pestana(self):
         agente = {"id": "a1", "tarea": "Validar", "estado": "esperando", "desde": LANZADO}
         self.avisos.mirar("web", "T1")

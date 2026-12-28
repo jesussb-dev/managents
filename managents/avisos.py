@@ -293,7 +293,7 @@ class Avisos:
         que, con_tiempo, sin_tiempo = DE_AGENTE[agente["estado"]]
         lleva = self._lleva(agente)
         detalle = t(con_tiempo, tiempo=informe._lapso(lleva)) if lleva is not None else t(sin_tiempo)
-        self._avisar("agente", agente["id"], proyecto, t(que), agente["tarea"], detalle, proyecto)
+        self._avisar("agente", agente["id"], proyecto, t(que), agente.get("nombre") or agente["tarea"], detalle, proyecto)
 
     def de_fusion(self, estado, tarea):
         """`estado`, de `fusion.Fusiones`: lo que la persona aprobó ya está dentro, o se ha parado y por qué."""

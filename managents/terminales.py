@@ -59,10 +59,11 @@ class Terminada(Exception):
 
 
 class _Terminal:
-    def __init__(self, proyecto, titulo, sesion, proceso, maestro, filas, columnas, herramienta=None, agente=None, de_agente=False):
+    def __init__(self, proyecto, titulo, sesion, proceso, maestro, filas, columnas, herramienta=None, agente=None, de_agente=False, nombre=""):
         self.id = secrets.token_urlsafe(12)
         self.proyecto = proyecto
-        self.titulo = titulo
+        self.titulo = titulo  # el automático
+        self.nombre = nombre  # el que le puso la persona, que manda sobre el título
         self.sesion = sesion
         self.herramienta = herramienta  # de qué herramienta es la sesión: la franja de cuota la sigue
         self.agente = agente  # el que hay dentro, si sigue por su cuenta al cerrarla (`claude attach`)
@@ -97,7 +98,7 @@ class _Terminal:
             "id": self.id,
             "proyecto": self.proyecto,
             "sesion": self.sesion,
-            "titulo": self.titulo,
+            "titulo": self.nombre or self.titulo,
             "herramienta": self.herramienta,
             "agente": self.agente,
             "de_agente": self.de_agente,
@@ -155,7 +156,7 @@ class Terminales:
             return len(self._colas)
 
     def abrir(self, proyecto, titulo, directorio, orden, sesion=None, filas=None, columnas=None, entorno=None, herramienta=None, agente=None,
-              de_agente=False):
+              de_agente=False, nombre=""):
         """Abre la orden en una pseudoterminal. Sin `entorno`, hereda el de ManAgents.
 
         Sin `filas` ni `columnas`, nace con el último tamaño recordado del hueco de la página.
@@ -180,7 +181,7 @@ class Terminales:
             raise
         finally:
             os.close(esclavo)
-        terminal = _Terminal(proyecto, titulo, sesion, proceso, maestro, filas, columnas, herramienta, agente, de_agente)
+        terminal = _Terminal(proyecto, titulo, sesion, proceso, maestro, filas, columnas, herramienta, agente, de_agente, nombre)
         with self._cerrojo:
             self._abiertas[terminal.id] = terminal
             descripcion = terminal.descripcion()
@@ -249,20 +250,45 @@ class Terminales:
                     return terminal.descripcion()
         return None
 
-    def anotar(self, id, vivo, sesion=None):
+    def anotar(self, id, vivo, sesion=None, titulo_de_nueva=None):
         """Guarda lo que se sabe de la sesión de esa terminal y lo reparte a quien escucha.
 
         Con `sesion`, la terminal pasa a ser la de esa sesión (cambia con `/clear` o con la sesión nueva
-        que apunta el plugin de OpenCode).
+        que apunta el plugin de OpenCode). Si tenía otra, su título era el de aquella conversación:
+        `titulo_de_nueva(proyecto, herramienta)` da el que toca. Devuelve si ha cambiado de sesión.
         """
         with self._cerrojo:
             terminal = self._abiertas.get(id)
             if terminal is None:
                 raise NoExiste(id)
             terminal.vivo = vivo
+            cambia = bool(sesion) and sesion != terminal.sesion
+            if cambia and terminal.sesion and titulo_de_nueva:
+                terminal.titulo = titulo_de_nueva(terminal.proyecto, terminal.herramienta)
+                self._repartir_titulo(terminal)
             if sesion:
                 terminal.sesion = sesion
             self._repartir({"t": "vivo", "id": id, "vivo": vivo})
+            return cambia
+
+    def nombrar(self, id, nombre):
+        """El nombre que le pone la persona; vacío, vuelve su título. Devuelve cómo queda."""
+        with self._cerrojo:
+            terminal = self._abiertas.get(id)
+            if terminal is None:
+                raise NoExiste(id)
+            terminal.nombre = nombre
+            self._repartir_titulo(terminal)
+            return terminal.descripcion()
+
+    def nombre_de(self, id):
+        with self._cerrojo:
+            terminal = self._abiertas.get(id)
+            return terminal.nombre if terminal else ""
+
+    def _repartir_titulo(self, terminal):
+        """Con el cerrojo ya tomado."""
+        self._repartir({"t": "titulo", "id": terminal.id, "titulo": terminal.nombre or terminal.titulo})
 
     def escribir(self, id, datos):
         """Teclas hacia la orden. `Terminada` si ya acabó."""

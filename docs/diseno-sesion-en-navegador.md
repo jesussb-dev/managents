@@ -28,6 +28,7 @@ skills y archivos está usando en ese momento.
 - Reanudar una sesión que ya está abierta lleva a su pestaña.
 - Si la herramienta termina, la pestaña conserva su última pantalla hasta que se cierre. Cerrar una
   sesión viva pide confirmación.
+- El lápiz de la cabecera [le pone nombre](diseno.md#sesiones) a la sesión.
 - «⤢» pone la terminal a todo lo ancho y «Abrir en Konsole» usa la terminal externa.
 - En la cabina, el planeta de una sesión abierta lleva un halo verde y su fila ofrece «Volver».
 
@@ -101,6 +102,7 @@ flujo para todas las terminales porque el navegador limita las conexiones simult
 | `salida` | Bytes de la terminal, en base64 |
 | `fin` | La orden terminó, con su código |
 | `vivo` | Nuevo resumen de «En vivo» |
+| `titulo` | La persona le ha puesto nombre, o la conversación es otra |
 | `al_dia` | Acaba la foto inicial |
 | `latido` | Cada 15 segundos sin novedades |
 
@@ -113,7 +115,7 @@ vuelve a conectar sola y recibe otra foto.
 
 ### Teclas, tamaño y cierre
 
-`POST /api/terminal` admite tres acciones: `teclas`, `tamano` y `cerrar`. La página envía las teclas en
+`POST /api/terminal` admite cuatro acciones: `teclas`, `tamano`, `nombre` y `cerrar`. La página envía las teclas en
 cola, con un solo envío en vuelo y hasta 8.192 caracteres en cada uno, para que lleguen en orden aunque se
 pegue un texto largo. Escribir en una sesión terminada devuelve 409.
 

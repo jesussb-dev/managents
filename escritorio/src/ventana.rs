@@ -32,7 +32,7 @@ use crate::recuerdo::{self, Recuerdo};
 use crate::registro::{De, Registro};
 use crate::sesiones::{Centro, Contenido};
 use crate::terminal::{Cola, Despues, Envio, Terminal};
-use crate::{alta, baja, identidad, notas, reglas, vivo};
+use crate::{alta, baja, identidad, nombre, notas, reglas, vivo};
 
 mod avisos;
 mod marcha;
@@ -64,6 +64,8 @@ pub enum Accion {
     /// Si está viva, la primera vez pregunta.
     Cerrar(String),
     CerrarLaVista,
+    /// Ponerle nombre a la sesión que se ve.
+    NombrarLaVista,
     /// ManAgents ha dejado de contestar: arrancar otro.
     Arrancar,
     /// Cerrar la ventana y también las sesiones.
@@ -108,6 +110,7 @@ pub enum Accion {
         id: String,
         que: De,
     },
+    NombrarAgente(String),
     /// Si se borra ese agente; sin él, deja de preguntarlo.
     PreguntarPorAgente(Option<String>),
     /// Los agentes más antiguos, o solo los últimos.
@@ -927,6 +930,8 @@ impl Panel {
                     self.pedir_cierre(PorCerrar { id, de_cabecera: true });
                 }
             }
+            Accion::NombrarLaVista => self.nombrar_la_vista(),
+            Accion::NombrarAgente(id) => self.nombrar_al_agente(id),
             Accion::Ensanchar => {
                 let ancha = self.con_lado.shows_sidebar();
                 self.ensanchar(ancha);
@@ -1212,6 +1217,45 @@ impl Panel {
                     panel.abrir("/api/definir", json!({}));
                 }
             });
+        });
+    }
+
+    fn nombrar_la_vista(self: &Rc<Self>) {
+        let Vista::Terminal(id) = &*self.vista.borrow() else { return };
+        let titulo = self.sesiones.borrow().iter().find(|s| s.datos.id == *id).map(|s| s.datos.titulo.clone());
+        let Some(titulo) = titulo else { return };
+        let cuerpo = json!({ "id": id, "accion": "nombre" });
+        // La barra cambia con lo que llega por el flujo; la lista de sesiones hay que leerla otra vez.
+        self.pedir_nombre(&titulo, "/api/terminal", cuerpo, |panel, _| panel.cargar());
+    }
+
+    fn nombrar_al_agente(self: &Rc<Self>, id: String) {
+        let (Some(proyecto), Some(agente)) = (self.proyecto_que_se_ve(), self.un_agente(&id)) else { return };
+        let actual = if agente.nombre.is_empty() { agente.tarea } else { agente.nombre };
+        let cuerpo = json!({ "proyecto": proyecto, "accion": "nombrar", "id": id });
+        self.pedir_nombre(&actual, "/api/agente", cuerpo, move |panel, contestado| {
+            let agentes = serde_json::from_value::<Option<Vec<datos::Agente>>>(contestado["agentes"].clone());
+            if let Some(agentes) = agentes.ok().flatten().filter(|_| panel.proyecto_que_se_ve().as_ref() == Some(&proyecto)) {
+                panel.poner_agentes(agentes);
+                panel.pintar_proyecto();
+            }
+        });
+    }
+
+    fn pedir_nombre(
+        self: &Rc<Self>,
+        actual: &str,
+        ruta: &'static str,
+        cuerpo: Value,
+        hecho: impl Fn(&Rc<Self>, Value) + 'static,
+    ) {
+        if self.ventana.visible_dialog().is_some() {
+            return;
+        }
+        let panel = self.clone();
+        nombre::abrir(&self.ventana, self.cliente.clone(), actual, ruta, cuerpo, move |contestado| match contestado {
+            Ok(datos) => hecho(&panel, datos),
+            Err(fallo) => panel.avisar(&fallo.to_string()),
         });
     }
 
@@ -1594,6 +1638,13 @@ impl Panel {
                     self.al_acabar_el_turno(&id);
                 }
             }
+            Aviso::Suceso(Suceso::Titulo { id, titulo }) => {
+                if let Some(sesion) = self.sesiones.borrow_mut().iter_mut().find(|s| s.datos.id == id) {
+                    sesion.datos.titulo = titulo;
+                }
+                self.pintar_barra();
+                self.pintar_vivo();
+            }
             Aviso::Suceso(Suceso::Fin { id, codigo }) => {
                 self.terminar(&id, codigo);
             }
@@ -1772,6 +1823,11 @@ impl Panel {
         };
         self.titulo.append(&luz(8, tono, datos.viva));
         self.titulo.append(&recortada(&datos.titulo, &["texto", "gorda"]));
+        let suyas = self.acciones.clone();
+        let nombrar =
+            boton_de_icono(trazos::LAPIZ, 14, &t("Ponerle nombre"), &["de-cabecera"], move || suyas(Accion::NombrarLaVista));
+        nombrar.set_focus_on_click(false);
+        self.titulo.append(&nombrar);
         let proyecto = luz(6, color_de_proyecto(&datos.proyecto), true);
         let proyecto = fila(6, &[proyecto.upcast_ref(), etiqueta(&datos.proyecto, &[]).upcast_ref()]);
         proyecto.add_css_class("chip");

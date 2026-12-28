@@ -167,7 +167,8 @@ pub fn bloque(proyecto: &str, marcha: &Marcha, acciones: &Acciones) -> Option<gt
 fn un_agente(proyecto: &str, agente: &Agente, marcha: &Marcha, acciones: &Acciones) -> gtk::Widget {
     let ocupado = marcha.ocupado(proyecto, "agente", &agente.id);
     let (estado, tono, encendida, clase) = aspecto(&agente.estado);
-    let nombre = if agente.tarea.is_empty() { t("Sin nombre") } else { agente.tarea.clone() };
+    let nombre = [&agente.nombre, &agente.tarea].into_iter().find(|uno| !uno.is_empty()).cloned();
+    let nombre = nombre.unwrap_or_else(|| t("Sin nombre"));
     let nombre = parrafo(&gtk::glib::markup_escape_text(&nombre), &["texto", "negrita"]);
     let datos = Renglones::nuevos(8, 0);
     datos.append(&etiqueta(&estado, &["chico", "negrita", clase]));
@@ -180,7 +181,11 @@ fn un_agente(proyecto: &str, agente: &Agente, marcha: &Marcha, acciones: &Accion
         suya.set_tooltip_text(Some(&t_con("Agente de {herramienta}", &[("herramienta", &herramienta)])));
         datos.append(&suya);
     }
-    let textos = columna(2, &[nombre.upcast_ref(), datos.upcast_ref()]);
+    let textos = columna(2, &[nombre.upcast_ref()]);
+    if !agente.nombre.is_empty() && !agente.tarea.is_empty() {
+        textos.append(&parrafo(&gtk::glib::markup_escape_text(&agente.tarea), &["menor"]));
+    }
+    textos.append(&datos);
     textos.set_hexpand(true);
     let aclaracion = match (agente.estado.as_str(), agente.auto) {
         ("esperando", _) => Some(t("Adjunta la sesión para contestarle.")),
@@ -203,6 +208,15 @@ fn un_agente(proyecto: &str, agente: &Agente, marcha: &Marcha, acciones: &Accion
     let punto = bajado(6, luz(9, tono, encendida));
     punto.set_valign(gtk::Align::Start);
     let arriba = fila(9, &[punto.upcast_ref(), textos.upcast_ref()]);
+    if agente.sesion.is_some() {
+        let (suyas, id) = (acciones.clone(), agente.id.clone());
+        let nombrar = boton_de_icono(trazos::LAPIZ, 14, &t("Ponerle nombre"), &["boton", "de-icono", "sin-marco"], move || {
+            suyas(Accion::NombrarAgente(id.clone()))
+        });
+        nombrar.set_widget_name(&format!("nombrar-{}", agente.id));
+        nombrar.set_valign(gtk::Align::Start);
+        arriba.append(&nombrar);
+    }
     if !agente.trabaja() {
         let (suyas, id) = (acciones.clone(), agente.id.clone());
         let clases = ["boton", "de-icono", "borra", "sin-marco"];
@@ -537,6 +551,8 @@ mod pruebas {
         Agente {
             id: id.into(),
             tarea: "x".into(),
+            nombre: String::new(),
+            sesion: None,
             auto: true,
             estado: estado.into(),
             vivo,

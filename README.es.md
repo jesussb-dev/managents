@@ -119,7 +119,7 @@ managents --puerto 8800   # en un puerto fijo
 ![Dos sesiones de proyectos distintos abiertas en pestañas, con las tareas de cada una](docs/imagenes/varias-sesiones.webp)
 
 *Una pestaña por sesión, de cualquier proyecto. Mientras una trabaja puedes volver a la cabina o abrir
-otra, y tener al lado las tareas del proyecto.*
+otra, y tener al lado las tareas del proyecto. El lápiz le pone nombre a cada una.*
 
 La aplicación y el panel son dos caras del mismo servidor. Para usar las dos a la vez, arranca antes `managents`: la
 aplicación se une a él y las dos enseñan las mismas sesiones. [Lo que cambia entre ellas](escritorio/PARIDAD.md) está al día.

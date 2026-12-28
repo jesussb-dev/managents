@@ -32,6 +32,7 @@ class Sesion:
     herramienta: str = "claude-code"  # la que la guardó: con ella se reanuda
     hilo: str = ""  # la primera de las que enlaza `/clear`; ella misma, si no viene de otra
     compactada: bool = False  # y sin respuestas desde entonces: `contexto` es un mínimo, o None si no consta
+    nombre: str = ""  # el que le puso la persona en el panel, que manda sobre el título
 
     def __post_init__(self):
         self.hilo = self.hilo or self.id
@@ -170,7 +171,7 @@ def planetas(las_sesiones):
         lista.append({
             "id": hilo,
             "sesion": suyas[0].id,
-            "titulo": suyas[0].titulo,
+            "titulo": suyas[0].nombre or suyas[0].titulo,
             "contexto": suyas[0].contexto,
             "compactada": suyas[0].compactada,
             "coste": sum(costes) if costes else None,

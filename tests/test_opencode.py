@@ -699,6 +699,26 @@ class ConOpenCode(ConServidor):
         libro = (self.configuracion.datos / "libro.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertIn(("Demo", "opencode", SES, 0.42), [(l["p"], l["h"], l["s"], l["c"]) for l in map(json.loads, libro)])
 
+    def test_el_nombre_puesto_antes_del_primer_mensaje_es_el_de_la_conversacion_que_nace(self):
+        _, datos = self.pedir("POST", "/api/sesion", {"proyecto": "Demo", "herramienta": "opencode"})
+        terminal = datos["terminal"]
+        self.assertEqual((terminal["sesion"], terminal["titulo"]), (None, "Demo · 2026-11-12 · opencode"))
+        self.pedir("POST", "/api/terminal", {"id": terminal["id"], "accion": "nombre", "nombre": "Pagos"})
+        self.assertEqual(self.panel.nombres.todos(), {})
+        self.panel._publicar_vivo(terminal["id"], {"sesion": SES})
+        self.assertEqual(self.panel.nombres.todos(), {SES: "Pagos"})
+        _, datos = self.pedir("GET", "/api/proyecto?nombre=Demo")
+        self.assertEqual([s["titulo"] for s in datos["sesiones"] if s["id"] == SES], ["Pagos"])
+        self.pedir("POST", "/api/terminal", {"id": terminal["id"], "accion": "cerrar"})
+        _, datos = self.pedir("POST", "/api/sesion", {"proyecto": "Demo", "reanudar": SES})
+        self.assertEqual(datos["terminal"]["titulo"], "Pagos")
+
+    def test_tras_un_new_la_pestana_no_sigue_con_el_titulo_de_la_de_antes(self):
+        _, datos = self.pedir("POST", "/api/sesion", {"proyecto": "Demo", "reanudar": SES})
+        self.assertEqual(datos["terminal"]["titulo"], "Con OpenCode")
+        self.panel._publicar_vivo(datos["terminal"]["id"], {"sesion": "ses_otraconversacion00"})
+        self.assertEqual(self.abiertas.lista()[-1]["titulo"], "Demo · 2026-11-12 · opencode")
+
     def test_reanudar_una_de_opencode_dentro_y_fuera(self):
         estado, datos = self.pedir("POST", "/api/sesion", {"proyecto": "Demo", "reanudar": SES})
         self.assertEqual(estado, 200)

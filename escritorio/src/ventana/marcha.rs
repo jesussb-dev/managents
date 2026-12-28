@@ -127,7 +127,7 @@ impl Panel {
         }
     }
 
-    fn poner_agentes(self: &Rc<Self>, agentes: Vec<Agente>) {
+    pub(super) fn poner_agentes(self: &Rc<Self>, agentes: Vec<Agente>) {
         if self.marcha.borrow().agentes.as_ref() == Some(&agentes) {
             return;
         }
@@ -180,7 +180,7 @@ impl Panel {
         self.marcha.borrow().servicios.iter().flatten().find(|servicio| servicio.id == id).cloned()
     }
 
-    fn un_agente(&self, id: &str) -> Option<Agente> {
+    pub(super) fn un_agente(&self, id: &str) -> Option<Agente> {
         self.marcha.borrow().agentes.iter().flatten().find(|agente| agente.id == id).cloned()
     }
 

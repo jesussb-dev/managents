@@ -1394,7 +1394,7 @@ class TerminalesPorHttp(ConServidor):
     def test_una_accion_desconocida_da_400(self):
         estado, datos = self.terminal(accion="borrar")
         self.assertEqual(estado, 400)
-        self.assertEqual(datos["error"], "La acción debe ser «teclas», «tamano» o «cerrar».")
+        self.assertEqual(datos["error"], "La acción debe ser «teclas», «tamano», «nombre» o «cerrar».")
 
     def test_la_politica_admite_los_estilos_de_la_terminal(self):
         self.pedir("GET", "/", token=None)
@@ -1919,6 +1919,35 @@ class Agentes(ConServidor):
 
     def renovaciones(self):
         return len(self.maquina.lanzadas(self.RENOVAR))
+
+    def nombrar(self, nombre):
+        return self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "nombrar", "id": self.CORTO, "nombre": nombre})
+
+    def test_el_nombre_que_se_le_pone_sale_en_la_lista_y_en_su_pestana_y_su_tarea_no_cambia(self):
+        self.assertEqual(self.adjuntar()[1]["terminal"]["titulo"], "Tercera, para el agente")
+        estado, datos = self.nombrar("Colas")
+        self.assertEqual(estado, 200)
+        self.assertEqual([(a["nombre"], a["tarea"]) for a in datos["agentes"]], [("Colas", "Tercera, para el agente")])
+        self.assertEqual(self.abiertas.lista()[-1]["titulo"], "Colas")
+        # Sigue siendo el agente de su tarea: no se lanza otro.
+        self.assertEqual(self.lanzar(antes=[self.sesion()])[0], 409)
+        self.pedir("POST", "/api/terminal", {"id": self.abiertas.lista()[-1]["id"], "accion": "cerrar"})
+        self.assertEqual(self.adjuntar()[1]["terminal"]["titulo"], "Colas")
+        _, datos = self.nombrar("")
+        self.assertEqual(datos["agentes"][0]["nombre"], "")
+        self.assertEqual(self.abiertas.lista()[-1]["titulo"], "Tercera, para el agente")
+
+    def test_sin_conversacion_todavia_no_se_le_puede_poner_nombre(self):
+        self.hay(self.sesion(sessionId=None))
+        estado, datos = self.nombrar("Colas")
+        self.assertEqual((estado, datos["error"]), (409, "El agente aún no ha empezado su conversación: inténtalo en un momento."))
+
+    def test_al_borrar_el_agente_se_olvida_su_nombre(self):
+        self.hay(self.sesion(state="done", status="idle", pid=None))
+        self.assertEqual(self.nombrar("Colas")[0], 200)
+        self.assertEqual(self.panel.nombres.todos(), {ID: "Colas"})
+        self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "borrar", "id": self.CORTO})[0], 200)
+        self.assertEqual(self.panel.nombres.todos(), {})
 
     def test_adjuntar_abre_la_sesion_en_una_pestana_con_el_nombre_de_la_tarea(self):
         estado, datos = self.adjuntar()

@@ -193,6 +193,7 @@ fn poner_ordenes(ventana: &adw::ApplicationWindow, acciones: &Acciones) {
         ("leer-informe", |id| Accion::LeerAgente { id, que: De::Informe }),
         ("leer-cambios", |id| Accion::LeerAgente { id, que: De::Cambios }),
         ("adjuntar-agente", Accion::Adjuntar),
+        ("nombrar-agente", Accion::NombrarAgente),
         ("parar-agente", |id| Accion::MandarAlAgente { id, que: "parar" }),
         ("conservar-agente", |id| Accion::MandarAlAgente { id, que: "conservar" }),
     ];
@@ -213,6 +214,7 @@ fn poner_ordenes(ventana: &adw::ApplicationWindow, acciones: &Acciones) {
         ("cancelar-carga", Accion::CancelarCarga),
         ("ver-sesiones", Accion::VerSesiones),
         ("cerrar-la-vista", Accion::CerrarLaVista),
+        ("nombrar", Accion::NombrarLaVista),
         ("ensanchar", Accion::Ensanchar),
         ("arrancar", Accion::Arrancar),
         ("archivar", Accion::Archivar),

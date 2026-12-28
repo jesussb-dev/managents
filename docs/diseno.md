@@ -54,6 +54,7 @@ Principios:
 | `managents/editor.py` | Con qué se abren las notas: un enlace o una orden |
 | `managents/alta.py` | Crea un proyecto: carpeta con git y notas |
 | `managents/baja.py` | Borra un proyecto: carpeta y notas, a la papelera |
+| `managents/nombres.py` | Los nombres que la persona pone a sus sesiones y agentes |
 | `managents/sesiones.py` | Índice de las sesiones de Claude Code: título, fecha, contexto y coste |
 | `managents/lanzador.py` | Compone la orden de `claude` y abre la terminal externa |
 | `managents/terminales.py`, `vivo.py`, `gancho.py` | La sesión dentro del panel (ver su documento) |
@@ -159,7 +160,7 @@ La lista de un proyecto reúne las sesiones de todas las herramientas que las of
 Code salen de sus `.jsonl`, que pueden pesar cientos de megas. Por eso solo se lee la cola del fichero
 (256 KB, ampliable a 4 MB), donde están siempre el título, el coste y el último turno:
 
-- **Título:** el puesto a mano; si no hay, el que generó la IA; si tampoco, el último mensaje.
+- **Título:** el nombre puesto en el panel; si no hay, el puesto a mano en Claude Code; si tampoco, el que generó la IA; si tampoco, el último mensaje.
 - **Contexto:** los tokens de entrada más los de caché del último turno del hilo principal. No cuentan
   los subagentes.
 - **Recién compactada:** hasta la siguiente respuesta solo se sabe un mínimo, y así se dice («≥24k»).
@@ -169,6 +170,17 @@ Code salen de sus `.jsonl`, que pueden pesar cientos de megas. Por eso solo se l
 Una sesión nueva se abre con el resumen de arranque, acceso a la bóveda y el nombre
 `<Proyecto> · <fecha>`. Se abre dentro del panel o, con «Abrir en Konsole», en la terminal que diga la
 configuración.
+
+**Ponerle nombre** se hace con el lápiz: el de la cabecera de la terminal, en una sesión abierta, o el de la tarjeta de un
+agente. Manda sobre el título de la herramienta y sobre la tarea del agente, y sale en la pestaña, la lista, la escena y
+los avisos.
+
+- **Es de la conversación, no de la pestaña.** Se guarda en `nombres.json` por el identificador de la sesión, así que sigue
+  ahí al cerrarla y reanudar. No se escribe en los registros de las herramientas, que no son de ManAgents.
+- **Con `/clear` y `/new` se hereda:** la conversación es otra, pero quien le puso nombre sigue con lo mismo. Sin nombre
+  puesto, la pestaña deja el título de la conversación anterior y queda como una nueva, `<Proyecto> · <fecha>`.
+- **Vacío, vuelve el automático.** Al borrar la conversación o el agente se olvida.
+- **El agente sigue siendo el de su tarea:** su informe, su rama y el no lanzar dos veces la misma no miran el nombre.
 
 **Borrar una conversación** quita su registro y lo que la herramienta guarda junto a él. Solo se puede
 con las de la lista del proyecto y nunca con una que el panel tenga abierta. Su coste ya está en el libro.
@@ -528,7 +540,7 @@ Todas las rutas de `/api/` exigen la llave. Las de la terminal están en el docu
 | `GET /api/servicios?nombre=`, `POST /api/servicio` | Estado de los servicios; arrancar o parar |
 | `GET /api/registro?nombre=&servicio=` | Registro de un servicio |
 | `GET /api/agentes?nombre=`, `GET /api/agente?nombre=&id=` | Agentes de un proyecto; registro de uno |
-| `POST /api/agente` | `lanzar`, `parar`, `adjuntar` (con `fuera`, en la terminal externa), `conservar`, `borrar` o, con el `commit` que se aprueba, `fusionar` |
+| `POST /api/agente` | `lanzar`, `parar`, `adjuntar` (con `fuera`, en la terminal externa), `conservar`, `nombrar` (con `nombre`), `borrar` o, con el `commit` que se aprueba, `fusionar` |
 | `GET /api/informe?nombre=&id=` (o `&fichero=`) | Informe de un agente, o uno guardado |
 | `GET /api/cambios?nombre=&id=` (o `&fichero=`) | Ficheros que cambió un agente en su rama; con `&ruta=&base=&punta=`, las líneas de uno |
 | `GET /api/textos` | El catálogo del idioma de ahora, para la aplicación de escritorio |

@@ -80,7 +80,8 @@ El contexto, el modelo y el fin de turno de los subagentes no se apuntan, porque
 conversación; los archivos que tocan, sí. Lo que se cambia con `bash` o `apply_patch` no sale.
 
 Al reanudar una sesión, el plugin aún no ha visto nada: su contexto, su modelo y los archivos que tocó se leen de la base
-(`opencode_base.antes_de`), también los de sus subagentes. Con `/new` nace otra conversación y todo eso vuelve a cero.
+(`opencode_base.antes_de`), también los de sus subagentes. Con `/new` nace otra conversación y todo eso vuelve a cero, pero
+no al escribirlo: OpenCode no la crea hasta su primer mensaje, y hasta entonces «En vivo» sigue con la anterior.
 Con `/fork` se conserva el contexto, pero los archivos de la original no salen.
 
 El plugin usa el formato `export default { id, async server(input) }` y la clave `plugin`, en singular. Son

@@ -229,6 +229,8 @@ python3 herramientas/escritorio/grabar-readme.py $T agente es && cp $T/agente.we
 
 Hasta tres a la vez van a su ritmo; con cinco se pierden cuadros. `servicios`, siempre sola. El ratón pulsa en puntos fijos,
 distintos en cada idioma: si cambia el reparto de la ventana, hay que ajustarlos y mirar el resultado antes de guardarlo.
+Todas salen a 1440 × 900, sin encoger: más pequeñas, el texto se ve borroso en una pantalla densa. `agente` lleva también un
+GitHub de mentira, para aprobar su trabajo.
 
 ### Las de la web
 
@@ -241,12 +243,13 @@ Escenas: `cabina`, `sesion`, `notas`, `varias-sesiones`, `servicios` y `agente`.
 demostración recién arrancada, porque deja su rastro (tareas archivadas, sesiones, un agente):
 
 ```bash
-E=agente; T=$(mktemp -d)
-google-chrome-stable --headless=new --remote-debugging-port=9333 --user-data-dir=$T/perfil \
-  --use-angle=gl --enable-gpu --ignore-gpu-blocklist --window-size=1280,800 --no-first-run about:blank > $T/chrome.log 2>&1 &
+E=varias-sesiones; T=$(mktemp -d)
+D=1.13207547   # 1440 entre el ancho de la escena: 1272 en `varias-sesiones`, 1440 en `sesion` y 1280 en las demás
+google-chrome-stable --headless=new --remote-debugging-port=9333 --user-data-dir=$T/perfil --force-device-scale-factor=$D \
+  --use-angle=gl --enable-gpu --ignore-gpu-blocklist --window-size=1440,900 --no-first-run about:blank > $T/chrome.log 2>&1 &
 LC_ALL=es_ES.UTF-8 python3 herramientas/navegador/demo-con-agente.py > $T/demo.log 2>&1 &
-node herramientas/navegador/grabar-readme.mjs $T $E     # $T/$E.webm
-ffmpeg -y -i $T/$E.webm -vf "fps=12,scale=1000:-2:flags=lanczos" -c:v libwebp_anim -quality 60 -loop 0 docs/imagenes/$E.webp
+node herramientas/navegador/grabar-readme.mjs $T $E     # $T/$E.mkv
+ffmpeg -y -i $T/$E.mkv -vf fps=12 -c:v libwebp_anim -quality 75 -loop 0 docs/imagenes/$E.webp
 kill %1 %2
 ```
 

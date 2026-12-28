@@ -678,7 +678,7 @@ fichero de la web que sirve, y mira la página en los dos idiomas. Las acciones 
 lectura.
 
 **Animaciones del README.** Enseñan la aplicación de escritorio, que es la cara principal, salvo la del panel web. Se graban
-con la demostración ([receta](../herramientas/navegador/LEEME.md)). Son WebP animados: GitHub no reproduce en el README un
+con la demostración ([receta](../herramientas/navegador/LEEME.md)), a 1440 × 900 para que el texto se lea nítido. Son WebP animados: GitHub no reproduce en el README un
 vídeo guardado en el repo, y en GIF pesarían el triple.
 
 **Cabecera e idiomas del README.** Está en más idiomas que el panel: los que no son español ni inglés citan los

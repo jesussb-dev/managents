@@ -139,10 +139,10 @@ verbraucht keine Tokens. Die Sitzungen und Agenten, die du öffnest, schon.
 
 Ein autonomer Agent übernimmt eine Aufgabe und arbeitet daran, ohne dass du dabei bist.
 
-![Einen Agenten auf eine Aufgabe ansetzen, sein Protokoll verfolgen, seinen Bericht lesen und behalten](docs/imagenes/en/agente.webp)
+![Einen Agenten auf eine Aufgabe ansetzen, sein Protokoll verfolgen, seinen Bericht lesen, seine Änderungen ansehen und freigeben](docs/imagenes/en/agente.webp)
 
-*Einen Agenten starten, sein Protokoll verfolgen, den Bericht lesen und behalten. Das Modell ist simuliert;
-den Bericht schreibt ManAgents.*
+*Einen Agenten starten, sein Protokoll verfolgen, den Bericht lesen, seine Änderungen ansehen und freigeben. Das Modell und
+GitHub sind simuliert; den Bericht schreibt ManAgents.*
 
 So geht es:
 

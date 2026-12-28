@@ -105,6 +105,16 @@ class Arranque(ConCarpeta):
         self.assertEqual(proceso.wait(20), 0)
         self.assertEqual(self.fichero.read_text(), "")
 
+    def test_para_la_aplicacion_no_imprime_la_llave(self):
+        """Lo que imprime lo guarda la aplicación en un fichero de registro, que un agente puede leer."""
+        proceso = self.arrancar("--escritorio")
+        llave = self.esperar_datos(proceso)["llave"]
+        dicho = proceso.stdout.readline()
+        proceso.send_signal(signal.SIGTERM)
+        resto, errores = proceso.communicate(timeout=20)
+        self.assertIn("ManAgents en marcha, para la aplicación de escritorio.", dicho)
+        self.assertNotIn(llave, dicho + resto + errores)
+
     def test_la_aplicacion_habla_el_mismo_contrato(self):
         suyo = (Path(__file__).parent.parent / "escritorio" / "src" / "encuentro.rs").read_text(encoding="utf-8")
         self.assertIn(f"pub const CONTRATO: u32 = {encuentro.CONTRATO};", suyo)

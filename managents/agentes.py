@@ -15,7 +15,7 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
-from managents import boveda, informe, reglas, servicios, sesiones, vivo
+from managents import aislamiento, boveda, informe, reglas, servicios, sesiones, vivo
 from managents.herramientas.base import FalloDeHerramienta
 from managents.idioma import largo, marca, t
 
@@ -397,8 +397,13 @@ class Agentes:
         fichero = Path(configuracion.cache) / "agente" / f"{proyecto.nombre}-{nombre}.md"
         fichero.parent.mkdir(parents=True, exist_ok=True)
         texto = instrucciones(proyecto, configuracion, tarea, rutas=(afirmaciones, guardado))
+        texto += "\n" + largo("aislamiento-del-agente", agente=Path(configuracion.boveda) / "Agente")
         fichero.write_text(texto, encoding="utf-8")
 
+        try:
+            aislamiento.comprobar(self.ejecutar)
+        except aislamiento.NoSePuede as error:
+            raise Fallo(str(error)) from error
         try:
             controles = reglas.ganchos_del_agente(proyecto, configuracion)
         except reglas.NoSePuede as error:  # sin saber si lleva controles, no se lanza sin ellos
@@ -406,6 +411,7 @@ class Agentes:
         ajustes = fichero.with_suffix(".json")  # uno por agente: dice dónde deja su nombre
         # `--settings` manda sobre los ajustes del proyecto y los de la persona: desde ahí no se apagan sus controles.
         suyos = {"hooks": controles, "disableAllHooks": False} if controles else {"hooks": {}}
+        suyos |= aislamiento.ajustes(proyecto, configuracion, afirmaciones.parent)
         suyos = vivo.con_nombre(suyos, vivo.fichero_de_nombre(afirmaciones))
         ajustes.write_text(json.dumps(suyos, ensure_ascii=False), encoding="utf-8")
         orden = orden_de_lanzamiento(

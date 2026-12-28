@@ -72,7 +72,7 @@ def con_nombre(ajustes, fichero, python=sys.executable):
     return {
         **ajustes,
         "env": {"MANAGENTS_NOMBRE": str(fichero)},
-        "permissions": {"allow": [f"Bash({nombrar} *)"]},
+        "permissions": {**ajustes.get("permissions", {}), "allow": [f"Bash({nombrar} *)"]},
         "hooks": ganchos,
     }
 

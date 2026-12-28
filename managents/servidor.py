@@ -2048,7 +2048,10 @@ def _servir(opciones, configuracion, claude, detectadas, al_salir=None):
         panel.empezar_a_avisar(avisos.Escritorio.del_sistema())
     panel.fusiones.arrancar()  # las que quedaron a medias; después, para que su final se avise
     direccion = f"http://127.0.0.1:{servidor.server_address[1]}/#t={token}"
-    print(t("ManAgents en marcha. Ábrelo con este enlace (vale hasta que lo pares con Ctrl+C):\n\n  {direccion}\n", direccion=direccion), flush=True)
+    if opciones.escritorio:  # lo que se imprime acaba en un fichero de registro: la llave, solo en el que lee la aplicación
+        print(t("ManAgents en marcha, para la aplicación de escritorio."), flush=True)
+    else:
+        print(t("ManAgents en marcha. Ábrelo con este enlace (vale hasta que lo pares con Ctrl+C):\n\n  {direccion}\n", direccion=direccion), flush=True)
     if not (opciones.no_abrir or opciones.escritorio):
         webbrowser.open(direccion)
     try:

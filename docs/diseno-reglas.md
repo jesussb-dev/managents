@@ -118,6 +118,29 @@ Por qué no se vio antes: se daba por hecho que los ganchos cargados al empezar 
 en marcha. Las pruebas de «cambiar los controles» usaban siempre la ruta entera, así que tampoco vieron que solo la puerta de
 fusión seguía los `cd`.
 
+### El agente autónomo, aislado
+
+El guardián reconoce la orden que tocaría un control; no ve lo que hace un guion por dentro. Por eso el agente autónomo de Claude
+Code lleva además un límite que no depende de reconocer nada (`managents/aislamiento.py`), tenga reglas su proyecto o no:
+
+- **Sus órdenes, aisladas por el sistema.** Es el «sandbox» de Claude Code, que en Linux usa bubblewrap: cada orden, con todo lo que
+  lance, ve el disco en solo lectura salvo su worktree, la bóveda, `/tmp` y las cachés. Dentro de eso siguen en solo lectura
+  `Agente/`, el `.git` de la bóveda y la caché de ManAgents, que guarda los ajustes con los que se abren las sesiones. Claude Code
+  protege por su cuenta `.git/config`, `.git/hooks` y los ajustes de `.claude`.
+- **Edit y Write, por ruta.** Corren fuera del aislamiento: llevan reglas `deny` de permisos sobre las mismas rutas, que aplica
+  Claude Code y no el modelo.
+- **Sin puerta de atrás.** No puede repetir una orden sin aislar (`allowUnsandboxedCommands: false`), hablar con systemd ni con docker,
+  lanzar otra sesión en segundo plano, leer la llave del panel ni llegar a él por `localhost`.
+- **Si no se puede aislar, no se lanza.** Se prueba antes a crear el aislamiento de verdad, porque hay sistemas con bubblewrap
+  instalado que no se lo permiten (Ubuntu, con AppArmor), y el error dice qué falta.
+
+A cambio, dentro no funcionan `docker`, `gh` ni las bases de datos de este equipo; y `git add -A` falla, porque el aislamiento tapa con
+dispositivos rutas como `.bashrc` o `.mcp.json`, que git no sabe añadir. Las instrucciones del agente se lo cuentan. Las sesiones con
+la persona delante no se aíslan: ahí harían falta `docker` y `gh`.
+
+Ensayado (2026-12-28, 2.1.358, con agentes reales): con escribir, borrar o mover los controles desde un guion, y con
+Edit y Write sin guardián, no cambia ninguno; sin aislar, el mismo guion los cambia todos. Sigue igual tras pararlo y adjuntarlo.
+
 ## D: ganchos de git
 
 Se instalan en la configuración local del repo (`hook.managents.command` y `hook.managents.event`), no
@@ -195,10 +218,13 @@ terminal, donde B se los rechaza al agente. La ventana da las órdenes de desact
 
 ## Lo que no garantiza
 
-- El agente usa la misma cuenta del sistema y de GitHub que la persona. B vigila los caminos conocidos
+- En una sesión con la persona, el agente usa su misma cuenta del sistema y de GitHub. B vigila los caminos conocidos
   para apagar los controles, no todos los posibles: un guion que quitara a la vez los de git y los de Claude Code pasaría por la
-  persona, y uno que cambiara el propio guardián, también. Cerrarlo del todo pide otro usuario del sistema y un
-  token sin permisos de administración, que queda fuera de este diseño.
+  persona, y uno que cambiara el propio guardián, también. Al agente autónomo de Claude Code eso se lo impide [el
+  aislamiento](#el-agente-autónomo-aislado).
+- El aislamiento no es una frontera de seguridad, y Claude Code lo avisa. Protege los ficheros de los controles, no lo que se le diga a
+  git en una orden: un guion con `git -c hook.managents.enabled=false commit` se salta D. Los servidores MCP y los ganchos que
+  tenga puestos la persona corren fuera. Y lo que el agente deja escrito en su rama se ejecuta sin aislar cuando alguien lo ejecuta.
 - Por lo mismo, no se puede asegurar que «Aprobar y fusionar» lo haya pulsado la persona: un agente que consiguiera la
   llave del panel podría pedirlo. Las pruebas se le exigirían igual.
 - Un patrón ve la forma que busca, no la intención: el mismo error escrito de otro modo pasa.

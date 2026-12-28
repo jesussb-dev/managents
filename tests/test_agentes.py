@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from datetime import datetime
@@ -52,6 +53,9 @@ class Base(unittest.TestCase):
             boveda=raiz / "Boveda", proyectos=raiz / "Projects", sesiones=raiz / "sesiones", cache=raiz / "cache",
             datos=raiz / "datos",
         )
+        sesion = mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": str(raiz)})
+        sesion.start()
+        self.addCleanup(sesion.stop)
         self.proyecto = config.Proyecto("Demo", self.repo, self.notas, {}, True)
         (self.tarea,) = boveda.leer_tareas(boveda.leer(self.notas / "Tareas.md"))
         self.maquina = Maquina()
@@ -532,7 +536,7 @@ class Lanzar(Base):
         ajustes = json.loads(fichero.read_text(encoding="utf-8"))
         nombre = str(vivo.fichero_de_nombre(self.rutas["afirmaciones"]))
         self.assertEqual(ajustes["env"], {"MANAGENTS_NOMBRE": nombre})
-        self.assertEqual(ajustes["permissions"], {"allow": [f"Bash({vivo.orden_de_nombrar()} *)"]})
+        self.assertEqual(ajustes["permissions"]["allow"], [f"Bash({vivo.orden_de_nombrar()} *)"])
         self.assertEqual(set(ajustes["hooks"]), {"SessionStart", "UserPromptSubmit"})
         (grupo,) = ajustes["hooks"]["UserPromptSubmit"]
         self.assertIn("recordar.py", grupo["hooks"][0]["command"])
@@ -545,6 +549,24 @@ class Lanzar(Base):
         self.assertEqual(ganchos["PreToolUse"], controles["PreToolUse"])
         self.assertEqual(ganchos["SessionStart"][:1], controles["SessionStart"])
         self.assertEqual([len(ganchos[suceso]) for suceso in ("SessionStart", "UserPromptSubmit")], [2, 1])
+
+    def test_sus_ordenes_van_aisladas_tenga_reglas_el_proyecto_o_no(self):
+        for controles in (None, reglas.ganchos(self.configuracion, "agente")):
+            with self.subTest(controles), mock.patch.object(agentes.reglas, "ganchos_del_agente", return_value=controles):
+                ajustes = json.loads(self.ajustes().read_text(encoding="utf-8"))
+                self.assertIs(ajustes["sandbox"]["enabled"], True)
+                self.assertIn(str(Path(self.rutas["afirmaciones"]).parent), ajustes["sandbox"]["filesystem"]["allowWrite"])
+                self.assertIn(f"Edit(/{self.configuracion.boveda / 'Agente'}/**)", ajustes["permissions"]["deny"])
+        orden = self.maquina.lanzadas(["claude", "--bg"])[-1]["orden"]
+        instrucciones = Path(orden[orden.index("--append-system-prompt-file") + 1]).read_text(encoding="utf-8")
+        self.assertIn("## Tus órdenes van aisladas", instrucciones)
+        self.assertIn(str(self.configuracion.boveda / "Agente"), instrucciones)
+
+    def test_si_no_se_puede_aislar_no_se_lanza(self):
+        self.maquina.responder(["bwrap"], FileNotFoundError(2, "No existe"))
+        with self.assertRaisesRegex(agentes.Fallo, "falta «bwrap»: instala el paquete bubblewrap"):
+            self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
+        self.assertEqual(self.maquina.lanzadas(["claude", "--bg"]), [])
 
     def test_el_tope_es_el_de_la_configuracion(self):
         self.configuracion.tope_agente = 5

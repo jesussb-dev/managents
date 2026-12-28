@@ -178,8 +178,9 @@ El **informe** no es lo que cuenta el agente, sino lo que ManAgents comprueba en
 que ejecutó y cuáles fallaron, commits, ficheros, duración y coste. Cada afirmación del agente sale marcada
 según se haya encontrado o no su prueba. Con «Conservar» lo guardas en la bóveda.
 
-Estos límites evitan descuidos, pero no son un entorno aislado: el agente ejecuta órdenes en tu equipo
-con tu usuario. Con OpenCode, además, systemd deja en solo lectura el disco que no necesita.
+Las **órdenes del agente van aisladas**: solo pueden escribir en su worktree, la bóveda, `/tmp` y las cachés. Con
+Claude Code tampoco llegan a las reglas que lo vigilan; a cambio, dentro no funcionan `docker` ni `gh`, y si tu sistema no
+puede aislarlo no se lanza. Evita descuidos, pero no es una frontera de seguridad: el agente sigue usando tu usuario.
 
 ## Reglas que se cumplen
 
@@ -295,6 +296,7 @@ funcionar.
 | git | Para los agentes | Sus worktrees y ramas; también lo usa `/bitacora` |
 | `gh` (GitHub CLI), con tu cuenta | Opcional | Abrir y fusionar la PR de un agente, y exigir las pruebas en verde con la puerta local |
 | systemd de usuario | Para agentes y servicios de tipo `proceso` | El tope de tiempo y los procesos en segundo plano |
+| `bubblewrap` y `socat` | Para los agentes de Claude Code | Aislar sus órdenes. En Ubuntu puede hacer falta además [permitirlo en AppArmor](https://code.claude.com/docs/en/sandbox-troubleshooting#apparmor-restriction-stops-bubblewrap) |
 | Docker con Compose v2 | Opcional | Los servicios de tipo `compose` |
 | Konsole u otra terminal | Opcional | Abrir sesiones y agentes fuera de ManAgents. Konsole es la de por defecto; se cambia con `terminal` en la configuración |
 | `notify-send` (libnotify) | Opcional | Los avisos de escritorio |

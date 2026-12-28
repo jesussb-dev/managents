@@ -372,8 +372,10 @@ y «Volver a intentarlo» sigue con la misma PR sin aprobarla de nuevo.
 - **Sin CI.** Si la rama no trae flujos y tras 3 minutos no sale ninguna comprobación, se fusiona; la confirmación lo avisa.
   Si los trae y no corre ninguno, se para.
 - **Sin GitHub.** Se mezcla en la carpeta del proyecto, solo si está en `main` o `master` y sin cambios; si hay conflictos, se
-  deja como estaba. Tiene que constar que no hay `origin` o que es de otro servidor: un alias de SSH se resuelve con
-  `ssh -G`, y si no se puede saber adónde va, no se fusiona.
+  deja como estaba. Tiene que constar que ningún remoto va a GitHub, se llame como se llame, o que `origin` es de otro
+  servidor: un alias de SSH se resuelve con `ssh -G`, y si no se puede saber adónde va, no se fusiona.
+- **Por qué remoto.** `origin` si va a GitHub; si no, el elegido con `gh repo set-default`, o el único que haya de GitHub
+  cuando no hay `origin`. Con varios repos y ninguno elegido, no se fusiona y se pide elegir.
 - **Lo que tarda.** El estado se guarda en `fusiones/`, en la carpeta de datos: con ManAgents cerrado no avanza, y al
   abrirlo sigue por donde iba. Un corte de red se reintenta sin avisar. A la hora sin acabar, se para y se dice.
 - **Al fusionarse.** Hace `git fetch`, conserva el informe y marca la tarea, y solo entonces se da por fusionado: la web y la

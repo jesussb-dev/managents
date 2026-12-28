@@ -2696,6 +2696,24 @@ class Agentes(ConServidor):
                 self.assertIsNone(self.panel.fusiones.leer(self.CORTO))
         self.assertEqual(self.git("rev-parse", "HEAD"), antes)
 
+    def test_con_otro_nombre_de_remoto_se_aprueba_por_el(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        self.git("remote", "add", "github", "https://github.com/yo/demo.git")
+        de_antes = self.panel.operador.ejecutar
+
+        def ejecutar(orden, **mas):
+            if orden[0] != "gh":
+                return de_antes(orden, **mas)
+            dicho = {"defaultBranchRef": {"name": "main"}} if orden[1] == "repo" else [{"type": "required_status_checks"}] if "/rules/" in orden[2] else {}
+            return servicios.Resultado(0, json.dumps(dicho), "")
+
+        self.panel.operador.ejecutar = ejecutar
+        self.assertTrue(self.cambios()[1]["aprobar"]["github"])
+        self.assertEqual(self.aprobar(punta)[0], 200)
+        estado = self.panel.fusiones.leer(self.CORTO)
+        self.assertEqual((estado["caso"], estado["remoto"], estado["repo"]), (puerta.SERVIDOR, "github", "yo/demo"))
+
     def test_borrar_el_agente_olvida_su_fusion(self):
         _, punta = self.con_rama()
         self.con_git_de_verdad()

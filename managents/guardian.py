@@ -704,9 +704,11 @@ def rama_ya_fusionada(orden, carpeta):
         return hecho.returncode, hecho.stdout, hecho.stderr
 
     try:
-        if not rama or repo_de_origin(ejecutar) is None:
+        if not rama or remoto_de_github(ejecutar) is None:
             return False
-    except OrigenDesconocido:
+    except VariosEnGitHub:
+        pass  # `gh` busca la PR en el que usaría él
+    except RemotoDesconocido:
         return True
     estado = _ejecutar(["gh", "pr", "view", rama, "--json", "state", "--jq", ".state"], base)
     if estado.returncode != 0:
@@ -931,8 +933,12 @@ def repo_de(texto):
     return (hallado[1] if hallado else "/".join(texto.split("/")[-2:])).lower().removesuffix(".git")
 
 
-class OrigenDesconocido(Exception):
-    """No se ha podido saber a qué servidor va `origin`. No es lo mismo que no estar en GitHub."""
+class RemotoDesconocido(Exception):
+    """No se ha podido saber si el proyecto está en GitHub. No es lo mismo que no estar."""
+
+
+class VariosEnGitHub(RemotoDesconocido):
+    """Está en GitHub, pero en varios repos y nada dice cuál es el del proyecto."""
 
 
 def _por_ssh(url):
@@ -944,45 +950,87 @@ def _por_ssh(url):
     return corta and (corta[1], corta[2])
 
 
-def repo_de_origin(ejecutar):
-    """`dueño/repo` de GitHub al que va `origin`, o None si consta que no hay o que es de otro servidor.
+def _pedir(ejecutar, *orden):
+    try:
+        return ejecutar(list(orden))
+    except (OSError, subprocess.SubprocessError) as error:
+        raise RemotoDesconocido(f"{orden[0]}: {error}") from error
+
+
+def _de_config(ejecutar, *que):
+    codigo, dicho, error = _pedir(ejecutar, "git", "config", *que)
+    if codigo not in (0, 1):  # con 1, git dice que no está puesto
+        raise RemotoDesconocido(error.strip() or f"git config: {codigo}")
+    return dicho.strip()
+
+
+def _repo_del_remoto(ejecutar, nombre):
+    """`dueño/repo` de GitHub al que va ese remoto, o None si consta que es de otro servidor.
 
     El servidor de una dirección SSH puede ser un alias de la configuración de la persona, así que se le pregunta a
-    `ssh`, que es quien lo resuelve al subir. Lo que no se puede saber es `OrigenDesconocido`, nunca None: con None se
-    fusiona sin PR ni CI. `ejecutar` recibe la orden y devuelve (código, salida, error)."""
-    def pedir(*orden):
-        try:
-            return ejecutar(list(orden))
-        except (OSError, subprocess.SubprocessError) as error:
-            raise OrigenDesconocido(f"{orden[0]}: {error}") from error
-
-    codigo, url, error = pedir("git", "remote", "get-url", "origin")
-    if codigo == 2:  # lo que da git si no hay ninguno con ese nombre
-        return None
+    `ssh`, que es quien lo resuelve al subir."""
+    codigo, url, error = _pedir(ejecutar, "git", "remote", "get-url", nombre)
     url = url.strip()
     if codigo != 0 or not url:
-        raise OrigenDesconocido(error.strip() or f"git remote: {codigo}")
+        raise RemotoDesconocido(error.strip() or f"git remote get-url {nombre}: {codigo}")
     if "github.com" not in url.lower():
         destino = _por_ssh(url)
         if destino is None:
             return None
         servidor, ruta = destino
-        codigo, dicho, error = pedir("ssh", "-G", "--", servidor)
+        codigo, dicho, error = _pedir(ejecutar, "ssh", "-G", "--", servidor)
         real = re.search(r"(?m)^hostname (\S+)$", dicho)
         if codigo != 0 or not real:
-            raise OrigenDesconocido(error.strip() or f"ssh -G {servidor}: {codigo}")
+            raise RemotoDesconocido(error.strip() or f"ssh -G {servidor}: {codigo}")
         if not re.search(r"(^|\.)github\.com$", real[1].lower()):
             # Con otra orden de SSH, el alias puede estar en otra configuración. No se ejecuta para verlo: la del
             # proyecto la puede haber escrito un agente.
-            otra = os.environ.get("GIT_SSH_COMMAND") or os.environ.get("GIT_SSH") or pedir("git", "config", "--get", "core.sshCommand")[1].strip()
+            otra = os.environ.get("GIT_SSH_COMMAND") or os.environ.get("GIT_SSH") or _de_config(ejecutar, "--get", "core.sshCommand")
             if otra and "." not in real[1]:
-                raise OrigenDesconocido(f"{servidor}: core.sshCommand / GIT_SSH")
+                raise RemotoDesconocido(f"{servidor}: core.sshCommand / GIT_SSH")
             return None
         url = f"github.com/{ruta.lstrip('/')}"
     repo = repo_de(url.lower())
     if repo is None:
-        raise OrigenDesconocido(re.sub(r"//[^/@]*@", "//", url))
+        raise RemotoDesconocido(re.sub(r"//[^/@]*@", "//", url))
     return repo
+
+
+def remoto_de_github(ejecutar):
+    """(nombre, `dueño/repo`) del remoto de GitHub del proyecto, o None si consta que no está allí.
+
+    Es `origin` si va a GitHub. Si no, el que la persona eligió con `gh repo set-default`; y si no hay `origin`, el único
+    que vaya a GitHub. Con un `origin` de otro servidor, los demás pueden ser copias y no cuentan sin esa elección.
+    Lo que no se puede saber es `RemotoDesconocido`, nunca None: con None se fusiona sin PR ni CI. `ejecutar` recibe
+    la orden y devuelve (código, salida, error)."""
+    codigo, dicho, error = _pedir(ejecutar, "git", "remote")
+    if codigo != 0:
+        raise RemotoDesconocido(error.strip() or f"git remote: {codigo}")
+    nombres = dicho.splitlines()
+    if "origin" in nombres:
+        repo = _repo_del_remoto(ejecutar, "origin")
+        if repo:
+            return "origin", repo
+    dicho = _de_config(ejecutar, "--get-regexp", r"^remote\..*\.gh-resolved$")
+    elegidos = [linea.removeprefix("remote.").removesuffix(".gh-resolved base") for linea in dicho.splitlines() if linea.endswith(".gh-resolved base")]
+    hallados, sin_saber = {}, None
+    for nombre in nombres:
+        if nombre == "origin" or "origin" in nombres and nombre not in elegidos:
+            continue
+        try:
+            repo = _repo_del_remoto(ejecutar, nombre)
+        except RemotoDesconocido as error:
+            sin_saber = sin_saber or error
+            continue
+        if repo:
+            hallados[nombre] = repo
+    if len(set(hallados.values())) > 1:
+        hallados = {nombre: repo for nombre, repo in hallados.items() if nombre in elegidos} or hallados
+    if len(set(hallados.values())) > 1:
+        raise VariosEnGitHub(", ".join(hallados))
+    if not hallados and sin_saber:
+        raise sin_saber
+    return next(iter(hallados.items()), None)
 
 
 class Puerta:

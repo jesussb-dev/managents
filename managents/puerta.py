@@ -24,8 +24,8 @@ class NoContesta(Exception):
 
 
 class Situacion:
-    def __init__(self, caso, repo="", principal="", motivo=""):
-        self.caso, self.repo, self.principal, self.motivo = caso, repo, principal, motivo
+    def __init__(self, caso, repo="", principal="", motivo="", remoto="origin"):
+        self.caso, self.repo, self.principal, self.motivo, self.remoto = caso, repo, principal, motivo, remoto
 
 
 def _consultar(ejecutar, ruta, *orden):
@@ -44,25 +44,28 @@ def _consultar(ejecutar, ruta, *orden):
         raise NoContesta(str(error)) from error
 
 
-def repo_de_origin(ruta, ejecutar=servicios.ejecutar):
-    """El repo de GitHub del proyecto, o None si consta que no está allí. Si no se puede saber, `NoContesta`."""
+def remoto_de_github(ruta, ejecutar=servicios.ejecutar):
+    """(nombre, repo) del remoto de GitHub del proyecto, o None si consta que no está allí. Si no se puede saber, `NoContesta`."""
     def pedir(orden):
         hecho = ejecutar(orden, directorio=ruta)
         return hecho.codigo, hecho.salida, hecho.error
 
     try:
-        return guardian.repo_de_origin(pedir)
-    except guardian.OrigenDesconocido as error:
-        raise NoContesta(t("no se sabe a qué servidor va «origin»: {motivo}", motivo=error)) from error
+        return guardian.remoto_de_github(pedir)
+    except guardian.VariosEnGitHub as error:
+        raise NoContesta(t("hay varios remotos de GitHub ({cuales}) y no se sabe cuál es el del proyecto: llama «origin» al suyo o elígelo con «gh repo set-default»", cuales=error)) from error
+    except guardian.RemotoDesconocido as error:
+        raise NoContesta(t("no se sabe si el proyecto está en GitHub: {motivo}", motivo=error)) from error
 
 
 def situacion(ruta, ejecutar=servicios.ejecutar):
     """Quién exige las pruebas al fusionar en este proyecto, preguntándoselo a GitHub."""
     repo = ""
     try:
-        repo = repo_de_origin(ruta, ejecutar)
-        if repo is None:
+        suyo = remoto_de_github(ruta, ejecutar)
+        if suyo is None:
             return Situacion(SIN_GITHUB)
+        remoto, repo = suyo
         datos = _consultar(ejecutar, ruta, "repo", "view", repo, "--json", "defaultBranchRef") or {}
         principal = (datos.get("defaultBranchRef") or {}).get("name")
         if not principal:
@@ -71,14 +74,14 @@ def situacion(ruta, ejecutar=servicios.ejecutar):
         clasica = (_consultar(ejecutar, ruta, "api", f"repos/{repo}/branches/{rama}") or {}).get("protection") or {}
         exigidas = clasica.get("required_status_checks") or {}
         if clasica.get("enabled") and exigidas.get("contexts") and exigidas.get("enforcement_level") == "everyone":
-            return Situacion(SERVIDOR, repo, principal)
+            return Situacion(SERVIDOR, repo, principal, remoto=remoto)
         normas = _consultar(ejecutar, ruta, "api", f"repos/{repo}/rules/branches/{rama}")
     except NoContesta as error:
         return Situacion(NO_SE_SABE, repo, motivo=str(error))
     if normas is None:
-        return Situacion(LOCAL, repo, principal)
+        return Situacion(LOCAL, repo, principal, remoto=remoto)
     exige = any(norma.get("type") == "required_status_checks" for norma in normas)
-    return Situacion(SERVIDOR if exige else DISPONIBLE, repo, principal)
+    return Situacion(SERVIDOR if exige else DISPONIBLE, repo, principal, remoto=remoto)
 
 
 def _limpio_en(ruta):

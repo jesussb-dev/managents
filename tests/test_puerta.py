@@ -245,6 +245,73 @@ class LaSituacion(ConGitHub):
         self.controles.ejecutar = self.ejecutar
         self.assertEqual(self.en("https://github.com/yo")[0], puerta.NO_SE_SABE, "es GitHub, y no se sabe qué repo")
 
+    def remotos(self, **urls):
+        """Deja esos remotos y dice (caso, remoto, repo)."""
+        for nombre in self.git("remote").split():
+            self.git("remote", "remove", nombre)
+        for nombre, url in urls.items():
+            self.git("remote", "add", nombre, url)
+        return self.que_remoto()
+
+    def que_remoto(self):
+        ahora = self.controles.situacion()
+        return ahora.caso, ahora.remoto, ahora.repo
+
+    def test_el_remoto_de_github_vale_se_llame_como_se_llame(self):
+        self.alias()
+        demo, otro, casa = "https://github.com/yo/demo.git", "https://github.com/otra/demo.git", "https://gitlab.com/yo/demo.git"
+        for urls, remoto in (
+            ({"github": demo}, "github"), ({"mio.de-casa": "git@trabajo:yo/demo.git"}, "mio.de-casa"),
+            ({"casa": casa, "github": demo}, "github"), ({"github": demo, "por_ssh": "git@github.com:yo/demo.git"}, "github"),
+            ({"arriba": otro, "origin": demo}, "origin"),
+        ):
+            with self.subTest(urls):
+                self.assertEqual(self.remotos(**urls), (puerta.LOCAL, remoto, REPO))
+        for self.rama, self.normas, caso in ((SIN_PROTEGER, [], puerta.DISPONIBLE), (PROTEGIDA, [], puerta.SERVIDOR), (
+                SIN_PROTEGER, [{"type": "required_status_checks"}], puerta.SERVIDOR)):
+            with self.subTest(caso):
+                self.assertEqual(self.remotos(github=demo), (caso, "github", REPO))
+
+    def test_sin_ninguno_de_github_o_con_un_origin_de_otro_servidor_no_es_github(self):
+        demo, casa = "https://github.com/yo/demo.git", "https://gitlab.com/yo/demo.git"
+        for urls in ({}, {"casa": casa}, {"origin": casa, "copia": demo}):
+            with self.subTest(urls):
+                self.assertEqual(self.remotos(**urls)[0], puerta.SIN_GITHUB)
+        self.git("config", "remote.copia.gh-resolved", "base")  # lo que escribe `gh repo set-default`
+        self.assertEqual(self.que_remoto(), (puerta.LOCAL, "copia", REPO))
+
+    def test_con_varios_repos_de_github_y_ninguno_elegido_no_se_adivina(self):
+        self.assertEqual(self.remotos(uno="https://github.com/yo/demo.git", dos="https://github.com/otra/demo.git")[0], puerta.NO_SE_SABE)
+        motivo = self.controles.situacion().motivo
+        self.assertTrue("dos, uno" in motivo and "gh repo set-default" in motivo, motivo)
+        self.git("config", "remote.uno.gh-resolved", "base")
+        self.assertEqual(self.que_remoto(), (puerta.LOCAL, "uno", REPO))
+        self.git("config", "remote.dos.gh-resolved", "base")
+        self.assertEqual(self.que_remoto()[0], puerta.NO_SE_SABE, "`gh` deja elegidos los dos")
+
+    def test_si_de_uno_no_se_sabe_vale_el_que_si_y_si_no_hay_no_se_sabe(self):
+        self.alias("exit 255")
+        self.assertEqual(self.remotos(raro="git@trabajo:yo/x.git", suyo="https://github.com/yo/demo.git"), (puerta.LOCAL, "suyo", REPO))
+        self.assertEqual(self.remotos(casa="https://gitlab.com/yo/demo.git", raro="git@trabajo:yo/x.git")[0], puerta.NO_SE_SABE)
+
+    def test_si_git_no_dice_su_configuracion_no_se_sabe(self):
+        self.alias()
+        for url, clave in (("https://gitlab.com/yo/demo.git", "gh-resolved"), ("git@casa:yo/demo.git", "sshCommand")):
+            with self.subTest(clave):
+                self.controles.ejecutar = self.ejecutar
+                self.assertEqual(self.remotos(origin=url)[0], puerta.SIN_GITHUB)
+                self.controles.ejecutar = lambda orden, clave=clave, **mas: (
+                    servicios.Resultado(None, "", "") if clave in orden[-1] else self.ejecutar(orden, **mas))
+                self.assertEqual(self.que_remoto()[0], puerta.NO_SE_SABE)
+
+    def test_un_remoto_que_git_tomaria_por_una_opcion_no_vale(self):
+        self.remotos()
+        for nombre in ("--upload-pack=x", "--push", "-q"):
+            with self.subTest(nombre):
+                self.git("config", f"remote.{nombre}.url", "https://github.com/yo/demo.git")
+                self.assertEqual(self.que_remoto()[0], puerta.NO_SE_SABE)
+                self.git("config", "--remove-section", f"remote.{nombre}")
+
     def test_sin_ssh_instalado_tampoco_se_sabe(self):
         self.git("remote", "set-url", "origin", "git@trabajo:yo/demo.git")
 

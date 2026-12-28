@@ -1507,7 +1507,7 @@ class Panel:
             return None
         motivo = self._por_que_no_se_aprueba(agente, rama)
         try:
-            en_github = puerta.repo_de_origin(proyecto.ruta, self.operador.ejecutar) is not None
+            en_github = puerta.remoto_de_github(proyecto.ruta, self.operador.ejecutar) is not None
         except puerta.NoContesta:
             en_github = True  # no se promete una mezcla local: al aprobar se vuelve a mirar y se dice por qué no se puede
         return {

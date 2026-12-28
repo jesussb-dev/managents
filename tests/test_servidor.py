@@ -2243,6 +2243,15 @@ class Agentes(ConServidor):
         self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})
         self.assertIn("parado_a_mano", self.apunte())
 
+    def test_si_la_parada_no_se_puede_apuntar_se_dice_y_el_agente_queda_parado(self):
+        with mock.patch.object(informe, "anotar_parada", side_effect=OSError("disco lleno")), mock.patch("sys.stderr", io.StringIO()) as dicho:
+            estado, datos = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})
+        self.assertEqual(estado, 200)
+        self.assertIn("agentes", datos)
+        self.assertEqual(len(self.maquina.lanzadas(["claude", "stop"])), 1)
+        self.assertIn("disco lleno", dicho.getvalue())
+        self.assertNotIn("Traceback", dicho.getvalue())
+
     def test_un_agente_que_acaba_deja_un_borrador_fuera_de_la_boveda_con_sus_afirmaciones_cotejadas(self):
         self.lanzar()
         escribe = [

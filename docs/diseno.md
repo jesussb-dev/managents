@@ -188,7 +188,7 @@ los avisos.
 - **Es de la conversación, no de la pestaña.** Se guarda en `nombres.json` por el identificador de la sesión, así que sigue
   ahí al cerrarla y reanudar. No se escribe en los registros de las herramientas, que no son de ManAgents.
 - **No se pierde ninguno al poner otro.** Cada cambio relee el fichero y lo escribe con el turno de su carpeta cogido
-  (`boveda.en_exclusiva`), que vale también entre dos ManAgents abiertos. Si no se puede leer, no se escribe y se dice; si está
+  (`boveda.cambiar_json`), que vale también entre dos ManAgents abiertos. Si no se puede leer, no se escribe y se dice; si está
   roto, se aparta entero (`.roto`) antes de empezar otro. Lo mismo con `nombres-propuestos.json`.
 - **Con `/clear` y `/new` se hereda:** la conversación es otra, pero quien le puso nombre sigue con lo mismo. Sin nombre
   puesto, la pestaña deja el título de la conversación anterior y queda como una nueva, `<Proyecto> · <fecha>`.
@@ -289,6 +289,9 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
 - **Bitácora.** La entrada la escribe ManAgents, con lo que el agente deja en `hecho` y `pregunta` junto a sus
   afirmaciones: varios agentes a la vez se la pisaban al reescribir el fichero. Se apunta una vez, cuando el
   panel ve que ha acabado; con el panel cerrado, al volver a abrir el proyecto.
+- **Su apunte** (`agentes/<id>.json`, en los datos). Lo escriben el lanzamiento, la parada desde el panel y la entrada de la
+  bitácora, en cualquier orden y quizá desde dos ManAgents: cada uno añade lo suyo sobre lo que haya en el disco, con
+  `boveda.cambiar_json`, como los nombres de las sesiones.
 - **Tope de tiempo.** 30 minutos por defecto (`tope_agente`). Lo vigila systemd, así que se cumple
   aunque el panel esté cerrado. Si no se puede poner el tope, aunque sea porque systemd falta o no contesta, el agente se
   para; y si no se deja, el error dice que sigue trabajando y con qué orden pararlo.

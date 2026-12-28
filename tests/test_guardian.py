@@ -720,6 +720,8 @@ class LasComprobaciones(ConSkills):
     def test_subir_a_la_rama_de_una_pr_fusionada(self):
         def respuestas(codigo, salida, error="", remoto="git@github.com:yo/r.git", nombres="origin"):
             def ejecutar(orden, carpeta):
+                if orden[:2] == ["gh", "auth"]:
+                    return subprocess.CompletedProcess(orden, 0 if orden[-1] == "ghe.empresa.test" else 1, "", "")
                 if orden[0] == "gh":
                     return subprocess.CompletedProcess(orden, codigo, salida, error)
                 if orden[0] == "ssh":
@@ -738,6 +740,7 @@ class LasComprobaciones(ConSkills):
             (respuestas(1, "", "HTTP 401", remoto="git@gitlab.com:yo/r.git"), False),
             (respuestas(0, "MERGED\n", remoto="git@trabajo:yo/r.git"), True), (respuestas(0, "OPEN\n", remoto="git@trabajo:yo/r.git"), False),
             (respuestas(0, "OPEN\n", remoto="git@roto:yo/r.git"), True),
+            (respuestas(0, "MERGED\n", remoto="https://ghe.empresa.test/yo/r.git"), True), (respuestas(1, "", "HTTP 401", remoto="https://git.casa.test/yo/r.git"), False),
             (respuestas(0, "MERGED\n", nombres="github"), True), (respuestas(0, "OPEN\n", nombres="uno\ndos"), False),
             (respuestas(0, "MERGED\n", nombres="uno\ndos"), True), (respuestas(0, "MERGED\n", nombres=""), False),
         ):

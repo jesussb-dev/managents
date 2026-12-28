@@ -2751,6 +2751,33 @@ class Agentes(ConServidor):
                 self.assertIsNone(self.panel.fusiones.leer(self.CORTO))
         self.assertEqual(self.git("rev-parse", "HEAD"), antes)
 
+    def test_en_un_enterprise_ni_se_ofrece_ni_se_hace_la_mezcla_local(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        self.git("remote", "add", "origin", "https://ghe.empresa.test/yo/demo.git")
+        de_antes, antes, cuenta = self.panel.operador.ejecutar, self.git("rev-parse", "HEAD"), 1
+
+        def ejecutar(orden, **mas):
+            if "gh" not in orden[:4]:
+                return de_antes(orden, **mas)
+            if "auth" in orden:
+                return servicios.Resultado(cuenta, "", "")
+            dicho = {"defaultBranchRef": {"name": "main"}} if orden[1] == "repo" else [{"type": "required_status_checks"}] if "/rules/" in orden[2] else {}
+            return servicios.Resultado(0, json.dumps(dicho), "")
+
+        self.panel.operador.ejecutar = ejecutar
+        with mock.patch.object(puerta, "_abrir", return_value={"X-GitHub-Enterprise-Version": "3.22.0"}):
+            self.assertTrue(self.cambios()[1]["aprobar"]["github"])
+            estado, datos = self.aprobar(punta)
+        self.assertEqual((estado, "gh auth login --hostname ghe.empresa.test" in datos["error"]), (409, True), datos)
+        self.assertIsNone(self.panel.fusiones.leer(self.CORTO))
+        cuenta = 0
+        self.assertTrue(self.cambios()[1]["aprobar"]["github"])
+        self.assertEqual(self.aprobar(punta)[0], 200)
+        estado = self.panel.fusiones.leer(self.CORTO)
+        self.assertEqual((estado["caso"], estado["repo"]), (puerta.SERVIDOR, "ghe.empresa.test/yo/demo"))
+        self.assertEqual(self.git("rev-parse", "HEAD"), antes)
+
     def test_con_otro_nombre_de_remoto_se_aprueba_por_el(self):
         _, punta = self.con_rama()
         self.con_git_de_verdad()

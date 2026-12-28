@@ -7,8 +7,12 @@ ejecutan las pruebas que valen como pase local.
 Es local: no cubre un clic en la web ni lo que se haga desde otro equipo.
 """
 
+import http.client
 import json
+import ssl
 import subprocess
+import urllib.error
+import urllib.request
 from pathlib import Path
 from urllib.parse import quote
 
@@ -17,6 +21,7 @@ from managents.idioma import t
 
 SIN_GITHUB, SERVIDOR, DISPONIBLE, LOCAL, NO_SE_SABE = "sin_github", "servidor", "disponible", "local", "no_se_sabe"
 ESPERA = 20  # segundos para cada consulta a GitHub
+DEL_SERVIDOR = 5  # segundos para que un servidor diga qué es
 
 
 class NoContesta(Exception):
@@ -44,6 +49,39 @@ def _consultar(ejecutar, ruta, *orden):
         raise NoContesta(str(error)) from error
 
 
+class _SinSeguir(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *_, **__):
+        return None
+
+
+def _abrir(url):
+    """Las cabeceras de lo que conteste, sea lo que sea."""
+    # Sin mirar el certificado, que en una empresa suele ser propio: no se le manda nada, solo se ve qué servidor es.
+    contexto = ssl.create_default_context()
+    contexto.check_hostname, contexto.verify_mode = False, ssl.CERT_NONE
+    abridor = urllib.request.build_opener(_SinSeguir, urllib.request.HTTPSHandler(context=contexto))
+    try:
+        with abridor.open(urllib.request.Request(url, headers={"User-Agent": "managents"}), timeout=DEL_SERVIDOR) as respuesta:
+            return respuesta.headers
+    except urllib.error.HTTPError as error:
+        with error:
+            return error.headers
+
+
+def que_no_sea_enterprise(servidor):
+    """`RemotoDesconocido` si ese servidor, en el que `gh` no tiene cuenta, es un GitHub Enterprise o no se puede saber.
+    Se lo pregunta a él: en su API, GitHub contesta con cabeceras `X-GitHub-…`, también cuando rechaza."""
+    try:
+        cabeceras = _abrir(f"https://{servidor}/api/v3/meta")
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        motivo = getattr(error, "reason", None) or error
+        if isinstance(motivo, ConnectionRefusedError):  # está y no tiene web: no es GitHub
+            return
+        raise guardian.RemotoDesconocido(t("{servidor} no contesta y podría ser un GitHub Enterprise ({motivo})", servidor=servidor, motivo=motivo)) from error
+    if any(nombre.lower().startswith("x-github-") for nombre in cabeceras):
+        raise guardian.RemotoDesconocido(t("{servidor} es un GitHub Enterprise y «gh» no tiene cuenta en él: gh auth login --hostname {servidor}", servidor=servidor))
+
+
 def remoto_de_github(ruta, ejecutar=servicios.ejecutar):
     """(nombre, repo) del remoto de GitHub del proyecto, o None si consta que no está allí. Si no se puede saber, `NoContesta`."""
     def pedir(orden):
@@ -51,7 +89,7 @@ def remoto_de_github(ruta, ejecutar=servicios.ejecutar):
         return hecho.codigo, hecho.salida, hecho.error
 
     try:
-        return guardian.remoto_de_github(pedir)
+        return guardian.remoto_de_github(pedir, que_no_sea_enterprise)
     except guardian.VariosEnGitHub as error:
         raise NoContesta(t("hay varios remotos de GitHub ({cuales}) y no se sabe cuál es el del proyecto: llama «origin» al suyo o elígelo con «gh repo set-default»", cuales=error)) from error
     except guardian.RemotoDesconocido as error:
@@ -66,16 +104,17 @@ def situacion(ruta, ejecutar=servicios.ejecutar):
         if suyo is None:
             return Situacion(SIN_GITHUB)
         remoto, repo = suyo
-        datos = _consultar(ejecutar, ruta, "repo", "view", repo, "--json", "defaultBranchRef") or {}
+        servidor, en_el = guardian.servidor_y_repo(repo)
+        datos = _consultar(ejecutar, ruta, "repo", "view", guardian.para_gh(repo), "--json", "defaultBranchRef") or {}
         principal = (datos.get("defaultBranchRef") or {}).get("name")
         if not principal:
             raise NoContesta(t("el repo aún no tiene rama principal"))
         rama = quote(principal, safe="")
-        clasica = (_consultar(ejecutar, ruta, "api", f"repos/{repo}/branches/{rama}") or {}).get("protection") or {}
+        clasica = (_consultar(ejecutar, ruta, "api", f"repos/{en_el}/branches/{rama}", "--hostname", servidor) or {}).get("protection") or {}
         exigidas = clasica.get("required_status_checks") or {}
         if clasica.get("enabled") and exigidas.get("contexts") and exigidas.get("enforcement_level") == "everyone":
             return Situacion(SERVIDOR, repo, principal, remoto=remoto)
-        normas = _consultar(ejecutar, ruta, "api", f"repos/{repo}/rules/branches/{rama}")
+        normas = _consultar(ejecutar, ruta, "api", f"repos/{en_el}/rules/branches/{rama}", "--hostname", servidor)
     except NoContesta as error:
         return Situacion(NO_SE_SABE, repo, motivo=str(error))
     if normas is None:

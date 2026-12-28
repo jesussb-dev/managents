@@ -230,9 +230,31 @@ class ConGitHub(ConRama):
         self.assertTrue(self.en_main(self.punta))
         self.assertEqual([una["paso"] for una in self.acabadas], ["fusionada"])
         (orden,) = [orden for orden in self.github.ordenes if orden[:2] == ("pr", "merge")]
-        self.assertEqual(orden, ("pr", "merge", "7", "--merge", "--match-head-commit", self.punta, "-R", "yo/demo"))
+        self.assertEqual(orden, ("pr", "merge", "7", "--merge", "--match-head-commit", self.punta, "-R", "github.com/yo/demo"))
         self.assertEqual(self.git("rev-parse", "origin/main"), self.github.git("rev-parse", "main"))
         self.assertEqual(self.git("rev-parse", "main"), self.base)  # la carpeta de la persona no se toca
+
+    def test_todo_se_le_pide_al_servidor_del_repo(self):
+        """Sin servidor, `gh` iría a github.com, donde puede haber otro repo que se llame igual."""
+        for repo, servidor in (("ghe.empresa.test/yo/demo", "ghe.empresa.test"), ("yo/demo", "github.com")):
+            with self.subTest(repo):
+                self.setUp()
+                self.fusiones.empezar(AGENTE, "Demo", self.repo, RAMA, self.base, self.punta, puerta.Situacion(self.CASO, repo, "main"))
+                self.github.estado = "BEHIND"  # para que también la ponga al día y mire los commits
+                self.paso()
+                self.github.comprobaciones, self.github.estado = [comprobacion()], "CLEAN"
+                self.paso()
+                self.assertEqual(self.paso()["paso"], "fusionada")
+                ordenes = [orden for orden in self.github.ordenes if orden != ("push",)]
+                for orden in ordenes:
+                    if orden[0] == "api":
+                        self.assertEqual((orden[1].split("/")[:3], orden[2:]), (["repos", "yo", "demo"], ("--hostname", servidor)))
+                    else:
+                        self.assertIn(f"{servidor}/yo/demo", orden)
+                self.assertLessEqual(
+                    {("pr", "list"), ("pr", "create"), ("pr", "view"), ("pr", "update-branch"), ("pr", "merge"), ("run", "list"), ("repo", "view")},
+                    {orden[:2] for orden in ordenes})
+                self.assertIn("api", {orden[0] for orden in ordenes})
 
     def test_sube_y_se_pone_al_dia_por_el_remoto_de_github_aunque_no_sea_origin(self):
         self.git("remote", "rename", "origin", "github")

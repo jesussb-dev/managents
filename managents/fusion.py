@@ -185,7 +185,7 @@ class Fusiones:
         return self._orden(estado, "env", "GIT_TERMINAL_PROMPT=0", "LANGUAGE=", "LC_ALL=C.UTF-8", "git", *orden)
 
     def _gh(self, estado, *orden):
-        return self._orden(estado, "gh", *orden, "-R", estado["repo"])
+        return self._orden(estado, "gh", *orden, "-R", guardian.para_gh(estado["repo"]))
 
     def _json(self, estado, *orden):
         hecho = self._gh(estado, *orden)
@@ -313,7 +313,8 @@ class Fusiones:
         return self._api(estado, f"compare/{commit}...{estado['principal']}").get("status") in ("ahead", "identical")
 
     def _api(self, estado, que):
-        hecho = self._orden(estado, "gh", "api", f"repos/{estado['repo']}/{que}")
+        servidor, repo = guardian.servidor_y_repo(estado["repo"])
+        hecho = self._orden(estado, "gh", "api", f"repos/{repo}/{que}", "--hostname", servidor)
         if hecho.codigo != 0:
             raise NoSePuede(t("GitHub no lo admite: {motivo}", motivo=servicios.motivo(hecho)))
         return json.loads(hecho.salida)
@@ -404,7 +405,7 @@ class Fusiones:
         estado.update(paso=FUSIONANDO, desde=self._reloj(), esperando=[])
 
     def _json_del_repo(self, estado):
-        hecho = self._orden(estado, "gh", "repo", "view", estado["repo"], "--json", "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed")
+        hecho = self._orden(estado, "gh", "repo", "view", guardian.para_gh(estado["repo"]), "--json", "mergeCommitAllowed,squashMergeAllowed,rebaseMergeAllowed")
         admite = json.loads(hecho.salida) if hecho.codigo == 0 else {}
         return [(admite.get("mergeCommitAllowed"), "--merge"), (admite.get("squashMergeAllowed"), "--squash"), (admite.get("rebaseMergeAllowed"), "--rebase")]
 

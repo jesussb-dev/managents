@@ -949,7 +949,9 @@ def _repo_comun(carpeta):
 PUERTA = "hook.managents-puerta"  # su sección en la configuración de git del proyecto
 DE_LA_PUERTA = ("puerta-fusion", "puerta-subida")  # para dar excepciones, como a una regla
 _BUENAS = {"SUCCESS", "NEUTRAL", "SKIPPED"}
-_REPO_EN_URL = re.compile(r"github\.com[^:/]*[:/]+(?:\d+/)?([\w.-]+/[\w.-]+)")
+_GITHUB = re.compile(r"(?:.*\.)?github\.com[^.]*")  # con lo que lleve detrás un alias de SSH: `github.com-trabajo`
+# Los que consta que no son de GitHub, sin preguntarles.
+_OTROS = re.compile(r"(?:.*\.)?(?:gitlab\.com|bitbucket\.org|codeberg\.org|gitea\.com|sr\.ht|dev\.azure\.com|visualstudio\.com|launchpad\.net|sourceforge\.net)")
 # Opciones de `gh pr merge` y de `gh api` que llevan un valor detrás.
 _CON_VALOR = {
     "-A", "--author-email", "-b", "--body", "-F", "--body-file", "-t", "--subject", "--match-head-commit", "-R", "--repo",
@@ -963,12 +965,42 @@ class SinPuerta(Exception):
     """La puerta está puesta en git y falta su fichero: no se sabe qué exige."""
 
 
-def repo_de(texto):
-    """`dueño/repo` de una dirección de GitHub o de lo que admite `gh -R`, en minúsculas; None si no lo es."""
-    hallado = _REPO_EN_URL.search(texto)
-    if not hallado and not re.fullmatch(r"([\w.-]+/)?[\w.-]+/[\w.-]+", texto):
+def repo_de(texto, servidor=""):
+    """El repo de una dirección o de lo que admite `gh -R`, como lo guarda su puerta; None si no lo es. `servidor`, el
+    que vale si el texto no lo dice."""
+    por_ssh = _por_ssh(texto)
+    destino = por_ssh or _por_red(texto)
+    if destino is None:
+        hallado = re.fullmatch(r"(?:([\w.-]+)/)?([\w.-]+/[\w.-]+)", texto)
+        destino = hallado and (hallado[1] or servidor, hallado[2])
+    if not destino:
         return None
-    return (hallado[1] if hallado else "/".join(texto.split("/")[-2:])).lower().removesuffix(".git")
+    servidor = destino[0].rpartition("@")[2]
+    if por_ssh and "." not in servidor:  # un alias de SSH: no dice cuál es
+        servidor = ""
+    return _con_su_servidor(servidor, destino[1])
+
+
+def _con_su_servidor(servidor, ruta):
+    """`dueño/repo` en minúsculas, con su servidor delante si no es github.com: dos servidores pueden tener uno igual.
+    None si la ruta no llega a nombrar un repo."""
+    hallado = re.match(r"([\w.-]+/[\w.-]+?)(?:\.git)?(?:/|$)", ruta.lstrip("/"))
+    if not hallado:
+        return None
+    servidor = servidor.lower()
+    return (hallado[1] if not servidor or _GITHUB.fullmatch(servidor) else f"{servidor}/{hallado[1]}").lower()
+
+
+def servidor_y_repo(repo):
+    """(servidor, `dueño/repo`) de un repo escrito como en `_con_su_servidor`."""
+    *servidor, dueno, nombre = repo.split("/")
+    return "/".join(servidor) or "github.com", f"{dueno}/{nombre}"
+
+
+def para_gh(repo):
+    """El repo como hay que decírselo a `gh -R`, siempre con su servidor. Sin él, `gh` no mira el remoto: va a github.com,
+    a `GH_HOST` o al único en el que tenga cuenta, donde puede haber otro repo que se llame igual."""
+    return "/".join(servidor_y_repo(repo))
 
 
 class RemotoDesconocido(Exception):
@@ -988,6 +1020,12 @@ def _por_ssh(url):
     return corta and (corta[1], corta[2])
 
 
+def _por_red(url):
+    """(servidor, ruta) de una dirección con servidor que no va por SSH; None si no lo es."""
+    hallada = re.fullmatch(r"(?i)(?:https?|git)://(?:[^/@]*@)?([^/:@]+)(?::\d*)?(?:/(.*))?", url)
+    return hallada and (hallada[1], hallada[2] or "")
+
+
 def _pedir(ejecutar, *orden):
     try:
         return ejecutar(list(orden))
@@ -1002,51 +1040,77 @@ def _de_config(ejecutar, *que):
     return dicho.strip()
 
 
-def _repo_del_remoto(ejecutar, nombre):
-    """`dueño/repo` de GitHub al que va ese remoto, o None si consta que es de otro servidor.
+def _gh_tiene_cuenta(ejecutar, servidor):
+    """Si `gh` conoce ese servidor: solo tiene cuentas en los de GitHub. Lo mira en su configuración, sin salir a la red."""
+    if servidor == os.environ.get("GH_HOST", "").lower():
+        return True
+    # Con una de estas puesta, `gh` dice que sí de cualquier servidor.
+    de_todos = [f"-u{clave}" for clave in ("GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN") if clave in os.environ]
+    try:  # contesta con la clave: solo se mira si la tiene
+        codigo = ejecutar([*(["env", *de_todos] if de_todos else []), "gh", "auth", "token", "--hostname", servidor])[0]
+    except OSError:
+        return False  # sin `gh` instalado
+    except subprocess.SubprocessError as error:
+        raise RemotoDesconocido(f"gh: {error}") from error
+    if codigo is None:
+        raise RemotoDesconocido("gh auth token")
+    return codigo == 0
+
+
+def _repo_del_remoto(ejecutar, nombre, comprobar):
+    """El repo de GitHub al que va ese remoto (ver `_con_su_servidor`), o None si consta que es de otro servidor.
 
     El servidor de una dirección SSH puede ser un alias de la configuración de la persona, así que se le pregunta a
-    `ssh`, que es quien lo resuelve al subir."""
+    `ssh`, que es quien lo resuelve al subir. GitHub Enterprise puede estar en cualquier dominio: los conoce `gh`."""
     codigo, url, error = _pedir(ejecutar, "git", "remote", "get-url", nombre)
     url = url.strip()
     if codigo != 0 or not url:
         raise RemotoDesconocido(error.strip() or f"git remote get-url {nombre}: {codigo}")
-    if "github.com" not in url.lower():
-        destino = _por_ssh(url)
-        if destino is None:
-            return None
-        servidor, ruta = destino
-        codigo, dicho, error = _pedir(ejecutar, "ssh", "-G", "--", servidor)
+    a_la_vista = re.sub(r"//[^/@]*@", "//", url)
+    por_ssh = _por_ssh(url)
+    destino = por_ssh or _por_red(url)
+    if destino is None:
+        if re.match(r"(?i)(?:https?|git|(?:git\+)?ssh(?:\+git)?)://", url):
+            raise RemotoDesconocido(a_la_vista)
+        return None  # una carpeta
+    servidor, ruta = destino[0].rpartition("@")[2].lower(), destino[1]
+    if por_ssh and not _GITHUB.fullmatch(servidor):
+        codigo, dicho, error = _pedir(ejecutar, "ssh", "-G", "--", destino[0])
         real = re.search(r"(?m)^hostname (\S+)$", dicho)
         if codigo != 0 or not real:
-            raise RemotoDesconocido(error.strip() or f"ssh -G {servidor}: {codigo}")
-        if not re.search(r"(^|\.)github\.com$", real[1].lower()):
+            raise RemotoDesconocido(error.strip() or f"ssh -G {destino[0]}: {codigo}")
+        servidor = real[1].lower()
+    if not _GITHUB.fullmatch(servidor) and not servidor.endswith(".ghe.com"):
+        if _OTROS.fullmatch(servidor):
+            return None
+        if not _gh_tiene_cuenta(ejecutar, servidor):
             # Con otra orden de SSH, el alias puede estar en otra configuración. No se ejecuta para verlo: la del
             # proyecto la puede haber escrito un agente.
-            otra = os.environ.get("GIT_SSH_COMMAND") or os.environ.get("GIT_SSH") or _de_config(ejecutar, "--get", "core.sshCommand")
-            if otra and "." not in real[1]:
-                raise RemotoDesconocido(f"{servidor}: core.sshCommand / GIT_SSH")
+            otra = por_ssh and (os.environ.get("GIT_SSH_COMMAND") or os.environ.get("GIT_SSH") or _de_config(ejecutar, "--get", "core.sshCommand"))
+            if otra and "." not in servidor:
+                raise RemotoDesconocido(f"{destino[0]}: core.sshCommand / GIT_SSH")
+            comprobar(servidor)
             return None
-        url = f"github.com/{ruta.lstrip('/')}"
-    repo = repo_de(url.lower())
+    repo = _con_su_servidor(servidor, ruta)
     if repo is None:
-        raise RemotoDesconocido(re.sub(r"//[^/@]*@", "//", url))
+        raise RemotoDesconocido(a_la_vista)
     return repo
 
 
-def remoto_de_github(ejecutar):
-    """(nombre, `dueño/repo`) del remoto de GitHub del proyecto, o None si consta que no está allí.
+def remoto_de_github(ejecutar, comprobar=lambda servidor: None):
+    """(nombre, repo) del remoto de GitHub del proyecto, o None si consta que no está allí.
 
     Es `origin` si va a GitHub. Si no, el que la persona eligió con `gh repo set-default`; y si no hay `origin`, el único
     que vaya a GitHub. Con un `origin` de otro servidor, los demás pueden ser copias y no cuentan sin esa elección.
     Lo que no se puede saber es `RemotoDesconocido`, nunca None: con None se fusiona sin PR ni CI. `ejecutar` recibe
-    la orden y devuelve (código, salida, error)."""
+    la orden y devuelve (código, salida, error). `comprobar(servidor)` recibe los que `gh` no conoce, y da
+    `RemotoDesconocido` si pueden ser de GitHub."""
     codigo, dicho, error = _pedir(ejecutar, "git", "remote")
     if codigo != 0:
         raise RemotoDesconocido(error.strip() or f"git remote: {codigo}")
     nombres = dicho.splitlines()
     if "origin" in nombres:
-        repo = _repo_del_remoto(ejecutar, "origin")
+        repo = _repo_del_remoto(ejecutar, "origin", comprobar)
         if repo:
             return "origin", repo
     dicho = _de_config(ejecutar, "--get-regexp", r"^remote\..*\.gh-resolved$")
@@ -1056,7 +1120,7 @@ def remoto_de_github(ejecutar):
         if nombre == "origin" or "origin" in nombres and nombre not in elegidos:
             continue
         try:
-            repo = _repo_del_remoto(ejecutar, nombre)
+            repo = _repo_del_remoto(ejecutar, nombre, comprobar)
         except RemotoDesconocido as error:
             sin_saber = sin_saber or error
             continue
@@ -1130,7 +1194,13 @@ def puerta_de_carpeta(propia, carpeta):
 
 
 def puerta_de_repo(propia, repo):
+    """La puerta de ese repo, o None. Si no dice su servidor, `gh` elige uno que aquí no se sabe: vale la de cualquiera."""
     puerta = Puerta(propia, repo)
+    if not puerta.activa and repo.count("/") == 1:
+        for otra in sorted(puerta.fichero.parent.glob(f"*--{glob.escape(puerta.fichero.name)}")):
+            suyo = json.loads(otra.read_text(encoding="utf-8"))["repo"]
+            if suyo.endswith(f"/{puerta.repo}") and Puerta(propia, suyo).activa:
+                return Puerta(propia, suyo)
     return puerta if puerta.activa else None
 
 
@@ -1468,12 +1538,14 @@ class Guardian:
         if not fusiona and palabras[:1] != ["api"]:
             return None
         dicho = [opciones.get("-R") or opciones.get("--repo"), *palabras[1:]]
-        dicho += [a.split("=", 1)[1] for a in orden.asignaciones if a.startswith("GH_REPO=")]
+        puestas = dict(a.split("=", 1) for a in orden.asignaciones if "=" in a)
+        dicho.append(puestas.get("GH_REPO"))
+        servidor = opciones.get("--hostname") or puestas.get("GH_HOST") or os.environ.get("GH_HOST", "")
         if fusiona:
-            repo = next((repo_de(d) for d in dicho if d and ("github.com" in d or d not in palabras)), None)
+            repo = next((repo_de(d, servidor) for d in dicho if d and ("://" in d or d not in palabras)), None)
         else:
-            en_ruta = re.search(r"(?:^|/)repos/([\w.-]+/[\w.-]+)", " ".join(palabras[1:]))
-            repo = en_ruta[1] if en_ruta else None
+            en_ruta = re.search(r"(?:^|https?://([^/:\s]+)\S*/|/)repos/([\w.-]+/[\w.-]+)", " ".join(palabras[1:]))
+            repo = _con_su_servidor(en_ruta[1] or servidor, en_ruta[2]) if en_ruta else None
         try:
             puerta = puerta_de_repo(self.propia, repo) if repo else puerta_de_carpeta(self.propia, carpeta)
         except SinPuerta as error:
@@ -1491,7 +1563,7 @@ class Guardian:
         """Por qué no se puede fusionar esa PR, o None si las pruebas de su commit constan en verde."""
         if not puerta.ci and not puerta.ordenes:
             return self._di("fusion_sin_pruebas")
-        consulta = _ejecutar(["gh", "pr", "view", *pr, "-R", puerta.repo, "--json", "headRefOid,statusCheckRollup"], carpeta) if pr else (
+        consulta = _ejecutar(["gh", "pr", "view", *pr, "-R", para_gh(puerta.repo), "--json", "headRefOid,statusCheckRollup"], carpeta) if pr else (
             _ejecutar(["gh", "pr", "view", "--json", "headRefOid,statusCheckRollup"], carpeta))
         if consulta.returncode != 0:
             return self._di("fusion_sin_pr", error=consulta.stderr.strip()[:200])

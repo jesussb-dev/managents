@@ -761,6 +761,8 @@
   "sin GitHub, nadie exige las pruebas": "without GitHub, nobody requires the tests",
   "GitHub exige las pruebas en «{rama}»": "GitHub requires the tests on “{rama}”",
   "GitHub puede proteger «{rama}» y no exige pruebas: actívalo en los ajustes del repo": "GitHub can protect “{rama}” and does not require tests: turn it on in the repo settings",
+  "{servidor} no contesta y podría ser un GitHub Enterprise ({motivo})": "{servidor} does not answer and could be a GitHub Enterprise ({motivo})",
+  "{servidor} es un GitHub Enterprise y «gh» no tiene cuenta en él: gh auth login --hostname {servidor}": "{servidor} is a GitHub Enterprise and “gh” has no account on it: gh auth login --hostname {servidor}",
   "no se sabe si el proyecto está en GitHub: {motivo}": "it is not known whether the project is on GitHub: {motivo}",
   "hay varios remotos de GitHub ({cuales}) y no se sabe cuál es el del proyecto: llama «origin» al suyo o elígelo con «gh repo set-default»": "there are several GitHub remotes ({cuales}) and it is not known which one is the project's: name it “origin” or choose it with “gh repo set-default”",
   "no se sabe, no se pudo preguntar a GitHub ({motivo})": "unknown, GitHub could not be asked ({motivo})",

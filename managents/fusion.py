@@ -105,11 +105,18 @@ class Fusiones:
         return self._carpeta / f"{agente}.json"
 
     def leer(self, agente):
+        try:
+            return self._leido(agente)
+        except OSError:
+            return None
+
+    def _leido(self, agente):
+        """Como `leer`, pero si está y no se puede leer da `OSError`. Roto es como si no estuviera: nadie lo va a seguir."""
         if not (isinstance(agente, str) and _ID.fullmatch(agente)):
             return None
         try:
             estado = json.loads(self._fichero(agente).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except (FileNotFoundError, ValueError):
             return None
         return estado if isinstance(estado, dict) and estado.get("paso") else None
 
@@ -128,9 +135,17 @@ class Fusiones:
         if self.leer(agente):
             self._fichero(agente).unlink(missing_ok=True)
 
+    def _apuntadas(self):
+        return [ruta.stem for ruta in sorted(self._carpeta.glob("*.json"))] if self._carpeta.is_dir() else []
+
     def activas(self):
-        ids = [ruta.stem for ruta in sorted(self._carpeta.glob("*.json"))] if self._carpeta.is_dir() else []
-        return [agente for agente in ids if self.en_curso(agente)]
+        return [agente for agente in self._apuntadas() if self.en_curso(agente)]
+
+    def de_proyecto(self, nombre, ruta):
+        """Las que están en curso en ese proyecto, también las que lleva otro ManAgents. Por su carpeta además de por su nombre,
+        que ha podido cambiar. `OSError` si alguna no se puede leer: no se sabe de quién es."""
+        estados = [self._leido(agente) for agente in self._apuntadas()]
+        return [uno for uno in estados if uno and uno["paso"] in EN_CURSO and (uno.get("proyecto") == nombre or uno.get("ruta") == str(ruta))]
 
     # ---------- Empezar ----------
 

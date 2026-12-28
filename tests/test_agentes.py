@@ -126,6 +126,26 @@ class Orden(Base):
         self.assertIn(TEXTO, encargo)
         self.assertFalse(encargo.startswith("-"))
 
+    def test_lo_que_la_tarea_lleva_debajo_le_llega_en_las_instrucciones(self):
+        self.assertNotIn("La tarea sigue", self.orden()[-1])
+        self.assertNotIn("Lo que lleva debajo", agentes.instrucciones(self.proyecto, self.configuracion, self.tarea))
+        (self.tarea,) = boveda.leer_tareas("- [ ] Arreglar la cola\n  de avisos #auto\n  - No tocar `${HOME}`\n")
+        encargo = self.orden()[-1]
+        self.assertIn("«Arreglar la cola de avisos #auto»", encargo)
+        self.assertIn("«Lo que lleva debajo tu tarea»", encargo)
+        self.assertNotIn("${HOME}", encargo)
+        texto = agentes.instrucciones(self.proyecto, self.configuracion, self.tarea)
+        self.assertTrue(texto.endswith("\n\n## Lo que lleva debajo tu tarea\n\n- No tocar `${HOME}`\n"), texto[-200:])
+
+    def test_anadir_un_detalle_debajo_no_cambia_ni_su_nombre_ni_su_rama(self):
+        (self.tarea,) = boveda.leer_tareas("- [ ] Arreglar la cola #auto\n")
+        antes = self.orden()
+        (self.tarea,) = boveda.leer_tareas("- [ ] Arreglar la cola #auto\n  Falla solo a veces.\n  - nota\n")
+        self.assertEqual(self.orden()[:-1], antes[:-1])
+        texto = agentes.instrucciones(self.proyecto, self.configuracion, self.tarea)
+        self.assertIn("en la rama `worktree-auto-arreglar-la-cola`", texto)
+        self.assertIn("-auto-arreglar-la-cola.afirmaciones.json", texto)
+
     def test_el_modelo_solo_se_pasa_si_la_configuracion_lo_pide(self):
         self.assertNotIn("--model", self.orden())
         self.configuracion.modelo_agente = "sonnet"

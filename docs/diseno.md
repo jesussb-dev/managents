@@ -155,12 +155,21 @@ tareas abiertas, la última entrada de la bitácora y las reglas de uso. El tope
 (`tope_resumen`). Las reglas van siempre enteras, aunque ellas solas lo pasen: su sitio se aparta
 primero. El resto se reparte entre la ficha, las tareas y la entrada, y lo que una no gasta pasa a las
 otras; así una nota larga se recorta ella y no echa a las demás. Lo recortado dice dónde está entero: las
-tareas se acortan, pero siguen estando las cinco, y de la entrada se conserva «Seguir por». Detrás van las
+tareas se acortan, empezando por lo que llevan debajo, pero siguen estando las cinco, y de la entrada se conserva
+«Seguir por». Detrás van las
 lecciones de proceso, con un tope propio de 4.500 caracteres. El resto de la bóveda se lee solo cuando
 hace falta.
 
 Las reglas fijan un orden de búsqueda: el resumen, la bóveda, el punto exacto del repo que indique la
 bóveda y, como último recurso, explorar el repo. `Mapa.md` existe para no repetir esa exploración.
+
+### Qué es una tarea
+
+Lo que Markdown pinta en ella, no la línea de su casilla. Su texto es el primer párrafo entero, aunque la nota lo
+parta en varias líneas: ahí valen `#auto`, `#revisar` y el puntero tras `→`. Lo demás que lleva dentro (notas, listas,
+código) es lo de debajo: se ve en el panel y en «Archivadas», lo encuentra el buscador, va en el resumen y le llega
+al agente en sus instrucciones. Una casilla de dentro es otra tarea, con lo suyo. El nombre y la rama del agente salen
+solo de la primera línea: así, apuntar un detalle debajo no separa a la tarea de su agente.
 
 ### Quién escribe
 
@@ -294,7 +303,7 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
 
 - **Aislamiento.** Trabaja en un worktree propio (`.claude/worktrees/auto-<tarea>`) y en su rama.
 - **Uno por tarea.** Mientras su agente siga en la lista, aunque haya acabado, la tarea enseña cómo va en lugar del
-  botón: para lanzar otro hay que borrarlo. Se emparejan por la rama, que sale del título de la tarea. Lo decide el
+  botón: para lanzar otro hay que borrarlo. Se emparejan por la rama, que sale de la primera línea de la tarea. Lo decide el
   servidor, que contesta 409 al segundo aunque lleguen a la vez desde la web y la aplicación. Tampoco se lanza si queda
   el worktree de uno que ya no está en la lista.
 - **Reglas.** No hace `git push`, ni merge, ni PR. Si falta una decisión o la tarea toca un área de

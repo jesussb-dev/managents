@@ -103,7 +103,7 @@ def instrucciones(proyecto, configuracion, tarea, rutas=None):
     """Lo que se añade a las instrucciones de la sesión: el resumen de arranque y las reglas.
     `rutas` son las de sus afirmaciones y su informe (`informe.rutas`); si no se dan, las de ahora."""
     afirmaciones, _ = rutas or informe.rutas(
-        proyecto.notas, configuracion.datos, proyecto.nombre, worktree(tarea.texto), datetime.now()
+        proyecto.notas, configuracion.datos, proyecto.nombre, worktree(tarea.primera), datetime.now()
     )
     reglas = boveda.leer(configuracion.boveda / "Agente" / "Reglas.md")
     lecciones = boveda.lecciones_de(configuracion.boveda)
@@ -115,10 +115,11 @@ def instrucciones(proyecto, configuracion, tarea, rutas=None):
             "reglas-del-agente",
             tareas=proyecto.notas / "Tareas.md",
             bitacora=proyecto.notas / "Bitacora.md",
-            rama=rama_de_tarea(tarea.texto),
+            rama=rama_de_tarea(tarea.primera),
             tope=configuracion.tope_agente,
             afirmaciones=afirmaciones,
         )
+        + (f"\n{t('## Lo que lleva debajo tu tarea')}\n\n{tarea.debajo}\n" if tarea.debajo else "")
     )
 
 
@@ -151,9 +152,9 @@ def orden_de_lanzamiento(proyecto, configuracion, tarea, fichero, claude="claude
         claude,
         "--bg",
         "-w",
-        worktree(tarea.texto),
+        worktree(tarea.primera),
         "-n",
-        nombre_de_sesion(proyecto.nombre, tarea.texto),
+        nombre_de_sesion(proyecto.nombre, tarea.primera),
         "--permission-mode",
         "auto",
         "--add-dir",
@@ -170,12 +171,14 @@ def orden_de_lanzamiento(proyecto, configuracion, tarea, fichero, claude="claude
 
 
 def encargo(proyecto, tarea):
-    """El mensaje con el que empieza la sesión del agente, sea de la herramienta que sea."""
-    return (
-        t(
-            "Tarea de {fichero}: «{texto}». Hazla siguiendo las reglas del agente autónomo de tus instrucciones.",
-            fichero=proyecto.notas / "Tareas.md", texto=tarea.texto)
-    )
+    """El mensaje con el que empieza la sesión del agente, sea de la herramienta que sea. Lo que la tarea lleva debajo
+    va en las instrucciones, que son un fichero: aquí sería parte de una orden, y systemd borra de ellas los `${…}`."""
+    mensaje = t(
+        "Tarea de {fichero}: «{texto}». Hazla siguiendo las reglas del agente autónomo de tus instrucciones.",
+        fichero=proyecto.notas / "Tareas.md", texto=tarea.texto)
+    if tarea.debajo:
+        mensaje += " " + t("La tarea sigue en tus instrucciones, en «Lo que lleva debajo tu tarea»: también es parte de ella.")
+    return mensaje
 
 
 def id_lanzado(salida):
@@ -385,7 +388,7 @@ class Agentes:
         if tarea.hecha or not tarea.auto:
             raise Fallo(t("El agente solo toma tareas abiertas marcadas con #auto."))
         modelo = _modelo(configuracion, modelo)
-        nombre = worktree(tarea.texto)
+        nombre = worktree(tarea.primera)
         carpeta = Path(proyecto.ruta) / ".claude" / "worktrees" / nombre
         if carpeta.exists():
             raise Fallo(

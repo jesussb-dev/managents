@@ -324,14 +324,14 @@ class Panel:
         borradores = informe.borradores(self.configuracion.datos, proyecto.nombre) if revisar else {}
         lista = []
         for tarea in tareas:
-            titulo = agentes.titulo(tarea.texto)
+            titulo = agentes.titulo(tarea.primera)
             guardado, borrador = guardados.get(titulo), borradores.get(titulo)
             if borrador and guardado and (informe.cuando_de(guardado) or "") > borrador[1]:
                 borrador = None
             de_su_agente = {"informe": None, "borrador": None}
             if tarea.revisar:
                 de_su_agente = {"informe": None if borrador else guardado, "borrador": borrador[0] if borrador else None}
-            lista.append({**asdict(tarea), "rama": agentes.rama_de_tarea(tarea.texto), **de_su_agente})
+            lista.append({**asdict(tarea), "rama": agentes.rama_de_tarea(tarea.primera), **de_su_agente})
         return lista
 
     def _definidos(self, proyecto):
@@ -1124,7 +1124,7 @@ class Panel:
         (tarea,) = candidatas
         if tarea.hecha or not tarea.auto:
             raise Fallo(409, t("El agente solo toma tareas abiertas marcadas con #auto."))
-        rama = agentes.rama_de_tarea(tarea.texto)
+        rama = agentes.rama_de_tarea(tarea.primera)
         suyo = (proyecto.nombre, rama)
         with self._lanzamiento:
             if suyo in self._lanzando:
@@ -1147,7 +1147,7 @@ class Panel:
             {
                 "proyecto": proyecto.nombre,
                 "herramienta": herramienta.nombre,
-                "tarea": agentes.titulo(tarea.texto),
+                "tarea": agentes.titulo(tarea.primera),
                 "lanzado": datetime.now().astimezone().isoformat(timespec="seconds"),
                 "tope": lanzado["tope"],
                 "modelo": lanzado.get("modelo"),
@@ -1380,7 +1380,7 @@ class Panel:
         if not trabajando:
             self._apuntar_en_bitacora(proyecto, agente, fin, hechos_de_git)
         afirmaciones, pendientes, problema = informe.leer_afirmaciones(apunte.get("afirmaciones"))
-        de_la_tarea = [tarea for tarea in self._tareas(proyecto) if agentes.titulo(tarea.texto) == agente["tarea"]]
+        de_la_tarea = [tarea for tarea in self._tareas(proyecto) if agentes.titulo(tarea.primera) == agente["tarea"]]
         # La bitácora nombra el informe por su nombre en la bóveda aunque aún no esté allí.
         nombrado = Path(apunte["informe"]).name if apunte.get("informe") else None
         texto = informe.componer(
@@ -1570,7 +1570,7 @@ class Panel:
             self._conservar(proyecto, self._agente(proyecto, estado["agente"]))
         except Fallo as fallo:
             print(t("managents: fusionado, pero sin conservar el informe del agente {id}: {error}", id=estado["agente"], error=fallo), file=sys.stderr)
-        suyas = [tarea for tarea in self._tareas(proyecto) if agentes.rama_de_tarea(tarea.texto) == estado["rama"]]
+        suyas = [tarea for tarea in self._tareas(proyecto) if agentes.rama_de_tarea(tarea.primera) == estado["rama"]]
         if any(tarea.hecha for tarea in suyas):
             return None
         try:  # si se cambió o se quitó mientras tanto, no se adivina cuál era

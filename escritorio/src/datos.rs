@@ -162,6 +162,9 @@ pub struct Tarea {
     pub linea: u32,
     pub ambito: String,
     pub texto: String,
+    /// El Markdown que lleva dentro tras su texto.
+    #[serde(default)]
+    pub debajo: String,
     pub hecha: bool,
     pub auto: bool,
     pub revisar: bool,
@@ -193,6 +196,8 @@ pub struct Archivada {
     /// Vacía si se apuntó a mano sin ella.
     pub fecha: String,
     pub texto: String,
+    #[serde(default)]
+    pub debajo: String,
 }
 
 /// Qué se borraría con un proyecto, qué conviene saber antes y qué lo impide.

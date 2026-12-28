@@ -623,7 +623,7 @@ class Componer(unittest.TestCase):
             worktree="/repo/.claude/worktrees/auto-x",
             boveda="/B",
             bitacora="/B/P/Bitacora.md",
-            tarea_ahora=boveda.Tarea(3, "", "Añadir prueba #revisar", False, False, True),
+            tarea_ahora=boveda.leer_tareas("- [ ] Añadir prueba #revisar\n")[0],
             a_mano=False,
             sesion="s",
             generado="2026-12-20 10:15",

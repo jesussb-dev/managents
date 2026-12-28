@@ -160,6 +160,8 @@
   "Git no sabe quién firma los commits. Configura user.name y user.email con «git config --global».": "Git does not know who signs the commits. Set user.name and user.email with “git config --global”.",
   "definir el proyecto y sus primeras tareas": "define the project and its first tasks",
   "Tarea de {fichero}: «{texto}». Hazla siguiendo las reglas del agente autónomo de tus instrucciones.": "Task from {fichero}: “{texto}”. Do it following the autonomous agent rules in your instructions.",
+  "La tarea sigue en tus instrucciones, en «Lo que lleva debajo tu tarea»: también es parte de ella.": "The task continues in your instructions, under “What your task has below it”: that is part of it too.",
+  "## Lo que lleva debajo tu tarea": "## What your task has below it",
   "El más capaz, y el que más gasta": "The most capable, and the one that spends most",
   "Muy capaz, para tareas difíciles": "Very capable, for hard tasks",
   "Equilibrado: basta para la mayoría de las tareas": "Balanced: enough for most tasks",

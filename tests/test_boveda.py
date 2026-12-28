@@ -411,6 +411,61 @@ class Escribir(CarpetaTemporal):
         self.assertEqual(ruta.read_text(encoding="utf-8"), "antes")
 
 
+class LoQueLlevaDebajo(CarpetaTemporal):
+    """Una tarea es lo que Markdown pinta en ella, no la línea de su casilla."""
+
+    def una(self, nota):
+        return [(tarea.texto, tarea.debajo) for tarea in boveda.leer_tareas(nota)]
+
+    def test_un_texto_partido_en_varias_lineas_es_uno(self):
+        for sigue in ("  sigue aquí → `a.py`", "sigue aquí → `a.py`", "\tsigue aquí → `a.py`"):
+            with self.subTest(sigue):
+                self.assertEqual(self.una(f"- [ ] Una que\n{sigue}\n- [ ] Otra\n"), [("Una que sigue aquí → `a.py`", ""), ("Otra", "")])
+
+    def test_las_etiquetas_valen_en_cualquier_linea_de_su_texto_y_no_en_lo_de_debajo(self):
+        auto, revisar, ninguna = boveda.leer_tareas(
+            "- [ ] Una que\n  sigue #auto\n- [ ] Otra que\n  sigue #revisar\n- [ ] Ninguna\n  - ponerle #auto y #revisar\n"
+        )
+        self.assertEqual((auto.auto, auto.revisar), (True, False))
+        self.assertEqual((revisar.auto, revisar.revisar), (False, True))
+        self.assertEqual((ninguna.auto, ninguna.revisar), (False, False))
+
+    def test_lo_de_debajo_va_aparte_sin_su_sangria(self):
+        for sangria in ("  ", "    ", "\t"):
+            with self.subTest(sangria):
+                nota = f"- [ ] Una\n{sangria}- nota\n{sangria}  - más adentro\n\n{sangria}párrafo\n\n- [ ] Otra\n"
+                self.assertEqual(self.una(nota), [("Una", "- nota\n  - más adentro\n\npárrafo"), ("Otra", "")])
+
+    def test_su_texto_acaba_donde_empieza_otra_cosa(self):
+        for otra in ("- nota", "1. paso", "> cita", "```\ncódigo\n```", "| a | b |", "\npárrafo"):
+            with self.subTest(otra):
+                sangrada = "".join(f"  {linea}\n" if linea else "\n" for linea in otra.split("\n"))
+                self.assertEqual(self.una(f"- [ ] Una\n{sangrada}"), [("Una", otra.strip())])
+
+    def test_una_subtarea_lleva_lo_suyo_y_no_lo_de_la_que_la_contiene(self):
+        self.assertEqual(
+            self.una("- [ ] Madre\n  - de la madre\n  - [ ] Hija\n    de la hija\n  - también de la madre\n"),
+            [("Madre", "- de la madre\n\n- también de la madre"), ("Hija de la hija", "")],
+        )
+
+    def test_los_comentarios_no_salen(self):
+        self.assertEqual(self.una("- [ ] Una\n  <!-- nota\n  larga -->\n  - a la vista <!-- no -->\n"), [("Una", "- a la vista")])
+
+    def test_se_marca_por_su_texto_entero_sin_tocar_sus_lineas(self):
+        nota = "- [ ] Una que\n  sigue\n  - nota\n"
+        ruta = self.escribir("Tareas.md", nota)
+        (tarea,) = boveda.leer_tareas(nota)
+        boveda.marcar_tarea(ruta, tarea.linea, tarea.texto, True)
+        self.assertEqual(ruta.read_text(encoding="utf-8"), nota.replace("[ ]", "[x]"))
+        boveda.marcar_tarea(ruta, 7, tarea.texto, False)  # cambió de línea: se busca por el texto
+        self.assertEqual(ruta.read_text(encoding="utf-8"), nota)
+
+    def test_dos_que_empiezan_igual_se_distinguen_por_lo_que_sigue(self):
+        ruta = self.escribir("Tareas.md", "- [ ] Una que\n  sigue\n- [ ] Una que\n  acaba\n")
+        boveda.marcar_tarea(ruta, 9, "Una que acaba", True)
+        self.assertEqual(ruta.read_text(encoding="utf-8"), "- [ ] Una que\n  sigue\n- [x] Una que\n  acaba\n")
+
+
 class LeerHechas(CarpetaTemporal):
     def test_da_la_fecha_y_el_texto_en_el_orden_del_fichero(self):
         self.assertEqual(
@@ -424,6 +479,27 @@ class LeerHechas(CarpetaTemporal):
                 boveda.Hecha("", "Sin fecha, a mano"),
             ],
         )
+
+    def test_cada_una_trae_lo_que_lleva_debajo(self):
+        self.assertEqual(
+            boveda.leer_hechas(
+                "- 2026-11-12 · Una que\n  sigue → `a.py`\n  - nota\n    - más adentro\n\n  párrafo\n"
+                "- 2026-11-01 · Otra que\nsigue sin sangrar\n\n## Aparte\n\nde nadie\n"
+            ),
+            [
+                boveda.Hecha("2026-11-12", "Una que sigue → `a.py`", "- nota\n  - más adentro\n\npárrafo"),
+                boveda.Hecha("2026-11-01", "Otra que sigue sin sangrar"),
+            ],
+        )
+
+    def test_al_archivar_no_se_pierde_ni_se_repite_nada(self):
+        nota = "- [x] Una que\n  sigue #auto\n\n  - nota\n\n    ```\n    x = 1\n    ```\n- [ ] Abajo\n"
+        (antes, _) = boveda.leer_tareas(nota)
+        self.escribir("Tareas.md", nota)
+        boveda.archivar_hechas(self.carpeta, "2026-11-12")
+        (hecha,) = boveda.leer_hechas(boveda.leer(self.carpeta / "Tareas-hechas.md"))
+        self.assertEqual((hecha.texto, hecha.debajo), ("Una que sigue #auto", "- nota\n\n  ```\n  x = 1\n  ```"))
+        self.assertEqual((antes.texto, antes.debajo), (hecha.texto, hecha.debajo))
 
     def test_lee_lo_que_escribe_archivar(self):
         self.escribir("Tareas.md", "- [x] Una\n- [x] Dos #auto\n- [ ] Tres\n")
@@ -588,6 +664,21 @@ class ConstruirResumen(CarpetaTemporal):
         self.assertIn(str(self.carpeta / "Tareas.md"), resumen)
         self.assertIn("Una cosa de prueba.", resumen)
 
+    def test_las_tareas_van_con_lo_que_llevan_debajo(self):
+        resumen = self.resumen_con(tareas="- [ ] Una que\n  sigue\n\n  - nota\n    - más adentro\n- [x] Hecha\n  - de la hecha\n- [ ] Otra\n")
+        self.assertIn("- [ ] Una que sigue\n  - nota\n    - más adentro\n- [ ] Otra\n", resumen)
+        self.assertNotIn("de la hecha", resumen)
+
+    def test_si_no_cabe_lo_de_debajo_se_acorta_antes_que_el_texto_de_ninguna(self):
+        textos = [f"Tarea {n} {'palabra ' * 20}".strip() for n in range(1, 6)]
+        nota = "".join(f"- [ ] {texto}\n" + (f"  - {'detalle ' * 400}\n" if n == 2 else "") for n, texto in enumerate(textos))
+        resumen = self.resumen_con(tareas=nota, tope=3000)
+        self.assertLessEqual(len(resumen), 3000)
+        for texto in textos:
+            self.assertIn(f"- [ ] {texto}\n", resumen)
+        self.assertIn("  - detalle detalle", resumen)
+        self.assertIn(str(self.carpeta / "Tareas.md"), resumen)
+
     def test_lo_que_cabe_no_se_toca(self):
         resumen = self.resumen_con()
         self.assertNotIn("recortad", resumen)
@@ -622,6 +713,10 @@ class Lecciones(CarpetaTemporal):
         self.assertIn("Otra.", texto)
         self.assertNotIn("porque Y", texto)
         self.assertNotIn("comentario", texto)
+
+    def test_una_leccion_partida_en_varias_lineas_viaja_entera(self):
+        self.preparar("- 2026-01-01 · Hacer X\n  antes de Y — porque\n  Z.\n- Otra.\n  - un caso\n")
+        self.assertTrue(boveda.lecciones_de(self.raiz).endswith("\n\n- 2026-01-01 · Hacer X antes de Y\n- Otra.\n"))
 
     def test_sin_fichero_de_proceso_no_hay_nada(self):
         self.preparar()

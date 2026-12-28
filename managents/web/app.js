@@ -1492,13 +1492,16 @@ function partesDeTarea(texto, hecha, ...etiquetas) {
   ];
 }
 
+// Lo que la tarea lleva dentro tras su texto: notas, listas, código…
+const loDeDebajo = ({ debajo }, clase = '') => debajo && h('div', { clase: `debajo ${clase}` }, markdown(debajo));
+
 const numero = (n) => h('span', { clase: 'mt-0.5 grid size-5.5 shrink-0 place-items-center rounded-full bg-oro/15 text-xs font-bold text-oro ring-1 ring-oro/40' }, n);
 
 function vistaTareas(d) {
   const abiertas = d.tareas.filter((tarea) => !tarea.hecha);
   const hechas = d.tareas.length - abiertas.length;
   const turno = new Map(abiertas.slice(0, 5).map((tarea, i) => [tarea.linea, i + 1]));
-  const visibles = d.tareas.filter((tarea) => coincide(`${tarea.texto} ${tarea.ambito}`));
+  const visibles = d.tareas.filter((tarea) => coincide(`${tarea.texto} ${tarea.debajo} ${tarea.ambito}`));
 
   if (!d.tareas.length) {
     const vacio = h('p', { clase: VACIO }, t('No hay tareas. Se apuntan en Tareas.md, una línea por tarea.'));
@@ -1534,6 +1537,7 @@ function vistaTareas(d) {
               partesDeTarea(texto, tarea.hecha,
                 tarea.auto && h('span', { clase: 'ml-2 inline-block rounded-full border border-verde px-1.5 text-xs whitespace-nowrap text-verde', title: t('La puede tomar el agente autónomo') }, 'auto'),
                 tarea.revisar && h('span', { clase: 'ml-2 inline-block rounded-full border border-oro px-1.5 text-xs whitespace-nowrap text-oro', title: t('El agente la dejó hecha en su rama: falta revisarla') }, t('por revisar'))))),
+          loDeDebajo(tarea, 'pr-2 pb-2 pl-[4.3rem]'),
           tarea.auto && !tarea.hecha && h('div', { clase: 'pb-1.5 pl-[4.3rem]' }, botonDeAgente(tarea)),
           tarea.revisar && (tarea.informe || tarea.borrador) && h('div', { clase: 'pb-1.5 pl-[4.3rem]' },
             h('button', {
@@ -1592,7 +1596,7 @@ async function abrirArchivadas() {
   cuerpoInforme.replaceChildren(...(dias.size
     ? [...dias].map(([fecha, suyas]) => h('section', { clase: 'mt-8 first:mt-0' },
       tituloDeGrupo(fecha || t('Sin fecha'), suyas.length),
-      h('ul', { clase: 'filas' }, suyas.map(({ texto }) => h('li', { clase: 'py-3' }, partesDeTarea(sinEtiquetas(texto)))))))
+      h('ul', { clase: 'filas' }, suyas.map((hecha) => h('li', { clase: 'py-3' }, partesDeTarea(sinEtiquetas(hecha.texto)), loDeDebajo(hecha, 'pt-2'))))))
     : [h('p', { clase: VACIO }, t('Todavía no hay tareas archivadas.'))]));
   cuerpoInforme.scrollTop = 0;
 }

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import sys
+import textwrap
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ _ITEM = re.compile(r"^\s*[-*]\s+")
 _SANGRIA = re.compile(r"[ \t]*")
 # Lo que en Markdown empieza algo nuevo aunque vaya pegado a un párrafo; cualquier otra línea lo continúa, sin sangrar también.
 _EMPIEZA_ALGO = re.compile(r"[-*+](\s|$)|\d{1,9}[.)](\s|$)|#{1,6}(\s|$)|>|<|```|~~~|([-*_][ \t]*){3,}$")
+_COMENTARIO = re.compile(r"<!--.*?-->", re.DOTALL)
 _CIERRA_PARRAFO = re.compile(r"#{1,6}(\s|$)|```|~~~")
 _SEGUIR_POR = re.compile(rf"^\s*[-*]\s+(?:{'|'.join(map(re.escape, en_todos('Seguir por')))}):\s*(.*)$", re.IGNORECASE)
 
@@ -45,15 +47,18 @@ class Tarea:
     linea: int
     ambito: str
     texto: str
+    primera: str  # su primera línea: da nombre a su agente y a su rama, que así no cambian al añadir un detalle debajo
     hecha: bool
     auto: bool  # la puede tomar el agente autónomo
     revisar: bool = False  # el agente la dejó hecha en su rama, pendiente de que alguien la revise
+    debajo: str = ""  # el Markdown que lleva dentro tras su primer párrafo, sin su sangría ni sus subtareas
 
 
 @dataclass
 class Hecha:
     fecha: str  # vacía si se apuntó a mano sin ella
     texto: str
+    debajo: str = ""
 
 
 @dataclass
@@ -215,26 +220,31 @@ def _fuera_de_comentarios(lineas):
 
 
 def leer_tareas(texto):
-    tareas = []
+    """Las tareas de una nota. El texto de cada una es su primer párrafo entero, en una sola línea, aunque la nota lo parta."""
+    casillas = {}
     ambito = ""
-    for indice, linea in _fuera_de_comentarios(texto.splitlines()):
+    lineas = texto.splitlines()
+    for indice, linea in _fuera_de_comentarios(lineas):
         if linea.startswith("## "):
             ambito = linea[3:].strip()
             continue
         casilla = _CASILLA.match(linea)
         if casilla:
-            contenido = casilla.group(4).strip()
-            tareas.append(
-                Tarea(
-                    linea=indice,
-                    ambito=ambito,
-                    texto=contenido,
-                    hecha=casilla.group(2) != " ",
-                    auto=bool(_AUTO.search(contenido)),
-                    revisar=bool(_REVISAR.search(contenido)),
-                )
-            )
-    return tareas
+            casillas[indice] = (ambito, casilla.group(2) != " ", casilla.group(4))
+    enteras = _enteras(lineas, {indice: primera for indice, (_, _, primera) in casillas.items()})
+    return [
+        Tarea(
+            linea=indice,
+            ambito=ambito,
+            texto=contenido,
+            primera=primera.strip(),
+            hecha=hecha,
+            auto=bool(_AUTO.search(contenido)),
+            revisar=bool(_REVISAR.search(contenido)),
+            debajo=debajo,
+        )
+        for (indice, (ambito, hecha, primera)), (contenido, debajo) in zip(casillas.items(), enteras)
+    ]
 
 
 def marcar_tarea(ruta, linea, texto, hecha):
@@ -244,18 +254,10 @@ def marcar_tarea(ruta, linea, texto, hecha):
     coincide, se busca por el texto; si no aparece una sola vez, no se escribe nada.
     """
     with en_exclusiva(Path(ruta).parent):
-        lineas = leer(ruta).splitlines(keepends=True)
-
-        def es_la_tarea(indice):
-            casilla = _CASILLA.match(lineas[indice].rstrip("\n"))
-            return bool(casilla) and casilla.group(4).strip() == texto
-
-        if not (0 <= linea < len(lineas) and es_la_tarea(linea)):
-            candidatas = [
-                indice
-                for indice, _ in _fuera_de_comentarios([l.rstrip("\n") for l in lineas])
-                if es_la_tarea(indice)
-            ]
+        nota = leer(ruta)
+        lineas = nota.splitlines(keepends=True)
+        candidatas = [tarea.linea for tarea in leer_tareas(nota) if tarea.texto == texto]
+        if linea not in candidatas:
             if len(candidatas) != 1:
                 raise TareaNoEncontrada(texto)
             linea = candidatas[0]
@@ -281,13 +283,12 @@ def _sangrar_menos(linea, columnas):
     return " " * max(0, _columnas(linea) - columnas) + linea[len(sangria) :]
 
 
-def _de_quien_es_cada_linea(lineas, tareas):
+def _de_quien_es_cada_linea(lineas, casillas):
     """De cada línea, la de la casilla de su tarea (None si no es de ninguna), y de cada casilla, la de la tarea que la contiene.
 
     De una tarea es lo que Markdown pinta dentro de ella: lo que va debajo más sangrado, con sus líneas en blanco, y
     el texto pegado que la continúa sin sangrar. Una casilla de dentro es otra tarea, con lo suyo.
     """
-    casillas = {tarea.linea for tarea in tareas}
     abren, sin_cerrar = _comentarios(lineas)
     duenas, madres = [None] * len(lineas), {}
     dentro_de = []  # las tareas que siguen abiertas en este punto, de fuera adentro
@@ -322,6 +323,31 @@ def _de_quien_es_cada_linea(lineas, tareas):
     return duenas, madres
 
 
+def _enteras(lineas, primeras):
+    """De cada tarea (o cada punto de una lista), su primer párrafo en una línea y el Markdown que lleva detrás.
+
+    `primeras` da, por el índice de su línea, el texto con el que empieza cada una. Los comentarios no salen.
+    """
+    duenas, _ = _de_quien_es_cada_linea(lineas, primeras)
+    suyas = {indice: [] for indice in primeras}
+    for indice, (linea, duena) in enumerate(zip(lineas, duenas)):
+        if duena is not None and duena != indice:
+            if duenas[indice - 1] != duena:  # detrás de una subtarea: que no se junte con lo de antes
+                suyas[duena].append("")
+            suyas[duena].append(linea)
+    enteras = []
+    for indice, primera in primeras.items():
+        resto = _COMENTARIO.sub("", "\n".join(suyas[indice])).split("\n")
+        parrafo = [primera.strip()]
+        while resto and resto[0].strip() and not _EMPIEZA_ALGO.match(resto[0].lstrip()) and not resto[0].lstrip().startswith("|"):
+            parrafo.append(resto.pop(0).strip())
+        propia = _columnas(lineas[indice])
+        sangria = min((_columnas(linea) for linea in resto if linea.strip() and _columnas(linea) > propia), default=0)
+        debajo = "\n".join(_sangrar_menos(linea, sangria).rstrip() for linea in resto).strip("\n")
+        enteras.append((" ".join(filter(None, parrafo)), debajo))
+    return enteras
+
+
 def archivar_hechas(carpeta, fecha):
     """Pasa las tareas marcadas de `Tareas.md` al principio de `Tareas-hechas.md`, cada una con las líneas que lleva debajo.
 
@@ -332,12 +358,14 @@ def archivar_hechas(carpeta, fecha):
         ruta_tareas = carpeta / "Tareas.md"
         texto = leer(ruta_tareas)
         tareas = leer_tareas(texto)
-        hechas = {tarea.linea: [f"- {fecha} · {tarea.texto}\n"] for tarea in tareas if tarea.hecha}
+        lineas = texto.splitlines(keepends=True)
+        hechas = {
+            tarea.linea: [f"- {fecha} · {_CASILLA.match(lineas[tarea.linea].rstrip()).group(4)}\n"] for tarea in tareas if tarea.hecha
+        }
         if not hechas:
             return 0
 
-        lineas = texto.splitlines(keepends=True)
-        duenas, madres = _de_quien_es_cada_linea(lineas, tareas)
+        duenas, madres = _de_quien_es_cada_linea(lineas, {tarea.linea for tarea in tareas})
         suben = {None: 0}  # columnas que pierde cada tarea al irse las que la contienen
         for casilla, madre in madres.items():
             suben[casilla] = suben[madre] + (_columnas(lineas[casilla]) - _columnas(lineas[madre]) if madre in hechas else 0)
@@ -372,8 +400,10 @@ def archivar_hechas(carpeta, fecha):
 
 def leer_hechas(texto):
     """Las tareas de `Tareas-hechas.md`, en el orden del fichero: la más reciente, primero."""
-    encontradas = (_HECHA.match(linea) for _, linea in _fuera_de_comentarios(texto.splitlines()))
-    return [Hecha(hecha.group(1) or "", hecha.group(2).strip()) for hecha in encontradas if hecha]
+    lineas = texto.splitlines()
+    encontradas = {indice: hecha for indice, linea in _fuera_de_comentarios(lineas) if (hecha := _HECHA.match(linea))}
+    enteras = _enteras(lineas, {indice: hecha.group(2) for indice, hecha in encontradas.items()})
+    return [Hecha(hecha.group(1) or "", *entera) for hecha, entera in zip(encontradas.values(), enteras)]
 
 
 def leer_bitacora(texto, limite=None):
@@ -429,8 +459,9 @@ def seguir_por(cuerpo):
 
 def _reglas_de_lecciones(texto):
     """La regla de cada lección (lo que va antes del « — por qué »); el porqué se queda en el fichero."""
-    lineas = [linea for _, linea in _fuera_de_comentarios(texto.splitlines()) if linea.startswith("- ")]
-    return [linea.split(" — ")[0].rstrip() for linea in lineas]
+    lineas = texto.splitlines()
+    primeras = {indice: linea for indice, linea in _fuera_de_comentarios(lineas) if linea.startswith("- ")}
+    return [regla.split(" — ")[0].rstrip() for regla, _ in _enteras(lineas, primeras)]
 
 
 def lecciones_de(raiz, tope=TOPE_LECCIONES):
@@ -463,14 +494,20 @@ def _recortar(texto, cupo, aviso):
     return texto[: max(0, cupo - len(aviso))].rstrip() + aviso
 
 
-def _recortar_tareas(cabecera, lineas, cupo, ruta):
-    """Acorta las más largas: siguen estando todas, que es lo que dice el panel."""
-    entero = "".join([cabecera, *lineas])
+def _recortar_tareas(cabecera, lineas, detalles, cupo, ruta):
+    """Acorta las más largas: siguen estando todas, que es lo que dice el panel. Lo que llevan debajo (`detalles`)
+    se queda con el sitio que dejan sus textos."""
+    entero = "".join([cabecera, *(linea + detalle for linea, detalle in zip(lineas, detalles))])
     if len(entero) <= cupo:
         return entero
     aviso = t("\n[Tareas recortadas: enteras, en `{ruta}`]\n", ruta=ruta)
-    cupos = _repartir(cupo - len(cabecera) - len(aviso), [len(linea) for linea in lineas])
-    return "".join([cabecera, *(_recortar(linea, suyo, "…\n") for linea, suyo in zip(lineas, cupos)), aviso])
+    hueco = cupo - len(cabecera) - len(aviso)
+    cupos = _repartir(hueco, [len(linea) for linea in lineas])
+    de_debajo = _repartir(hueco - sum(cupos), [len(detalle) for detalle in detalles])
+    partes = [cabecera]
+    for linea, suyo, detalle, resto in zip(lineas, cupos, detalles, de_debajo):
+        partes += [_recortar(linea, suyo, "…\n"), _recortar(detalle, resto, "…\n") if resto > 2 else ""]
+    return "".join([*partes, aviso])
 
 
 def _recortar_entrada(texto, cuerpo, cupo, ruta):
@@ -504,6 +541,7 @@ def construir_resumen(nombre, carpeta, reglas, tope=TOPE_RESUMEN, lecciones=""):
 
     primeras = abiertas[:TAREAS_EN_RESUMEN]
     lineas = [f"- [ ] {tarea.texto}\n" for tarea in primeras]
+    detalles = [textwrap.indent(tarea.debajo + "\n", "  ") if tarea.debajo else "" for tarea in primeras]
     if abiertas:
         cuantas = (
             t("{primeras} de {abiertas}; el resto, en `Tareas.md`", primeras=len(primeras), abiertas=len(abiertas))
@@ -520,8 +558,8 @@ def construir_resumen(nombre, carpeta, reglas, tope=TOPE_RESUMEN, lecciones=""):
         entrada = t("## Última entrada de la bitácora\n\n### {titulo}\n\n{cuerpo}\n", titulo=entradas[0].titulo, cuerpo=cuerpo)
 
     hueco = tope - len(presentacion) - len(reglas) - 4  # los saltos que separan las cinco partes
-    _, para_tareas, para_entrada = _repartir(hueco, [len(ficha), len(cabecera) + sum(map(len, lineas)), len(entrada)])
-    tareas = _recortar_tareas(cabecera, lineas, para_tareas, carpeta / "Tareas.md")
+    _, para_tareas, para_entrada = _repartir(hueco, [len(ficha), len(cabecera) + sum(map(len, lineas + detalles)), len(entrada)])
+    tareas = _recortar_tareas(cabecera, lineas, detalles, para_tareas, carpeta / "Tareas.md")
     entrada = _recortar_entrada(entrada, cuerpo, para_entrada, carpeta / "Bitacora.md")
     aviso = t("\n\n[Ficha recortada: entera, en `{ruta}`]\n", ruta=carpeta / "Ficha.md")
     ficha = _recortar(ficha, hueco - len(tareas) - len(entrada), aviso)

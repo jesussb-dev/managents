@@ -1,4 +1,7 @@
+import contextlib
 import dataclasses
+import errno
+import io
 import json
 import os
 import subprocess
@@ -9,6 +12,7 @@ from pathlib import Path
 from unittest import mock
 
 from managents import boveda, informe, servicios
+from tests.a_la_vez import a_la_vez
 
 HORA = "2026-12-20T10:00:00.000Z"
 
@@ -848,6 +852,45 @@ class Guardar(unittest.TestCase):
         informe.anotar_parada(datos, "cb35fa6e", "2026-12-20T10:00:00+01:00")
         self.assertEqual(informe.leer_apunte(datos, "cb35fa6e"), {"tope": 30, "parado_a_mano": "2026-12-20T10:00:00+01:00"})
         self.assertIsNone(informe.leer_apunte(datos, "00000000"))
+
+    def test_la_parada_y_la_entrada_a_la_vez_se_quedan_las_dos(self):
+        datos = Path(self.notas) / "datos"
+        informe.apuntar(datos, "cb35fa6e", {"informe": "x.md"})
+        a_la_vez(self, lambda: informe.anotar_parada(datos, "cb35fa6e", "10:00"), lambda: informe.anotar_entrada(datos, "cb35fa6e"))
+        self.assertEqual(
+            informe.leer_apunte(datos, "cb35fa6e"), {"informe": "x.md", "parado_a_mano": "10:00", "en_la_bitacora": True}
+        )
+
+    def test_el_lanzamiento_no_borra_la_parada_que_llego_antes(self):
+        datos = Path(self.notas) / "datos"  # el agente ya se ve y se puede parar antes de que se apunte su lanzamiento
+        informe.anotar_parada(datos, "cb35fa6e", "10:00")
+        informe.apuntar(datos, "cb35fa6e", {"informe": "x.md"})
+        self.assertEqual(informe.leer_apunte(datos, "cb35fa6e"), {"informe": "x.md", "parado_a_mano": "10:00"})
+
+    def test_un_apunte_que_no_se_puede_leer_no_se_pisa(self):
+        datos = Path(self.notas) / "datos"
+        informe.apuntar(datos, "cb35fa6e", {"informe": "x.md"})
+        for nombre, anotar in (
+            ("parada", lambda: informe.anotar_parada(datos, "cb35fa6e", "10:00")),
+            ("entrada", lambda: informe.anotar_entrada(datos, "cb35fa6e")),
+        ):
+            with self.subTest(nombre), mock.patch.object(Path, "read_text", side_effect=OSError(errno.EMFILE, "x")):
+                with self.assertRaises(OSError) as error:
+                    anotar()
+                self.assertEqual(error.exception.errno, errno.EMFILE)
+        self.assertEqual(informe.leer_apunte(datos, "cb35fa6e"), {"informe": "x.md"})
+
+    def test_un_apunte_roto_se_aparta_entero(self):
+        datos = Path(self.notas) / "datos"
+        informe.apuntar(datos, "cb35fa6e", {})
+        (fichero,) = (datos / "agentes").iterdir()
+        fichero.write_text('{"informe": "x.m', encoding="utf-8")
+        with contextlib.redirect_stderr(io.StringIO()) as dicho:
+            informe.anotar_entrada(datos, "cb35fa6e")
+        self.assertEqual(informe.leer_apunte(datos, "cb35fa6e"), {"en_la_bitacora": True})
+        (apartado,) = (datos / "agentes").glob("*.roto")
+        self.assertEqual(apartado.read_text(encoding="utf-8"), '{"informe": "x.m')
+        self.assertIn(str(apartado), dicho.getvalue())
 
 
 if __name__ == "__main__":

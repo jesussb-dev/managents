@@ -1177,20 +1177,16 @@ def leer_apunte(datos, identificador):
 
 
 def apuntar(datos, identificador, apunte):
-    ruta = _apunte(datos, identificador)
-    ruta.parent.mkdir(parents=True, exist_ok=True)
-    boveda._escribir(ruta, json.dumps(apunte, ensure_ascii=False, indent=1))
+    """Añade eso a su apunte. Lo demás se queda: los que escriben (el lanzamiento, la parada, la entrada) no van en orden, que
+    a un agente se le puede parar antes de que se apunte su lanzamiento, y desde otro ManAgents."""
+    boveda.cambiar_json(_apunte(datos, identificador), lambda hay: {**hay, **apunte})
 
 
 def anotar_entrada(datos, identificador):
     """Que su entrada ya está en la bitácora: si la persona la borra, no se vuelve a poner."""
-    apunte = leer_apunte(datos, identificador) or {}
-    apunte["en_la_bitacora"] = True
-    apuntar(datos, identificador, apunte)
+    apuntar(datos, identificador, {"en_la_bitacora": True})
 
 
 def anotar_parada(datos, identificador, momento):
     """Que se paró desde el panel: así el informe no lo atribuye al tope."""
-    apunte = leer_apunte(datos, identificador) or {}
-    apunte["parado_a_mano"] = momento
-    apuntar(datos, identificador, apunte)
+    apuntar(datos, identificador, {"parado_a_mano": momento})

@@ -1,8 +1,10 @@
 """Lee y escribe las notas de un proyecto en la bóveda y construye su resumen de arranque."""
 
 import fcntl
+import json
 import os
 import re
+import sys
 import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -87,6 +89,41 @@ def en_exclusiva(carpeta):
         yield
     finally:
         os.close(abierta)
+
+
+def leer_json(ruta):
+    """El objeto de un fichero JSON. Solo si no hay fichero está vacío: si no se puede leer da `OSError`, y roto, `ValueError`."""
+    try:
+        leido = json.loads(Path(ruta).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(leido, dict):
+        raise ValueError("no es un objeto")
+    return leido
+
+
+def cambiar_json(ruta, cambio):
+    """Cambia un fichero JSON sobre lo que haya ahora en el disco, también lo que acabe de escribir otro ManAgents.
+
+    `cambio(datos)` devuelve los nuevos, o None para dejarlo como está. Si no se puede leer da `OSError` y no escribe: lo haría
+    encima de todo. Si está roto lo aparta entero, por si se puede recuperar algo a mano, y empieza otro.
+    """
+    ruta = Path(ruta)
+    ruta.parent.mkdir(parents=True, exist_ok=True)  # antes de pedir el turno, que sin carpeta no lo hay
+    with en_exclusiva(ruta.parent):
+        datos, roto = {}, False
+        try:
+            datos = leer_json(ruta)
+        except ValueError:
+            roto = True
+        nuevos = cambio(datos)
+        if nuevos is None:
+            return
+        if roto:
+            apartado = ruta.with_name(f"{ruta.name}.{uuid.uuid4().hex}.roto")
+            os.replace(ruta, apartado)
+            print(t("managents: {fichero} no se entiende; se aparta en {ruta}", fichero=ruta.name, ruta=apartado), file=sys.stderr)
+        _escribir(ruta, json.dumps(nuevos, ensure_ascii=False, indent=1) + "\n")
 
 
 def leer_cabecera(texto):

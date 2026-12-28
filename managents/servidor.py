@@ -1138,7 +1138,10 @@ class Panel:
             if accion == "parar":
                 herramienta.parar_agente(proyecto, agente["id"])
                 momento = datetime.now().astimezone().isoformat(timespec="seconds")
-                informe.anotar_parada(self.configuracion.datos, agente["id"], momento)
+                try:
+                    informe.anotar_parada(self.configuracion.datos, agente["id"], momento)
+                except OSError as error:  # parado está: contestar con un error haría pensar que no
+                    print(t("managents: no se pudo apuntar que el agente {id} se paró a mano: {error}", id=agente["id"], error=error), file=sys.stderr)
                 return {"agentes": self._como_quedan(proyecto)}
             return self._adjuntar(proyecto, agente, herramienta, fuera)
         except FalloDeHerramienta as fallo:

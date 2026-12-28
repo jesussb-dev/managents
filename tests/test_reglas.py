@@ -181,11 +181,10 @@ class NoActiva(Base):
 
 class ElAgente(Base):
     def test_solo_lleva_los_controles_si_el_proyecto_los_tiene(self):
-        self.assertIsNone(reglas.ajustes_del_agente(self.proyecto, self.conf))
+        self.assertIsNone(reglas.ganchos_del_agente(self.proyecto, self.conf))
         reglas.instalar(self.conf)
         self.controles._enganchar_claude({})
-        fichero = reglas.ajustes_del_agente(self.proyecto, self.conf)
-        orden = json.loads(fichero.read_text())["hooks"]["PreToolUse"][0]["hooks"][0]
+        orden = reglas.ganchos_del_agente(self.proyecto, self.conf)["PreToolUse"][0]["hooks"][0]
         self.assertTrue(orden["command"].endswith("guardian.py' agente"), orden["command"])
         self.assertEqual(orden["onFailure"], "block")
 

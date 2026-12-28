@@ -15,7 +15,7 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
-from managents import agentes, boveda, config, informe, servicios
+from managents import agentes, boveda, config, informe, servicios, vivo
 from managents.herramientas import FalloDeHerramienta
 from managents.herramientas import opencode_agentes as oa
 from managents.herramientas.opencode import OpenCode
@@ -179,7 +179,7 @@ class Lanzar(Base):
         self.lanzar()
         (orden,) = self.lanzadas("systemd-run")
         variables = [o.split("=", 2)[1] for o in orden if o.startswith("--setenv=")]
-        self.assertEqual(variables, ["MANAGENTS_FIN", "MANAGENTS_CASA", "PATH", "HOME", "XDG_DATA_HOME", "OPENCODE_CONFIG_CONTENT"])
+        self.assertEqual(variables, ["MANAGENTS_FIN", "MANAGENTS_CASA", "MANAGENTS_NOMBRE", "PATH", "HOME", "XDG_DATA_HOME", "OPENCODE_CONFIG_CONTENT"])
         self.assertIn("--setenv=PATH=/usr/bin", orden)
         self.assertIn("--setenv=HOME=/home/x", orden)
 
@@ -232,6 +232,16 @@ class Lanzar(Base):
         (orden,) = self.lanzadas("systemd-run")
         self.assertIn("ExecStartPre=/bin/sh -c '! test -w \"$$MANAGENTS_CASA\"'", orden)
         self.assertIn(f"--setenv=MANAGENTS_CASA={pwd.getpwuid(os.getuid()).pw_dir}", orden)
+
+    def test_sabe_como_ponerse_nombre_y_puede_escribirlo(self):
+        lanzado = self.lanzar()
+        (orden,) = self.lanzadas("systemd-run")
+        nombre = vivo.fichero_de_nombre(lanzado["afirmaciones"])
+        self.assertIn(f"--setenv=MANAGENTS_NOMBRE={nombre}", orden)
+        (escribibles,) = [parte for parte in orden if parte.startswith("ReadWritePaths=")]
+        self.assertIn(f'"{nombre.parent}"', escribibles)
+        instrucciones = (self.carpeta / "0a1b2c3d" / "instrucciones.md").read_text(encoding="utf-8")
+        self.assertIn(f'`{vivo.orden_de_nombrar()} "', instrucciones)
 
     def test_una_ruta_con_espacios_y_comillas_es_una_sola(self):
         self.assertEqual(oa.lista_de_rutas(["/a b/c", '-/d"e\\f']), '"/a b/c" "-/d\\"e\\\\f"')

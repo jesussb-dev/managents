@@ -22,10 +22,10 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from managents import agentes, encuentro, informe, servicios, sesiones
+from managents import agentes, encuentro, informe, servicios, sesiones, vivo
 from managents.herramientas import opencode_base
 from managents.herramientas.base import FalloDeHerramienta
-from managents.idioma import t
+from managents.idioma import largo, t
 
 ESPERA_DE_LANZAMIENTO = 30  # segundos para crear el worktree o arrancar la unidad
 ESPERA_DE_PARADA = 5  # segundos que se espera a que la unidad deje de estar activa tras «Parar»
@@ -123,7 +123,7 @@ def _sin_la_llave_del_panel(entorno):
 
 
 def orden_de_lanzamiento(
-    identificador, carpeta, worktree, opencode, modelo, nombre, encargo, minutos, conf, entorno, escribibles
+    identificador, carpeta, worktree, opencode, modelo, nombre, encargo, minutos, conf, entorno, escribibles, afirmaciones
 ):
     """La unidad de systemd que ejecuta al agente. `carpeta` es la suya en los datos de ManAgents: ahí
     escribe systemd lo que sale (sus sucesos y sus errores) y cómo acabó (`fin`). Todo el disco es de solo
@@ -163,6 +163,7 @@ def orden_de_lanzamiento(
         f"ExecStopPost={al_parar}",
         f"--setenv=MANAGENTS_FIN={Path(carpeta) / 'fin'}",
         f"--setenv=MANAGENTS_CASA={_casa()}",
+        f"--setenv=MANAGENTS_NOMBRE={vivo.fichero_de_nombre(afirmaciones)}",
         *variables,
         f"--setenv=OPENCODE_CONFIG_CONTENT={json.dumps(conf, ensure_ascii=False)}",
         "--",
@@ -340,7 +341,9 @@ class AgentesDeOpenCode:
         suya = self._suya(identificador)
         suya.mkdir(parents=True)
         fichero = suya / "instrucciones.md"
-        fichero.write_text(agentes.instrucciones(proyecto, configuracion, tarea, rutas=(afirmaciones, guardado)), encoding="utf-8")
+        reglas = agentes.instrucciones(proyecto, configuracion, tarea, rutas=(afirmaciones, guardado))
+        nombrarse = largo("ponerse-nombre", orden=vivo.orden_de_nombrar())
+        fichero.write_text(f"{reglas.rstrip()}\n\n{nombrarse}", encoding="utf-8")
         apunte = {
             "id": identificador,
             "proyecto": proyecto.nombre,
@@ -364,6 +367,7 @@ class AgentesDeOpenCode:
             rutas_escribibles(
                 worktree, comun.salida.strip(), configuracion.boveda, afirmaciones, suya, self.datos, self.entorno
             ),
+            afirmaciones,
         )
         resultado = self._correr(orden, directorio=str(worktree), espera=ESPERA_DE_LANZAMIENTO)
         if resultado.codigo != 0:

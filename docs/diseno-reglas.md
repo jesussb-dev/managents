@@ -94,7 +94,7 @@ Un guion nuevo, aparte de `gancho.py`, que es solo de apuntar y sale siempre con
   vez. Es la misma orden para B y para D, y B se la prohíbe al agente.
 - **Dónde.** En `.claude/settings.local.json` del proyecto, conservando lo que haya, y anotado en
   `.git/info/exclude` si git no lo ignora. No se sube: a otra persona le bloquearía el trabajo. El
-  agente autónomo lo recibe con `--settings`, porque trabaja en un worktree.
+  agente autónomo lo recibe con `--settings`, junto a [cómo ponerse nombre](diseno.md#sesiones), porque trabaja en un worktree.
 
 ## D: ganchos de git
 

@@ -183,7 +183,7 @@ los avisos.
 - **Vacío, vuelve el automático.** Al borrar la conversación o el agente se olvida.
 - **El agente sigue siendo el de su tarea:** su informe, su rama y el no lanzar dos veces la misma no miran el nombre.
 
-**La sesión se pone nombre sola** cuando sabe de qué va el trabajo, y otra vez solo si pasa a ser otro. ManAgents la abre con
+**La sesión y el agente se ponen nombre solos.** La sesión, cuando sabe de qué va el trabajo, y otra vez solo si pasa a ser otro. ManAgents la abre con
 `-n`, y así Claude Code no genera un título: sin esto, todas se llamarían `<Proyecto> · <fecha>`.
 
 - **Cómo:** se le da una orden, `nombrar.py "<nombre>"`, que lo deja en un fichero solo suyo (`MANAGENTS_NOMBRE`). El permiso
@@ -191,7 +191,9 @@ los avisos.
 - **Cuándo se le dice:** en Claude Code, un gancho (`recordar.py`) lo añade junto a cada mensaje hasta que tiene nombre. En el
   resumen de arranque casi nunca hacía caso: 3 de 14 veces, y con el gancho, 14 de 14 (Haiku y Opus). En OpenCode va en las
   instrucciones, y no se ha medido con un modelo real.
-- **El de la persona manda.** El de la sesión se guarda aparte, en `nombres-propuestos.json`, y sale si la persona no ha puesto
+- **El agente autónomo, igual,** y así su tarjeta dice en qué anda y no solo su tarea, que sigue debajo. Su nombre está en un
+  fichero junto a sus afirmaciones: se lee al listarlo y se va al borrarlo.
+- **El de la persona manda.** El de una sesión se guarda aparte, en `nombres-propuestos.json`, y sale si la persona no ha puesto
   uno o lo quita. No se hereda con `/clear` ni con `/new`: la conversación nueva se pone el suyo.
 - **Coste:** unos cien tokens y una llamada, que se ve en la conversación.
 - **Dónde no:** en la terminal externa, al redactar la ficha o definir un proyecto, que ya tienen su título, y al reanudar una

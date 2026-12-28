@@ -15,7 +15,7 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
-from managents import boveda, informe, reglas, servicios, sesiones
+from managents import boveda, informe, reglas, servicios, sesiones, vivo
 from managents.herramientas.base import FalloDeHerramienta
 from managents.idioma import largo, marca, t
 
@@ -145,7 +145,7 @@ def _modelo(configuracion, elegido):
 
 
 def orden_de_lanzamiento(proyecto, configuracion, tarea, fichero, claude="claude", modelo=None, ajustes=None):
-    """Con `ajustes`, la sesión lleva ese fichero: los controles de las reglas, si el proyecto los tiene."""
+    """Con `ajustes`, la sesión lleva ese fichero: cómo ponerse nombre y, si el proyecto los tiene, los controles de las reglas."""
     orden = [
         claude,
         "--bg",
@@ -399,9 +399,12 @@ class Agentes:
         fichero.write_text(texto, encoding="utf-8")
 
         try:
-            ajustes = reglas.ajustes_del_agente(proyecto, configuracion)
+            controles = reglas.ganchos_del_agente(proyecto, configuracion)
         except reglas.NoSePuede as error:  # sin saber si lleva controles, no se lanza sin ellos
             raise Fallo(str(error)) from error
+        ajustes = fichero.with_suffix(".json")  # uno por agente: dice dónde deja su nombre
+        suyos = vivo.con_nombre({"hooks": controles or {}}, vivo.fichero_de_nombre(afirmaciones))
+        ajustes.write_text(json.dumps(suyos, ensure_ascii=False), encoding="utf-8")
         orden = orden_de_lanzamiento(
             proyecto, configuracion, tarea, fichero, claude=self.claude, modelo=modelo, ajustes=ajustes
         )

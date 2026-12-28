@@ -66,7 +66,7 @@ export async function conectar(puerto, url) {
     const r = await enviar('Page.captureScreenshot', { format: 'png' });
     writeFileSync(ruta, Buffer.from(r.data, 'base64'));
   };
-  const tamano = (ancho, alto) => enviar('Emulation.setDeviceMetricsOverride', { width: ancho, height: alto, deviceScaleFactor: 1, mobile: false });
+  const tamano = (ancho, alto, densidad = 1) => enviar('Emulation.setDeviceMetricsOverride', { width: ancho, height: alto, deviceScaleFactor: densidad, mobile: false });
   const teclear = (texto) => enviar('Input.insertText', { text: texto });
   const tecla = async (key, code, keyCode, extra = {}) => {
     const base = { key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode, ...extra };
@@ -94,7 +94,8 @@ export async function conectar(puerto, url) {
     await enviar('Page.navigate', { url: direccion });
   };
   // Vídeo de lo que ocurre en la página: `GRABAR=<ruta>.webm node falso-1-abrir.mjs <carpeta>` o `grabar(ruta)`.
-  // Chrome solo manda un cuadro cuando la página cambia; cada uno dura hasta el siguiente.
+  // Chrome solo manda un cuadro cuando la página cambia; cada uno dura hasta el siguiente. En `.mkv` va casi sin pérdida, para
+  // sacar de ahí otra cosa.
   let parar = null;
   const grabar = async (ruta) => {
     const carpeta = mkdtempSync(join(tmpdir(), 'grabacion-'));
@@ -105,7 +106,7 @@ export async function conectar(puerto, url) {
       cuadros.push({ fichero, t: cuadro.metadata.timestamp });
       ws.send(JSON.stringify({ id: ++numero, method: 'Page.screencastFrameAck', params: { sessionId: cuadro.sessionId } }));
     };
-    await enviar('Page.startScreencast', { format: 'jpeg', quality: 80, everyNthFrame: 1 });
+    await enviar('Page.startScreencast', { format: 'jpeg', quality: ruta.endsWith('.mkv') ? 97 : 80, everyNthFrame: 1 });
     parar = () => {
       alLlegarUnCuadro = null;
       parar = null;
@@ -119,8 +120,9 @@ export async function conectar(puerto, url) {
       // `ffmpeg` (2026-12-21); así comparten búfer. Los ajustes de tiempo real de VP9 tardan 11 s donde los de por
       // defecto tardan 291 (3,6 min de vídeo).
       const vp9 = ['-b:v', '0', '-crf', '38', '-deadline', 'realtime', '-cpu-used', '8', '-row-mt', '1'];
+      const codec = { mp4: ['libx264'], mkv: ['libx264', '-qp', '0', '-preset', 'ultrafast'] }[ruta.split('.').at(-1)] || ['libvpx-vp9', ...vp9];
       const salida = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'concat', '-safe', '0', '-i', join(carpeta, 'lista.txt'),
-        '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p,fps=25', '-c:v', ruta.endsWith('.mp4') ? 'libx264' : 'libvpx-vp9', ...(ruta.endsWith('.mp4') ? [] : vp9), ruta]);
+        '-vf', 'pad=ceil(iw/2)*2:ceil(ih/2)*2,format=yuv420p,fps=25', '-c:v', ...codec, ruta]);
       if (salida.status !== 0) {
         // Los cuadros se quedan: con su lista.txt se puede volver a sacar el vídeo a mano.
         throw new Error(`ffmpeg falló (código ${salida.status}, señal ${salida.signal}${salida.error ? `, ${salida.error.message}` : ''}): ${salida.stderr}. Los cuadros siguen en ${carpeta}`);

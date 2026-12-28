@@ -137,10 +137,10 @@ consomme pas de tokens. Les sessions et les agents que vous ouvrez, si.
 
 Un agent autonome prend une tâche et y travaille sans que vous soyez là.
 
-![Lancer un agent sur une tâche, suivre son journal, lire son rapport et le conserver](docs/imagenes/en/agente.webp)
+![Lancer un agent sur une tâche, suivre son journal, lire son rapport, voir ses changements et les approuver](docs/imagenes/en/agente.webp)
 
-*Lancer un agent, suivre son journal, lire le rapport et le conserver. Le modèle est simulé ; le rapport est
-écrit par ManAgents.*
+*Lancer un agent, suivre son journal, lire le rapport, voir ses changements et les approuver. Le modèle et GitHub sont
+simulés ; le rapport est écrit par ManAgents.*
 
 Pour en utiliser un :
 

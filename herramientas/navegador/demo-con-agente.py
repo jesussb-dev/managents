@@ -26,6 +26,7 @@ RAIZ = Path(os.environ.get("MANAGENTS_DEMO_RAIZ", "/no-existe"))
 TEXTOS = {
     "es": {
         "patrones": (r"escribe en `([^`]+)`", r"en\s+`([^`]+)`\s+cambia"),
+        "nombre": "Hora de la última lectura",
         "miro": "Miro la página y escribo primero la prueba.",
         "falla": "Falla, como debe: la hora aún no está. La añado.",
         "lectura": "Última lectura",
@@ -37,6 +38,7 @@ TEXTOS = {
     },
     "en": {
         "patrones": (r"achieved in `([^`]+)`", r"in\s+`([^`]+)`\s+change"),
+        "nombre": "Latest reading time",
         "miro": "I look at the page and write the test first.",
         "falla": "It fails, as it should: the time is not there yet. I add it.",
         "lectura": "Latest reading",
@@ -167,7 +169,7 @@ def lanzar(argumentos):
     time.sleep(float(os.environ.get("MANAGENTS_DEMO_TARDA", 0)))  # lo que tarda `claude --bg` en volver
     apuntar(agente)
     trabaja = subprocess.Popen(
-        [sys.executable, __file__, "trabajar", valor("--append-system-prompt-file"), argumentos[-1]],
+        [sys.executable, __file__, "trabajar", valor("--append-system-prompt-file"), valor("--settings"), argumentos[-1]],
         start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     (RAIZ / "agente.pid").write_text(str(trabaja.pid), encoding="utf-8")
     print(f"backgrounded · {agente['id']} · {agente['name']}")
@@ -191,7 +193,7 @@ def parar(borrar=False):
         (RAIZ / "agente.json").unlink()
 
 
-def trabajar(instrucciones, encargo):
+def trabajar(instrucciones, ajustes, encargo):
     agente = json.loads((RAIZ / "agente.json").read_text(encoding="utf-8"))[0]
     worktree, repo = Path(agente["cwd"]), Path.cwd()
     reglas = Path(instrucciones).read_text(encoding="utf-8")
@@ -236,6 +238,7 @@ def trabajar(instrucciones, encargo):
 
     apunta("worktree-state", worktreeSession={"originalHeadCommit": base, "worktreeBranch": rama, "worktreePath": str(worktree), "originalBranch": "main"})
     apunta("user", message={"content": encargo})
+    Path(json.loads(Path(ajustes).read_text(encoding="utf-8"))["env"]["MANAGENTS_NOMBRE"]).write_text(textos["nombre"], encoding="utf-8")
     dice(textos["miro"])
     usa("Read", {"file_path": str(worktree / "index.html")})
     escribe("Write", "tests/test_pagina.py", PRUEBA)

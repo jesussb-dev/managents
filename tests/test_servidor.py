@@ -19,7 +19,7 @@ from types import SimpleNamespace
 from unittest import mock
 from urllib.parse import urlencode
 
-from managents import agentes, avisos, boveda, config, editor, guardian, idioma, informe, puerta, reglas, servicios, servidor, sesiones, terminales, vivo
+from managents import agentes, avisos, baja, boveda, config, editor, guardian, idioma, informe, puerta, reglas, servicios, servidor, sesiones, terminales, vivo
 from tests.test_reglas import REGLA
 from tests.test_servicios import Maquina, contenedor
 
@@ -2776,6 +2776,151 @@ class Agentes(ConServidor):
         self.panel.fusiones.paso(self.CORTO)
         self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "borrar", "id": self.CORTO})[0], 200)
         self.assertIsNone(self.panel.fusiones.leer(self.CORTO))
+
+    # ---- Borrar el proyecto mientras algo suyo empieza o sigue ----
+
+    def baja(self, panel=None, proyecto="Demo"):
+        """Con otro panel, el borrado lo pide otro ManAgents que tiene los mismos proyectos."""
+        self.maquina.responder(["systemctl", "--user", "is-active"], servicios.Resultado(3, "inactive\n", ""))
+        if panel is None:
+            estado, datos = self.pedir("POST", "/api/baja", {"proyecto": proyecto, "confirmacion": proyecto})
+            return estado, datos.get("error", "")
+        try:
+            panel.borrar_proyecto(proyecto, proyecto)
+        except servidor.Fallo as fallo:
+            return fallo.estado, fallo.mensaje
+        return 200, ""
+
+    def otro_managents(self):
+        return servidor.Panel(self.configuracion, operador=self.panel.operador, herramienta=self.panel.herramienta, abiertas=self.abiertas)
+
+    def test_con_una_fusion_en_curso_no_se_borra_el_proyecto_y_al_acabar_si(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        self.aprobar(punta)
+        for quien in (None, self.otro_managents()):
+            with self.subTest(otro=bool(quien)):
+                estado, error = self.baja(quien)
+                self.assertEqual((estado, "Se está fusionando el trabajo de un agente: «Tercera, para el agente»" in error), (409, True), error)
+        self.assertIn("Se está fusionando", " ".join(self.pedir("GET", "/api/baja?nombre=Demo")[1]["impedimentos"]))
+        self.panel.fusiones.paso(self.CORTO)
+        self.assertEqual(self.dichos, [("fusionada", "Tercera, para el agente")])
+        self.assertEqual(self.baja(), (200, ""))
+
+    def test_la_fusion_de_otro_proyecto_no_impide_borrar_este(self):
+        self.con_rama()
+        self.con_git_de_verdad()
+        self.panel.fusiones.empezar("ab12cd34", "Otro", self.repo.parent / "Otro", "una", "1a", "2b", puerta.Situacion(puerta.SIN_GITHUB))
+        self.assertEqual(self.baja(), (200, ""))
+
+    def test_la_fusion_se_reconoce_por_la_carpeta_aunque_el_proyecto_cambie_de_nombre(self):
+        self.con_rama()
+        self.con_git_de_verdad()
+        self.panel.fusiones.empezar("ab12cd34", "Como se llamaba", self.repo, "una", "1a", "2b", puerta.Situacion(puerta.SIN_GITHUB))
+        self.assertIn("«una»", self.baja()[1])
+
+    def test_si_otro_lo_borra_justo_antes_ya_no_esta(self):
+        turno = baja.a_solas
+
+        def tarde(ruta):
+            shutil.rmtree(self.notas)
+            shutil.rmtree(self.repo)
+            return turno(ruta)
+
+        with mock.patch.object(baja, "a_solas", tarde):
+            self.assertEqual(self.baja()[0], 404)
+
+    def test_si_el_disco_no_da_turnos_se_trabaja_igual_pero_no_se_borra(self):
+        with mock.patch.object(baja.fcntl, "flock", side_effect=OSError(37, "No locks available")):
+            self.assertEqual(self.pedir("POST", "/api/sesion", {"proyecto": "Demo"})[0], 200)
+            estado, error = self.baja()
+        self.assertEqual((estado, "No locks available" in error), (409, True), error)
+
+    def test_si_no_se_puede_leer_una_fusion_no_se_borra(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        self.aprobar(punta)
+        suyo = self.configuracion.datos / "fusiones" / f"{self.CORTO}.json"
+        suyo.unlink()
+        suyo.mkdir()  # está y no se puede leer, también para root
+        estado, error = self.baja()
+        self.assertEqual((estado, "No se sabe si se está fusionando" in error), (409, True), error)
+
+    def a_medias(self, objeto, metodo, pedir, proyecto="Demo"):
+        """Se pide el borrado, desde este ManAgents y desde otro, con lo otro empezado y sin acabar."""
+        real, dentro, sigue, dicho = getattr(objeto, metodo), threading.Event(), threading.Event(), []
+
+        def lento(*argumentos, **mas):
+            dentro.set()
+            sigue.wait(10)
+            return real(*argumentos, **mas)
+
+        with mock.patch.object(objeto, metodo, lento):
+            hilo = threading.Thread(target=lambda: dicho.append(pedir()))
+            hilo.start()
+            self.assertTrue(dentro.wait(10))
+            try:
+                for quien in (None, self.otro_managents()):
+                    estado, error = self.baja(quien, proyecto)
+                    self.assertEqual((estado, "se está abriendo, lanzando o borrando" in error), (409, True), error)
+                self.assertTrue(self.repo.exists() and self.notas.exists())
+            finally:
+                sigue.set()
+                hilo.join()
+        return dicho[0][0]
+
+    def test_no_se_borra_con_una_aprobacion_a_medias(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        self.assertEqual(self.a_medias(puerta, "situacion", lambda: self.aprobar(punta)), 200)
+        self.assertTrue(self.panel.fusiones.en_curso(self.CORTO))
+        self.assertIn("Se está fusionando", self.baja()[1])
+
+    def test_no_se_borra_mientras_se_lanza_un_agente_se_abre_una_sesion_o_arranca_un_servicio(self):
+        linea = next(n for n, una in enumerate((self.notas / "Tareas.md").read_text(encoding="utf-8").splitlines(), 1) if self.AUTO in una)
+        self.maquina.responder(["claude", "agents"], servicios.Resultado(0, "[]", ""))
+        for objeto, metodo, ruta, datos in (
+            (self.panel.herramienta, "lanzar_agente", "/api/agente", {"accion": "lanzar", "linea": linea, "texto": self.AUTO}),
+            (self.panel.operador, "arrancar", "/api/servicio", {"servicio": "api", "accion": "arrancar"}),
+            (self.abiertas, "abrir", "/api/sesion", {}),
+            (self.abiertas, "abrir", "/api/definir", {}),
+            (self.abiertas, "abrir", "/api/ficha", {"proyecto": "SinFicha"}),
+        ):
+            with self.subTest(ruta):
+                self.a_medias(objeto, metodo, lambda ruta=ruta, datos=datos: self.pedir("POST", ruta, {"proyecto": "Demo", **datos}), datos.get("proyecto", "Demo"))
+
+    def test_lo_que_se_pide_con_el_borrado_a_medias_espera_y_no_encuentra_el_proyecto(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        real, dentro, sigue, dicho = baja.borrar, threading.Event(), threading.Event(), []
+
+        def lento(*argumentos):
+            dentro.set()
+            sigue.wait(10)
+            return real(*argumentos)
+
+        with mock.patch.object(baja, "borrar", lento):
+            hilos = [threading.Thread(target=lambda: dicho.append(("baja", self.baja()[0])))]
+            hilos[0].start()
+            self.assertTrue(dentro.wait(10))
+            hilos.append(threading.Thread(target=lambda: dicho.append(("aprobar", self.aprobar(punta)[0]))))
+            hilos[1].start()
+            hilos[1].join(0.3)
+            self.assertEqual(dicho, [])
+            sigue.set()
+            for hilo in hilos:
+                hilo.join()
+        self.assertEqual(sorted(dicho), [("aprobar", 404), ("baja", 200)])
+        self.assertIsNone(self.panel.fusiones.leer(self.CORTO))
+
+    def test_si_el_proyecto_no_se_encuentra_al_acabar_su_fusion_se_avisa_igual(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        self.aprobar(punta)
+        with mock.patch.object(self.panel, "_buscar", side_effect=servidor.Fallo(409, "su ficha no se puede leer")):
+            self.panel.fusiones.paso(self.CORTO)
+        self.assertEqual(self.dichos, [("fusionada", "Tercera, para el agente")])
+        self.assertIn("márcala tú", self.panel.fusiones.leer(self.CORTO)["aviso"])
 
     def test_solo_se_ensenan_los_ficheros_y_los_commits_que_calcula_el_servidor(self):
         base, punta = self.con_rama()

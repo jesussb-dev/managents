@@ -7,6 +7,7 @@ Toda la API exige el token de este arranque y se comprueban `Host` y `Origin`.
 """
 
 import argparse
+import functools
 import hmac
 import html
 import json
@@ -104,6 +105,16 @@ def _montar_opencode(detectada, configuracion):
 
 # Cómo se monta cada herramienta que `detectar.detectar` puede encontrar, por su nombre.
 ADAPTADORES = {"opencode": _montar_opencode}
+
+
+def _usa_la_carpeta(metodo):
+    """Lo que deja algo en marcha en un proyecto (su nombre, lo primero): mientras empieza, no se puede borrar. Lo que mire
+    `_en_marcha` tiene que empezar por aquí; si no, entre que se mira y se mueve la carpeta, se cuela."""
+    @functools.wraps(metodo)
+    def con_turno(self, nombre, *argumentos, **mas):
+        with baja.en_uso(self._buscar(nombre).ruta):
+            return metodo(self, nombre, *argumentos, **mas)
+    return con_turno
 
 
 class Panel:
@@ -718,6 +729,7 @@ class Panel:
             )
         return {"terminal": terminal}
 
+    @_usa_la_carpeta
     def abrir_sesion(self, nombre, reanudar=None, fuera=False, herramienta=None, continuar=False):
         """Sesión nueva o reanudada: dentro del panel o, con `fuera`, en Konsole.
 
@@ -803,6 +815,11 @@ class Panel:
                 impedimentos.append(t("El servicio «{servicio}» está en marcha: páralo antes.", servicio=servicio["nombre"]))
             elif servicio["estado"] in ("desconocido", "externo"):
                 avisos.append(t("Servicio «{servicio}»: {detalle}", servicio=servicio["nombre"], detalle=servicio["detalle"]))
+        try:
+            for una in self.fusiones.de_proyecto(proyecto.nombre, proyecto.ruta):
+                impedimentos.append(t("Se está fusionando el trabajo de un agente: «{tarea}». Espera a que acabe.", tarea=self._titulo_de_fusion(una)))
+        except OSError as error:
+            impedimentos.append(t("No se sabe si se está fusionando algo suyo: {error}", error=error.strerror or error))
         return impedimentos, avisos
 
     def revisar_baja(self, nombre):
@@ -820,17 +837,17 @@ class Panel:
     def borrar_proyecto(self, nombre, confirmacion):
         """A la papelera, con su nombre escrito por la persona. Lo comprueba todo otra vez: desde que se
         abrió la ventana ha podido cambiar. Su coste se anota antes y se queda en el libro."""
-        with self._apertura:  # que no se reanude una sesión suya mientras se mueve
-            proyecto = self._buscar(nombre)
-            impedimentos, _ = self._en_marcha(proyecto)
-            if impedimentos:
-                raise Fallo(409, " ".join(impedimentos))
-            self._sesiones(proyecto)
-            self._volcar_codex([proyecto])
-            try:
+        try:
+            with baja.a_solas(self._buscar(nombre).ruta):  # que nada suyo empiece entre que se mira y se mueve
+                proyecto = self._buscar(nombre)  # otro ha podido borrarlo justo antes
+                impedimentos, _ = self._en_marcha(proyecto)
+                if impedimentos:
+                    raise Fallo(409, " ".join(impedimentos))
+                self._sesiones(proyecto)
+                self._volcar_codex([proyecto])
                 return {"borrado": proyecto.nombre, "papelera": baja.borrar(self.configuracion, proyecto, confirmacion)}
-            except baja.NoSePuede as error:
-                raise Fallo(error.codigo, str(error)) from error
+        except baja.NoSePuede as error:
+            raise Fallo(error.codigo, str(error)) from error
 
     def _controles(self, nombre):
         proyecto = self._buscar(nombre)
@@ -871,6 +888,7 @@ class Panel:
             raise Fallo(409, str(error)) from error
         return self.revisar_reglas(nombre)
 
+    @_usa_la_carpeta
     def definir_proyecto(self, nombre):
         """La sesión que pregunta y completa las notas. Va aparte del alta: si no se abre, el proyecto ya está."""
         proyecto = self._con_ficha(nombre)
@@ -882,6 +900,7 @@ class Panel:
 
         return self._abrir_dentro(proyecto, t("Definir · {proyecto}", proyecto=proyecto.nombre), componer, sesion=nueva, con_nombre=True)
 
+    @_usa_la_carpeta
     def crear_ficha(self, nombre, fuera=False):
         proyecto = self._buscar(nombre)
         if proyecto.notas:
@@ -948,6 +967,7 @@ class Panel:
     def servicios(self, nombre):
         return {"servicios": self._estados(self._buscar(nombre))}
 
+    @_usa_la_carpeta
     def actuar(self, nombre, identificador, accion):
         """Arranca o para un servicio. La orden sale de la configuración, no de la petición."""
         proyecto = self._buscar(nombre)
@@ -1085,6 +1105,7 @@ class Panel:
                 opciones.append({**opcion, "herramienta": herramienta.nombre, "defecto": defecto})
         return opciones
 
+    @_usa_la_carpeta
     def lanzar_agente(self, nombre, linea, texto, modelo=None, herramienta=None):
         """Lanza el agente autónomo sobre una tarea `#auto`, que se lee de la bóveda; con la herramienta
         de siempre si no se dice otra."""
@@ -1144,6 +1165,7 @@ class Panel:
         except Fallo:
             return None
 
+    @_usa_la_carpeta
     def actuar_sobre_agente(self, nombre, identificador, accion, commit=None, fuera=False, texto=""):
         """`texto`: con «nombrar», el nombre."""
         if accion not in ("parar", "adjuntar", "conservar", "borrar", "fusionar", "nombrar"):
@@ -1520,13 +1542,19 @@ class Panel:
         suya = reglas.Controles(self._buscar(estado["proyecto"]), self.configuracion, claude=self.herramienta.claude).puerta(estado["repo"])
         return suya if suya.activa else None
 
+    def _titulo_de_fusion(self, estado):
+        return (informe.leer_apunte(self.configuracion.datos, estado["agente"]) or {}).get("tarea") or estado["rama"]
+
     def _al_acabar_de_fusionar(self, estado):
         """Avisa y, si ha entrado, deja hecho lo que la persona haría después: conservar el informe y marcar la tarea."""
-        proyecto = self._buscar(estado["proyecto"])
-        titulo = (informe.leer_apunte(self.configuracion.datos, estado["agente"]) or {}).get("tarea") or estado["rama"]
-        self.avisos.de_fusion(estado, titulo)
+        self.avisos.de_fusion(estado, self._titulo_de_fusion(estado))  # lo primero: lo demás puede fallar
         if estado["paso"] != fusion.FUSIONADA:
             return None
+        try:
+            proyecto = self._buscar(estado["proyecto"])
+        except Fallo as fallo:  # ya no está, o su ficha no se puede leer
+            print(t("managents: fusionado, pero sin conservar el informe del agente {id}: {error}", id=estado["agente"], error=fallo), file=sys.stderr)
+            return t("No se ha podido marcar su tarea en la bóveda: márcala tú.")
         try:
             self._conservar(proyecto, self._agente(proyecto, estado["agente"]))
         except Fallo as fallo:

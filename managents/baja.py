@@ -4,8 +4,10 @@ La papelera es la de freedesktop.org, la que enseñan Dolphin y Nautilus: lo bor
 de dónde salió. Se mueve con un cambio de nombre: o va entero o no va, y si algo falla a medias se devuelve.
 """
 
+import fcntl
 import os
 import unicodedata
+from contextlib import contextmanager, suppress
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote
@@ -22,6 +24,47 @@ class NoSePuede(Exception):
     def __init__(self, codigo, mensaje):
         super().__init__(mensaje)
         self.codigo = codigo
+
+
+@contextmanager
+def en_uso(ruta):
+    """Mientras algo del proyecto empieza (una sesión, un agente, un servicio, una fusión), su carpeta no se borra. Si se está
+    borrando, espera: el proyecto hay que buscarlo ya dentro.
+
+    El turno es de la propia carpeta: vale entre hilos y entre dos ManAgents, no deja ficheros en el repo, y el sistema lo
+    suelta si el proceso muere. Pueden tenerlo varios a la vez; `a_solas`, solo uno y sin nadie más.
+    """
+    try:
+        abierta = os.open(ruta, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:  # sin carpeta no hay qué guardar: lo dice quien vaya a usarla
+        yield
+        return
+    try:
+        with suppress(OSError):  # un disco sin turnos no impide trabajar: ahí lo que no se deja es borrar
+            fcntl.flock(abierta, fcntl.LOCK_SH)
+        yield
+    finally:
+        os.close(abierta)
+
+
+@contextmanager
+def a_solas(ruta):
+    """El turno para borrar esa carpeta. No espera: si algo suyo está empezando, `NoSePuede`."""
+    abierta = None
+    try:
+        try:
+            abierta = os.open(ruta, os.O_RDONLY | os.O_DIRECTORY)
+            fcntl.flock(abierta, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except FileNotFoundError:  # la ficha se puede borrar aunque su carpeta ya no esté
+            pass
+        except BlockingIOError:
+            raise NoSePuede(409, t("Algo de este proyecto se está abriendo, lanzando o borrando ahora mismo: espera a que acabe y vuelve a intentarlo.")) from None
+        except OSError as error:
+            raise NoSePuede(409, t("No se sabe si algo está usando {ruta}: {error}", ruta=ruta, error=error.strerror or error)) from error
+        yield
+    finally:
+        if abierta is not None:
+            os.close(abierta)
 
 
 def _igual(nombre):

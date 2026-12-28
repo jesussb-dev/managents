@@ -138,8 +138,12 @@ si lo hay, qué lo impide; la segunda pide escribir el nombre. El servidor vuelv
   restaurar se repone a mano. Si algo falla a medias, todo vuelve a su sitio.
 - Se quedan el coste en el libro, las conversaciones, los servicios de `config.json`, lo de Docker y el
   remoto. Un proyecto nuevo con el mismo nombre volverá a enseñar las conversaciones que queden.
-- Se niega con una sesión abierta en el panel, un agente vivo o un servicio en marcha. Si no puede saber si
-  hay agentes, también; si no puede saber el estado de un servicio, avisa y deja seguir.
+- Se niega con una sesión abierta en el panel, un agente vivo, un servicio en marcha o el trabajo de un agente
+  fusionándose. Si no puede saber si hay agentes o fusiones, también; si no puede saber el estado de un servicio, avisa y
+  deja seguir.
+- Mirar y mover van en el mismo turno, el de la carpeta del proyecto (`baja.a_solas`), y todo lo que deja algo en marcha
+  empieza con el suyo (`baja.en_uso`): si no, lo que empezara entre medias se quedaba sin carpeta. Vale también entre dos
+  ManAgents. El borrado no espera, se niega; lo que se pide con un borrado a medias espera, y ya no encuentra el proyecto.
 - La ruta sale de una ficha escrita a mano: solo vale una carpeta de dentro de la de proyectos, que no sea
   un enlace ni lleve dentro otro proyecto, la bóveda, los datos de ManAgents o ManAgents en marcha.
 - No copia entre discos: si la papelera está en otro, no borra.

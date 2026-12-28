@@ -187,6 +187,9 @@ los avisos.
 
 - **Es de la conversación, no de la pestaña.** Se guarda en `nombres.json` por el identificador de la sesión, así que sigue
   ahí al cerrarla y reanudar. No se escribe en los registros de las herramientas, que no son de ManAgents.
+- **No se pierde ninguno al poner otro.** Cada cambio relee el fichero y lo escribe con el turno de su carpeta cogido
+  (`boveda.en_exclusiva`), que vale también entre dos ManAgents abiertos. Si no se puede leer, no se escribe y se dice; si está
+  roto, se aparta entero (`.roto`) antes de empezar otro. Lo mismo con `nombres-propuestos.json`.
 - **Con `/clear` y `/new` se hereda:** la conversación es otra, pero quien le puso nombre sigue con lo mismo. Sin nombre
   puesto, la pestaña deja el título de la conversación anterior y queda como una nueva, `<Proyecto> · <fecha>`.
 - **Vacío, vuelve el automático.** Al borrar la conversación o el agente se olvida.

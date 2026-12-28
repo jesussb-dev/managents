@@ -136,9 +136,13 @@ si lo hay, qué lo impide; la segunda pide escribir el nombre. El servidor vuelv
 ### El resumen de arranque
 
 Cada sesión de un proyecto con ficha arranca con un resumen ya cargado: la ficha, las cinco primeras
-tareas abiertas, la última entrada de la bitácora y las reglas de uso. No pasa de 7.000 caracteres
-(`tope_resumen`); si no cabe, se recorta la ficha. Detrás van las lecciones de proceso, con un tope
-propio de 4.500 caracteres. El resto de la bóveda se lee solo cuando hace falta.
+tareas abiertas, la última entrada de la bitácora y las reglas de uso. El tope es de 7.000 caracteres
+(`tope_resumen`). Las reglas van siempre enteras, aunque ellas solas lo pasen: su sitio se aparta
+primero. El resto se reparte entre la ficha, las tareas y la entrada, y lo que una no gasta pasa a las
+otras; así una nota larga se recorta ella y no echa a las demás. Lo recortado dice dónde está entero: las
+tareas se acortan, pero siguen estando las cinco, y de la entrada se conserva «Seguir por». Detrás van las
+lecciones de proceso, con un tope propio de 4.500 caracteres. El resto de la bóveda se lee solo cuando
+hace falta.
 
 Las reglas fijan un orden de búsqueda: el resumen, la bóveda, el punto exacto del repo que indique la
 bóveda y, como último recurso, explorar el repo. `Mapa.md` existe para no repetir esa exploración.

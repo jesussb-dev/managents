@@ -251,47 +251,83 @@ def lecciones_de(raiz, tope=TOPE_LECCIONES):
     return texto
 
 
+def _repartir(hueco, largos):
+    """Cuánto le toca a cada texto: lo suyo si cabe en su parte, y lo que uno no gasta pasa a los más largos."""
+    cupos = [0] * len(largos)
+    for hechos, indice in enumerate(sorted(range(len(largos)), key=largos.__getitem__)):
+        cupos[indice] = min(largos[indice], max(0, hueco) // (len(largos) - hechos))
+        hueco -= cupos[indice]
+    return cupos
+
+
+def _recortar(texto, cupo, aviso):
+    if len(texto) <= cupo:
+        return texto
+    return texto[: max(0, cupo - len(aviso))].rstrip() + aviso
+
+
+def _recortar_tareas(cabecera, lineas, cupo, ruta):
+    """Acorta las más largas: siguen estando todas, que es lo que dice el panel."""
+    entero = "".join([cabecera, *lineas])
+    if len(entero) <= cupo:
+        return entero
+    aviso = t("\n[Tareas recortadas: enteras, en `{ruta}`]\n", ruta=ruta)
+    cupos = _repartir(cupo - len(cabecera) - len(aviso), [len(linea) for linea in lineas])
+    return "".join([cabecera, *(_recortar(linea, suyo, "…\n") for linea, suyo in zip(lineas, cupos)), aviso])
+
+
+def _recortar_entrada(texto, cuerpo, cupo, ruta):
+    """Se corta por el final, donde suele estar «Seguir por»: si se queda fuera, se repite tras el aviso."""
+    aviso = t("\n\n[Entrada recortada: entera, en `{ruta}`]\n", ruta=ruta)
+    corto = _recortar(texto, cupo, aviso)
+    paso = seguir_por(cuerpo)
+    if not paso or paso in corto or len(paso) > cupo // 2:
+        return corto
+    return _recortar(texto, cupo, f"{aviso}\n- {t('Seguir por')}: {paso}\n")
+
+
 def construir_resumen(nombre, carpeta, reglas, tope=TOPE_RESUMEN, lecciones=""):
     """Texto con el que arranca una sesión: ficha, tareas abiertas, última entrada y reglas.
 
-    Nunca pasa de `tope` caracteres: si no cabe, lo que se recorta es la ficha. Las `lecciones`
-    van aparte, detrás, con su propio tope (`lecciones_de`), y no restan sitio a la ficha.
+    Las reglas van siempre enteras: su sitio se aparta antes que ninguno. El resto, hasta `tope` caracteres,
+    se lo reparten la ficha, las tareas y la entrada, y ninguna deja sin sitio a las otras; la que no cabe se
+    recorta y dice dónde está entera. Solo se pasa de `tope` si las reglas casi lo llenan ellas solas. Las
+    `lecciones` van aparte, detrás, con su propio tope (`lecciones_de`), y no restan sitio.
     """
     carpeta = Path(carpeta)
     _, ficha = leer_cabecera(leer(carpeta / "Ficha.md"))
+    ficha = ficha.strip("\n") + "\n"
     abiertas = [t for t in leer_tareas(leer(carpeta / "Tareas.md")) if not t.hecha]
     entradas = leer_bitacora(leer(carpeta / "Bitacora.md"), 1)
+    reglas = reglas.strip("\n") + "\n"
 
-    entrada = (
-        t(
-            "Resumen de arranque de {nombre}, sacado de la bóveda (`{carpeta}`). Ya está cargado: no vuelvas a leer "
-            "estas notas.\n", nombre=nombre, carpeta=carpeta)
-    )
+    presentacion = t(
+        "Resumen de arranque de {nombre}, sacado de la bóveda (`{carpeta}`). Ya está cargado: no vuelvas a leer "
+        "estas notas.\n", nombre=nombre, carpeta=carpeta)
 
+    primeras = abiertas[:TAREAS_EN_RESUMEN]
+    lineas = [f"- [ ] {tarea.texto}\n" for tarea in primeras]
     if abiertas:
-        primeras = abiertas[:TAREAS_EN_RESUMEN]
         cuantas = (
             t("{primeras} de {abiertas}; el resto, en `Tareas.md`", primeras=len(primeras), abiertas=len(abiertas))
             if len(abiertas) > len(primeras)
             else str(len(abiertas))
         )
-        tareas = t("## Tareas abiertas ({cuantas})\n\n", cuantas=cuantas) + "".join(f"- [ ] {t.texto}\n" for t in primeras)
+        cabecera = t("## Tareas abiertas ({cuantas})\n\n", cuantas=cuantas)
     else:
-        tareas = t("## Tareas abiertas\n\nNinguna.\n")
+        cabecera = t("## Tareas abiertas\n\nNinguna.\n")
 
-    partes_fijas = [tareas]
+    entrada = cuerpo = ""
     if entradas:
-        partes_fijas.append(
-            t("## Última entrada de la bitácora\n\n### {titulo}\n\n{cuerpo}\n", titulo=entradas[0].titulo, cuerpo=entradas[0].cuerpo)
-        )
-    partes_fijas.append(reglas.strip("\n") + "\n")
+        cuerpo = entradas[0].cuerpo
+        entrada = t("## Última entrada de la bitácora\n\n### {titulo}\n\n{cuerpo}\n", titulo=entradas[0].titulo, cuerpo=cuerpo)
 
-    ficha = ficha.strip("\n") + "\n"
-    ocupado = len(entrada) + sum(len(p) for p in partes_fijas) + len(partes_fijas) + 1
-    hueco = tope - ocupado
-    if len(ficha) > hueco:
-        aviso = t("\n\n[Ficha recortada: entera, en `{ruta}`]\n", ruta=carpeta / "Ficha.md")
-        ficha = ficha[: max(0, hueco - len(aviso))].rstrip() + aviso
+    hueco = tope - len(presentacion) - len(reglas) - 4  # los saltos que separan las cinco partes
+    _, para_tareas, para_entrada = _repartir(hueco, [len(ficha), len(cabecera) + sum(map(len, lineas)), len(entrada)])
+    tareas = _recortar_tareas(cabecera, lineas, para_tareas, carpeta / "Tareas.md")
+    entrada = _recortar_entrada(entrada, cuerpo, para_entrada, carpeta / "Bitacora.md")
+    aviso = t("\n\n[Ficha recortada: entera, en `{ruta}`]\n", ruta=carpeta / "Ficha.md")
+    ficha = _recortar(ficha, hueco - len(tareas) - len(entrada), aviso)
 
-    resumen = "\n".join([entrada, ficha, *partes_fijas])[:tope]
+    resumen = "\n".join([presentacion, ficha, tareas, *([entrada] if entradas else []), reglas])
     return resumen.rstrip("\n") + "\n\n" + lecciones if lecciones else resumen

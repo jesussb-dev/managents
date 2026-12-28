@@ -54,21 +54,26 @@ class _MasTarde(Exception):
 
 
 def veredicto(comprobaciones):
-    """(«bien», «mal», «pendiente» o «nada», las que lo deciden). «nada»: ninguna ha llegado a correr."""
-    malas, pendientes, bien = [], [], False
-    for una in comprobaciones:
+    """(«bien», «mal», «cancelada», «pendiente» o «nada», las que lo deciden). «nada»: ninguna ha llegado a correr.
+    «cancelada»: es lo único malo, y nadie la ha repetido aún."""
+    malas, canceladas, pendientes, bien = [], [], [], False
+    for una in guardian.vigentes(comprobaciones):
         # Una `CheckRun` tiene estado y conclusión; un `StatusContext`, solo su estado.
         suelta = "context" in una
         nombre = str(una.get("context") if suelta else una.get("name"))
         dicho = str(una.get("state") if suelta else una.get("conclusion") or "").upper()
         if dicho in ("PENDING", "EXPECTED") or (not suelta and una.get("status") != "COMPLETED"):
             pendientes.append(nombre)
+        elif dicho == "CANCELLED":
+            canceladas.append(nombre)
         elif dicho not in guardian._BUENAS:
             malas.append(nombre)
         else:
             bien = bien or dicho == "SUCCESS"
     if malas:
-        return "mal", malas
+        return "mal", malas + canceladas
+    if canceladas:
+        return "cancelada", canceladas
     if pendientes:
         return "pendiente", pendientes
     return ("bien" if bien else "nada"), []
@@ -343,19 +348,22 @@ class Fusiones:
             suyas = [veredicto([una for una in comprobaciones if una.get("workflowName") == flujo]) for flujo in exigida.ci]
         else:
             suyas = [veredicto(comprobaciones)]
-        for clase in ("mal", "pendiente", "nada"):
+        for clase in ("mal", "cancelada", "pendiente", "nada"):
             if any(que == clase for que, _ in suyas):
                 que, cuales = clase, [una for suya, las in suyas if suya == clase for una in las]
                 break
         else:
             que, cuales = "bien", []
-        if que in ("bien", "nada"):
-            # Un trabajo que depende de otro no sale en la PR hasta que el otro acaba, y entre medias todo parece en verde.
+        if que in ("bien", "nada", "cancelada"):
+            # Un trabajo que depende de otro no sale en la PR hasta que el otro acaba, y entre medias todo parece en verde. Y
+            # los de la ejecución que repite una cancelada tardan en salir.
             abiertas = [una["workflowName"] for una in self._json(
                 estado, "run", "list", "--commit", estado["punta"], "--limit", "50", "--json", "status,workflowName")
                 if una["status"] != "completed" and (not exigida or una["workflowName"] in exigida.ci)]
             if abiertas:
                 return "pendiente", abiertas
+        if que == "cancelada":
+            return "mal", cuales
         if que == "nada":
             if lleva <= HASTA_VER_ALGUNA:
                 return "pendiente", []

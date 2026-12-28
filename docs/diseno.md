@@ -380,7 +380,8 @@ y «Volver a intentarlo» sigue con la misma PR sin aprobarla de nuevo.
 - **Cuándo se puede.** El agente ha terminado y su rama tiene commits, sin nada posterior a su sesión ni sin commit: lo que
   se aprueba es lo que se ve entero. Si la rama ya no está en ese commit, 409.
 - **Qué exige.** Todas las comprobaciones de la PR en verde, no solo las obligatorias, y ninguna ejecución abierta de ese
-  commit: un trabajo que depende de otro no sale en la PR hasta que el otro acaba. Cancelada no es verde. Con la
+  commit: un trabajo que depende de otro no sale en la PR hasta que el otro acaba. Cancelada no es verde, pero si otra
+  ejecución posterior de su flujo la repite sobre ese commit vale lo que diga esa, y mientras corre se espera. Con la
   [puerta local](diseno-reglas.md#la-puerta-local-de-fusión) vale lo que ella pide.
 - **Solo lo aprobado.** Se fusiona con `--match-head-commit`. Otro commit en la PR la para, salvo la mezcla con la rama
   principal que hace GitHub al ponerla al día, y entonces la CI empieza otra vez. Tampoco se sube la rama si sale de

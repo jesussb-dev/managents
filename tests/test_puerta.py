@@ -82,6 +82,22 @@ class AlFusionar(ConSkills):
                 self.assertEqual(decision, "deny")
                 self.assertIn(motivo, dicho)
 
+    def test_una_cancelada_solo_pasa_si_otra_ejecucion_la_repite_en_verde(self):
+        def de_la(ejecucion, conclusion, **mas):
+            return comprobacion(conclusion, **mas) | {"detailsUrl": f"https://github.com/yo/demo/actions/runs/{ejecucion}/job/1"}
+
+        self.contesta([de_la(1, "CANCELLED"), de_la(2, "SUCCESS")])
+        self.assertEqual(self.fusionar(), (None, ""))
+        for porque, otra in (
+            ("la buena es de antes", de_la(0, "SUCCESS")), ("aún corre", de_la(2, "", estado="IN_PROGRESS")),
+            ("también cancelada", de_la(2, "CANCELLED")), ("en rojo", de_la(2, "FAILURE")), ("es otra", de_la(2, "SUCCESS", nombre="Lint")),
+        ):
+            with self.subTest(porque):
+                self.contesta([de_la(1, "CANCELLED"), otra])
+                decision, dicho = self.fusionar()
+                self.assertEqual(decision, "deny")
+                self.assertIn("(Pruebas)", dicho)
+
     def test_vale_el_pase_local_de_ese_commit_con_todas_sus_ordenes(self):
         self.puerta.guardar(ordenes=["uno", "dos"])
         self.contesta([comprobacion("FAILURE")])

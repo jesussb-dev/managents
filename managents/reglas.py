@@ -270,16 +270,14 @@ class Controles:
             boveda._escribir(exclude, texto.replace(f"{_APUNTE}\n/{_AJUSTES}\n", ""))
 
 
-def ajustes_del_agente(proyecto, configuracion):
-    """El fichero de ajustes para el agente autónomo, o None si el proyecto no tiene las reglas activadas.
+def ganchos_del_agente(proyecto, configuracion):
+    """Los ganchos para el agente autónomo, o None si el proyecto no tiene las reglas activadas.
 
     Trabaja en un worktree, donde los ajustes locales del proyecto pueden no estar, y sin nadie delante."""
     ajustes = _leer_ajustes(Path(proyecto.ruta) / _AJUSTES)
     if _sin_los_nuestros(ajustes, configuracion) == ajustes:
         return None
-    fichero = carpeta(configuracion) / "agente.json"
-    boveda._escribir(fichero, json.dumps({"hooks": ganchos(configuracion, "agente")}, ensure_ascii=False))
-    return fichero
+    return ganchos(configuracion, "agente")
 
 
 # ---------------------------------------------------------------- la orden

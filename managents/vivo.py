@@ -56,28 +56,39 @@ def orden_de_nombrar(python=sys.executable):
 
 
 def fichero_de_nombre(avisos):
-    """Dónde deja su nombre la sesión que apunta en `avisos`. Vacío, ya lo tenía al abrirla: no hay que pedírselo."""
+    """Dónde deja su nombre la sesión que apunta en `avisos`, o el agente que apunta ahí sus afirmaciones. Vacío, ya lo
+    tenía al abrirla: no hay que pedírselo."""
     return Path(avisos).with_suffix(".nombre")
 
 
+def con_nombre(ajustes, fichero, python=sys.executable):
+    """Los mismos ajustes de Claude Code, y lo que necesita la sesión para ponerse nombre: el gancho que se lo recuerda,
+    dónde dejarlo (`fichero`) y el permiso para esa orden."""
+    nombrar = orden_de_nombrar(python)
+    recordar = shlex.join([str(python), "-I", "-S", str(RECORDAR), str(fichero), largo("ponerse-nombre", orden=nombrar).strip()])
+    ganchos = dict(ajustes["hooks"])
+    for suceso in ("SessionStart", "UserPromptSubmit"):
+        ganchos[suceso] = [*ganchos.get(suceso, ()), {"hooks": [{"type": "command", "command": recordar}]}]
+    return {
+        **ajustes,
+        "env": {"MANAGENTS_NOMBRE": str(fichero)},
+        "permissions": {"allow": [f"Bash({nombrar} *)"]},
+        "hooks": ganchos,
+    }
+
+
 def ajustes(avisos, python=sys.executable, gancho=GANCHO, linea=None, cuota=None):
-    """Ajustes de Claude Code con los ganchos que apuntan en `avisos`, y lo que necesita para ponerse nombre: el gancho
-    que se lo recuerda, dónde dejarlo y el permiso para esa orden.
+    """Ajustes de Claude Code con los ganchos que apuntan en `avisos` y lo que necesita para ponerse nombre.
 
     Con `linea` y `cuota`, también su línea de estado, que guarda en `cuota` lo que queda de la
     cuota de la suscripción."""
     orden = shlex.join([str(python), "-I", "-S", str(gancho), str(avisos)])
     siempre = [{"hooks": [{"type": "command", "command": orden}]}]
     por_herramienta = [{"matcher": HERRAMIENTAS, "hooks": [{"type": "command", "command": orden}]}]
-    nombrar, nombre = orden_de_nombrar(python), str(fichero_de_nombre(avisos))
-    recordar = shlex.join([str(python), "-I", "-S", str(RECORDAR), nombre, largo("ponerse-nombre", orden=nombrar).strip()])
-    con_nombre = [*siempre, {"hooks": [{"type": "command", "command": recordar}]}]
-    resultado = {
-        "env": {"MANAGENTS_NOMBRE": nombre},
-        "permissions": {"allow": [f"Bash({nombrar} *)"]},
+    resultado = con_nombre({
         "hooks": {
-            "SessionStart": con_nombre,
-            "UserPromptSubmit": con_nombre,
+            "SessionStart": siempre,
+            "UserPromptSubmit": siempre,
             "PreToolUse": por_herramienta,
             "PostToolUse": por_herramienta,
             "PostToolUseFailure": por_herramienta,
@@ -86,7 +97,7 @@ def ajustes(avisos, python=sys.executable, gancho=GANCHO, linea=None, cuota=None
             "StopFailure": siempre,
             "Notification": [{"matcher": "|".join(sorted(ESPERAS)), "hooks": siempre[0]["hooks"]}],
         }
-    }
+    }, fichero_de_nombre(avisos), python)
     if linea is not None and cuota is not None:
         comando = shlex.join([str(python), "-I", "-S", str(linea), str(cuota), t("5 h {uso} % usado")])
         resultado["statusLine"] = {"type": "command", "command": comando}

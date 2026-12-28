@@ -1961,6 +1961,61 @@ class Agentes(ConServidor):
         self.assertEqual([datos["terminal"][clave] for clave in ("agente", "de_agente", "viva")], [self.CORTO, True, True])
         self.assertEqual(self.lanzamientos, [])
 
+    # ---- El nombre que se pone él ----
+
+    def se_pone(self, nombre):
+        """Lo que deja `nombrar.py` en su fichero, junto a sus afirmaciones."""
+        apunte = informe.leer_apunte(self.configuracion.datos, self.CORTO)
+        fichero = vivo.fichero_de_nombre(apunte["afirmaciones"])
+        fichero.write_text(nombre, encoding="utf-8")
+        return fichero
+
+    def en_la_lista(self):
+        (agente,) = self.pedir("GET", "/api/agentes?nombre=Demo")[1]["agentes"]
+        return agente["nombre"], agente["tarea"]
+
+    def test_el_nombre_que_se_pone_sale_en_su_tarjeta_y_la_tarea_sigue(self):
+        self.lanzar()
+        self.assertEqual(self.en_la_lista(), ("", "Tercera, para el agente"))
+        self.se_pone(" Probar\n la cola\x07 ")
+        self.assertEqual(self.en_la_lista(), ("Probar la cola", "Tercera, para el agente"))
+        self.se_pone("x" * 500)
+        self.assertEqual(self.en_la_lista()[0], "x" * 80)
+        fichero = self.se_pone("")
+        fichero.write_bytes(b"Cola \xff rota")  # lo escribe el agente: puede ser cualquier cosa
+        self.assertEqual(self.en_la_lista()[0], "Cola \ufffd rota")
+        fichero.unlink()
+        fichero.mkdir()
+        self.assertEqual(self.en_la_lista()[0], "")
+        self.assertEqual(self.lanzar(antes=[self.sesion()])[0], 409)  # sigue siendo el de su tarea
+
+    def test_el_nombre_de_la_persona_manda_y_al_quitarlo_vuelve_el_suyo(self):
+        self.lanzar()
+        self.se_pone("Probar la cola")
+        for puesto, sale in (("El mío", "El mío"), ("", "Probar la cola")):
+            estado, datos = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "nombrar", "id": self.CORTO, "nombre": puesto})
+            self.assertEqual((estado, datos["agentes"][0]["nombre"]), (200, sale))
+
+    def test_su_pestana_lleva_el_nombre_que_se_pone_tambien_si_cambia(self):
+        self.lanzar()
+        self.se_pone("Probar la cola")
+        self.assertEqual(self.adjuntar()[1]["terminal"]["titulo"], "Probar la cola")
+        self.se_pone("Corregir la cola")
+        self.en_la_lista()
+        self.assertEqual(self.abiertas.lista()[0]["titulo"], "Corregir la cola")
+        self.panel.nombres.poner(ID, "El mío")
+        self.abiertas.nombrar(self.abiertas.lista()[0]["id"], "El mío")
+        self.se_pone("Otra vez")
+        self.assertEqual(self.en_la_lista()[0], "El mío")
+        self.assertEqual(self.abiertas.lista()[0]["titulo"], "El mío")
+
+    def test_al_borrarlo_se_va_su_nombre(self):
+        self.lanzar()
+        fichero = self.se_pone("Probar la cola")
+        self.hay(self.sesion(state="done", status=None, pid=None))
+        self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "borrar", "id": self.CORTO})[0], 200)
+        self.assertFalse(fichero.exists())
+
     def test_adjuntar_fuera_la_abre_en_la_terminal_externa(self):
         self.assertEqual(self.adjuntar(fuera=True), (200, {"abierta": True}))
         self.assertEqual(self.lanzamientos, [(self.repo, ["claude", "attach", self.CORTO])])

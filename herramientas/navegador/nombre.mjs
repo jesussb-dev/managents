@@ -1,8 +1,8 @@
 // Ponerle nombre a una sesión y a un agente: la ventana, la pestaña, la lista, un `/clear`, recargar y quitárselo. Y el que
-// se pone la propia sesión, que queda por debajo del de la persona.
+// ponen la propia sesión y el propio agente, que queda por debajo del de la persona.
 // Acaba con código 1 si algo va mal.
 // node nombre.mjs <carpeta de trabajo>   (con el `claude` de mentira y AGENTE_DE_MENTIRA=1, recién arrancado; ver LEEME.md)
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { conectar } from './cdp.mjs';
 
 const P = process.argv[2];
@@ -68,6 +68,16 @@ await cerrada();
 await c.dormir(500);
 mira('la tarjeta del agente: nombre y tarea', /^Colas \| Añadir la prueba de la cola/.test(await tarjeta()), await tarjeta());
 await c.captura(`${P}/nombre-agente.png`);
+// El que se pone él: lo que deja `nombrar.py` junto a sus afirmaciones.
+const suyos = `${P}/datos-falso/datos/agentes`;
+const suyo = readdirSync(suyos).find((uno) => uno.endsWith('.afirmaciones.json')).replace(/json$/, 'nombre');
+writeFileSync(`${suyos}/${suyo}`, 'Probar la cola');
+await c.clic('[data-foco="nombrar-cb35fa6e"]');
+await c.tecla('Backspace', 'Backspace', 8);
+await intro();
+await cerrada();
+await c.dormir(500);
+mira('sin el de la persona, el que se pone el agente', /^Probar la cola \| Añadir la prueba de la cola/.test(await tarjeta()), await tarjeta());
 
 await c.clic('#ir-a-sesiones');
 await c.hasta(`Boolean(${lapiz})`, 10000, 'el lápiz de la cabecera');

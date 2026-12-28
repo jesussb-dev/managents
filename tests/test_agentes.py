@@ -3,8 +3,9 @@ import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
+from unittest import mock
 
-from managents import agentes, boveda, config, idioma, servicios
+from managents import agentes, boveda, config, idioma, reglas, servicios, vivo
 from tests.test_servicios import Maquina
 
 ID = "cb35fa6e"
@@ -518,6 +519,32 @@ class Lanzar(Base):
         self.assertEqual(tope["orden"], agentes.orden_de_tope(ID, 30, "claude", "/usr/bin"))
         ordenes = [paso["orden"][:2] for paso in self.maquina.ordenes]
         self.assertLess(ordenes.index(["claude", "--bg"]), ordenes.index(["systemd-run", "--user"]))
+
+    def ajustes(self):
+        self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
+        orden = self.maquina.lanzadas(["claude", "--bg"])[-1]["orden"]
+        return Path(orden[orden.index("--settings") + 1])
+
+    def test_lleva_como_ponerse_nombre_en_un_fichero_solo_suyo(self):
+        fichero = self.ajustes()
+        self.assertTrue(fichero.is_relative_to(self.configuracion.cache))
+        self.assertIn("auto-anadir-prueba-de-la-cola", fichero.name)
+        ajustes = json.loads(fichero.read_text(encoding="utf-8"))
+        nombre = str(vivo.fichero_de_nombre(self.rutas["afirmaciones"]))
+        self.assertEqual(ajustes["env"], {"MANAGENTS_NOMBRE": nombre})
+        self.assertEqual(ajustes["permissions"], {"allow": [f"Bash({vivo.orden_de_nombrar()} *)"]})
+        self.assertEqual(set(ajustes["hooks"]), {"SessionStart", "UserPromptSubmit"})
+        (grupo,) = ajustes["hooks"]["UserPromptSubmit"]
+        self.assertIn("recordar.py", grupo["hooks"][0]["command"])
+        self.assertIn(nombre, grupo["hooks"][0]["command"])
+
+    def test_y_ademas_los_controles_de_las_reglas_si_el_proyecto_los_tiene(self):
+        controles = reglas.ganchos(self.configuracion, "agente")
+        with mock.patch.object(agentes.reglas, "ganchos_del_agente", return_value=controles):
+            ganchos = json.loads(self.ajustes().read_text(encoding="utf-8"))["hooks"]
+        self.assertEqual(ganchos["PreToolUse"], controles["PreToolUse"])
+        self.assertEqual(ganchos["SessionStart"][:1], controles["SessionStart"])
+        self.assertEqual([len(ganchos[suceso]) for suceso in ("SessionStart", "UserPromptSubmit")], [2, 1])
 
     def test_el_tope_es_el_de_la_configuracion(self):
         self.configuracion.tope_agente = 5

@@ -31,7 +31,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from managents import adjuntados, agentes, alta, avisos, baja, boveda, cambios, config, demo, editor, encuentro, fusion, guardian, idioma, informe, lanzador, nombres, puerta, reglas, servicios, sesiones, terminales, vivo
+from managents import adjuntados, agentes, alta, avisos, baja, boveda, cambios, config, demo, editor, encuentro, fusion, guardian, idioma, informe, lanzador, nombrar, nombres, puerta, reglas, servicios, sesiones, terminales, vivo
 from managents.cuota import a_json as cuota_a_json
 from managents.herramientas import FalloDeHerramienta, codex_cuota, detectar
 from managents.herramientas.claude_code import ClaudeCode
@@ -513,7 +513,7 @@ class Panel:
 
     def proponer_nombre(self, identificador, texto):
         """El que se pone el propio agente desde su sesión (nombrar.py). Queda por debajo del de la persona."""
-        nombre = nombres.limpiar(texto)[: nombres.LARGO].rstrip()
+        nombre = self._recortado(texto)
         if not nombre:
             return
         try:
@@ -544,6 +544,11 @@ class Panel:
     def _olvidar_nombres(self, sesion):
         for donde in (self.nombres, self.propuestos):
             self._guardar_nombre(sesion, "", donde)
+
+    @staticmethod
+    def _recortado(texto):
+        """El nombre que se pone un agente: a él no se le puede devolver un error, así que se arregla."""
+        return nombres.limpiar(texto)[: nombres.LARGO].rstrip()
 
     @staticmethod
     def _nombre_valido(texto):
@@ -966,7 +971,10 @@ class Panel:
         lista.sort(key=lambda agente: agente["desde"], reverse=True)
         puestos = self.nombres.todos()
         for agente in lista:
-            agente["nombre"] = puestos.get(agente.get("sesion"), "")
+            propuesto = self._nombre_propuesto(agente)
+            agente["nombre"] = puestos.get(agente.get("sesion"), "") or propuesto
+            if propuesto:
+                self._titular_pestana(agente)
             quieto = agente.pop("quieto", False)
             # Una sesión que ya había acabado su turno y se paró después (el tope llega aunque no
             # trabaje) no está «parada sin acabar»: Claude Code la da por parada igual.
@@ -980,6 +988,27 @@ class Panel:
                 if transcripcion and transcripcion.turno_acabado:
                     agente["estado"] = "esperando"
         return lista
+
+    def _nombre_propuesto(self, agente):
+        """El que se ha puesto el propio agente (nombrar.py): está en su fichero, junto a sus afirmaciones, hasta que se
+        borra. Los que no lanza ManAgents no tienen."""
+        apunte = informe.leer_apunte(self.configuracion.datos, agente["id"]) or {}
+        if not apunte.get("afirmaciones"):
+            return ""
+        try:
+            with open(vivo.fichero_de_nombre(apunte["afirmaciones"]), encoding="utf-8", errors="replace") as fichero:
+                return self._recortado(fichero.read(nombrar.LARGO_MAXIMO))
+        except OSError:  # aún no se lo ha puesto
+            return ""
+
+    def _titular_pestana(self, agente):
+        """Que su pestaña, si la tiene, lleve el nombre que se ha puesto: puede hacerlo con ella abierta."""
+        abierta = self._pestana_de(agente)
+        if abierta and abierta["titulo"] != agente["nombre"]:
+            try:
+                self.abiertas.titular(abierta["id"], agente["nombre"])
+            except terminales.NoExiste:
+                pass
 
     def _transcripcion(self, agente):
         leer = getattr(self._de_agentes(agente["herramienta"]), "transcripcion_de_agente", None)
@@ -1139,7 +1168,7 @@ class Panel:
             try:
                 terminal = self.abiertas.abrir(
                     proyecto.nombre,
-                    agente["tarea"] or t("Sesión en segundo plano"),
+                    self._nombre_propuesto(agente) or agente["tarea"] or t("Sesión en segundo plano"),
                     proyecto.ruta,
                     orden,
                     sesion=agente.get("sesion"),
@@ -1209,6 +1238,7 @@ class Panel:
             informe.borrador(self.configuracion.datos, agente["id"]).unlink(missing_ok=True)
             if apunte.get("afirmaciones"):
                 Path(apunte["afirmaciones"]).unlink(missing_ok=True)
+                vivo.fichero_de_nombre(apunte["afirmaciones"]).unlink(missing_ok=True)
         except (OSError, FalloDeHerramienta) as error:
             raise Fallo(500, t("Se quitó el agente, pero no su conversación: {error}", error=getattr(error, 'strerror', None) or error)) from error
         if agente.get("sesion"):

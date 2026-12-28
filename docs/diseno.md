@@ -79,6 +79,10 @@ Es una carpeta de notas en Markdown, `~/Boveda` por defecto. Vale cualquier edit
 con cuál se abren desde el panel lo dice la clave `editor`. ManAgents accede a ella por ficheros: leer una nota a
 través de un servidor MCP cuesta los mismos tokens.
 
+Lo que reescribe una nota (marcar, archivar, apuntar en la bitácora, enlazar en `Inicio.md`) la lee y la escribe con el
+turno de su carpeta cogido (`boveda.en_exclusiva`, un `flock` sobre la propia carpeta): dos marcas a la vez, también desde
+dos ManAgents abiertos, se quedan las dos. Un editor o un agente que escriba la nota por su cuenta no pide ese turno.
+
 ```
 Inicio.md                     índice con un enlace a cada ficha
 Proyectos/<Nombre>/

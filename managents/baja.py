@@ -165,7 +165,8 @@ def _devolver(origen, destino, info):
 
 def _desenlazar(inicio, nombre):
     """Quita de la lista de `Inicio.md` la línea del proyecto. El resto queda igual."""
-    lineas = boveda.leer(inicio).splitlines(keepends=True)
-    quedan = [linea for linea in lineas if not linea.startswith(f"- [[Proyectos/{nombre}/")]
-    if len(quedan) != len(lineas):
-        boveda._escribir(inicio, "".join(quedan))
+    with boveda.en_exclusiva(inicio.parent):
+        lineas = boveda.leer(inicio).splitlines(keepends=True)
+        quedan = [linea for linea in lineas if not linea.startswith(f"- [[Proyectos/{nombre}/")]
+        if len(quedan) != len(lineas):
+            boveda._escribir(inicio, "".join(quedan))

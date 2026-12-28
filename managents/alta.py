@@ -123,12 +123,13 @@ def _escribir_notas(notas, nombre, resumen, tarea, ruta, hoy):
 
 def _enlazar(inicio, nombre, resumen):
     """Añade el proyecto a la lista de `Inicio.md`, detrás del último. Sin ese fichero no hace nada."""
-    texto = boveda.leer(inicio)
-    if not texto:
-        return
-    lineas = texto.splitlines(keepends=True)
-    if not lineas[-1].endswith("\n"):
-        lineas[-1] += "\n"
-    enlaces = [indice for indice, linea in enumerate(lineas) if _ENLACE.match(linea)]
-    lineas.insert(enlaces[-1] + 1 if enlaces else len(lineas), f"- [[Proyectos/{nombre}/Ficha|{nombre}]] — {resumen}\n")
-    boveda._escribir(inicio, "".join(lineas))
+    with boveda.en_exclusiva(inicio.parent):
+        texto = boveda.leer(inicio)
+        if not texto:
+            return
+        lineas = texto.splitlines(keepends=True)
+        if not lineas[-1].endswith("\n"):
+            lineas[-1] += "\n"
+        enlaces = [indice for indice, linea in enumerate(lineas) if _ENLACE.match(linea)]
+        lineas.insert(enlaces[-1] + 1 if enlaces else len(lineas), f"- [[Proyectos/{nombre}/Ficha|{nombre}]] — {resumen}\n")
+        boveda._escribir(inicio, "".join(lineas))

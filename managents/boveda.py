@@ -1,7 +1,10 @@
 """Lee y escribe las notas de un proyecto en la bóveda y construye su resumen de arranque."""
 
+import fcntl
 import os
 import re
+import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -55,10 +58,35 @@ def leer(ruta):
 
 
 def _escribir(ruta, texto):
+    """Cambia el fichero entero de una vez. El temporal es de cada escritura: compartido, dos a la vez se lo quitan."""
     ruta = Path(ruta)
-    temporal = ruta.with_name(f".{ruta.name}.tmp")
-    temporal.write_text(texto, encoding="utf-8")
-    os.replace(temporal, ruta)
+    temporal = ruta.with_name(f".{ruta.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        temporal.write_text(texto, encoding="utf-8")
+        os.replace(temporal, ruta)
+    except BaseException:
+        temporal.unlink(missing_ok=True)
+        raise
+
+
+@contextmanager
+def en_exclusiva(carpeta):
+    """El turno para leer notas de una carpeta y reescribirlas: hasta soltarlo, los demás esperan.
+
+    Vale entre hilos y entre procesos (la web y la aplicación pueden ser dos ManAgents). Se cierra la propia
+    carpeta, así que no deja ficheros en la bóveda, y el sistema lo suelta si el proceso muere. No se puede pedir
+    otra vez desde dentro: se esperaría a sí mismo.
+    """
+    try:
+        abierta = os.open(carpeta, os.O_RDONLY | os.O_DIRECTORY)
+    except (FileNotFoundError, NotADirectoryError):  # sin carpeta no hay notas que perder
+        yield
+        return
+    try:
+        fcntl.flock(abierta, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(abierta)
 
 
 def leer_cabecera(texto):
@@ -119,28 +147,29 @@ def marcar_tarea(ruta, linea, texto, hecha):
     La tarea se identifica por su línea y su texto. Si el fichero cambió y la línea ya no
     coincide, se busca por el texto; si no aparece una sola vez, no se escribe nada.
     """
-    lineas = leer(ruta).splitlines(keepends=True)
+    with en_exclusiva(Path(ruta).parent):
+        lineas = leer(ruta).splitlines(keepends=True)
 
-    def es_la_tarea(indice):
-        casilla = _CASILLA.match(lineas[indice].rstrip("\n"))
-        return bool(casilla) and casilla.group(4).strip() == texto
+        def es_la_tarea(indice):
+            casilla = _CASILLA.match(lineas[indice].rstrip("\n"))
+            return bool(casilla) and casilla.group(4).strip() == texto
 
-    if not (0 <= linea < len(lineas) and es_la_tarea(linea)):
-        candidatas = [
-            indice
-            for indice, _ in _fuera_de_comentarios([l.rstrip("\n") for l in lineas])
-            if es_la_tarea(indice)
-        ]
-        if len(candidatas) != 1:
-            raise TareaNoEncontrada(texto)
-        linea = candidatas[0]
+        if not (0 <= linea < len(lineas) and es_la_tarea(linea)):
+            candidatas = [
+                indice
+                for indice, _ in _fuera_de_comentarios([l.rstrip("\n") for l in lineas])
+                if es_la_tarea(indice)
+            ]
+            if len(candidatas) != 1:
+                raise TareaNoEncontrada(texto)
+            linea = candidatas[0]
 
-    sin_salto = lineas[linea].rstrip("\n")
-    salto = lineas[linea][len(sin_salto) :]
-    casilla = _CASILLA.match(sin_salto)
-    marca = "x" if hecha else " "
-    lineas[linea] = f"{casilla.group(1)}{marca}{casilla.group(3)}{casilla.group(4)}{salto}"
-    _escribir(ruta, "".join(lineas))
+        sin_salto = lineas[linea].rstrip("\n")
+        salto = lineas[linea][len(sin_salto) :]
+        casilla = _CASILLA.match(sin_salto)
+        marca = "x" if hecha else " "
+        lineas[linea] = f"{casilla.group(1)}{marca}{casilla.group(3)}{casilla.group(4)}{salto}"
+        _escribir(ruta, "".join(lineas))
 
 
 def archivar_hechas(carpeta, fecha):
@@ -149,34 +178,35 @@ def archivar_hechas(carpeta, fecha):
     Devuelve cuántas ha movido.
     """
     carpeta = Path(carpeta)
-    ruta_tareas = carpeta / "Tareas.md"
-    texto = leer(ruta_tareas)
-    hechas = [t for t in leer_tareas(texto) if t.hecha]
-    if not hechas:
-        return 0
+    with en_exclusiva(carpeta):
+        ruta_tareas = carpeta / "Tareas.md"
+        texto = leer(ruta_tareas)
+        hechas = [t for t in leer_tareas(texto) if t.hecha]
+        if not hechas:
+            return 0
 
-    lineas = texto.splitlines(keepends=True)
-    for tarea in reversed(hechas):
-        del lineas[tarea.linea]
+        lineas = texto.splitlines(keepends=True)
+        for tarea in reversed(hechas):
+            del lineas[tarea.linea]
 
-    ruta_hechas = carpeta / "Tareas-hechas.md"
-    archivo = leer(ruta_hechas) or t("# Tareas hechas — {carpeta}\n\n", carpeta=carpeta.name)
-    if not archivo.endswith("\n"):
-        archivo += "\n"
-    lineas_archivo = archivo.splitlines(keepends=True)
-    destino = next(
-        (
-            indice
-            for indice, linea in _fuera_de_comentarios([l.rstrip("\n") for l in lineas_archivo])
-            if linea.startswith("- ")
-        ),
-        len(lineas_archivo),
-    )
-    lineas_archivo[destino:destino] = [f"- {fecha} · {t.texto}\n" for t in hechas]
+        ruta_hechas = carpeta / "Tareas-hechas.md"
+        archivo = leer(ruta_hechas) or t("# Tareas hechas — {carpeta}\n\n", carpeta=carpeta.name)
+        if not archivo.endswith("\n"):
+            archivo += "\n"
+        lineas_archivo = archivo.splitlines(keepends=True)
+        destino = next(
+            (
+                indice
+                for indice, linea in _fuera_de_comentarios([l.rstrip("\n") for l in lineas_archivo])
+                if linea.startswith("- ")
+            ),
+            len(lineas_archivo),
+        )
+        lineas_archivo[destino:destino] = [f"- {fecha} · {t.texto}\n" for t in hechas]
 
-    _escribir(ruta_hechas, "".join(lineas_archivo))
-    _escribir(ruta_tareas, "".join(lineas))
-    return len(hechas)
+        _escribir(ruta_hechas, "".join(lineas_archivo))
+        _escribir(ruta_tareas, "".join(lineas))
+        return len(hechas)
 
 
 def leer_hechas(texto):
@@ -200,18 +230,24 @@ def leer_bitacora(texto, limite=None):
     return entradas
 
 
-def anadir_a_bitacora(ruta, entrada):
-    """Pone una entrada encima de la más reciente. Lo demás del fichero no cambia."""
+def anadir_a_bitacora(ruta, entrada, salvo_si=None):
+    """Pone una entrada encima de la más reciente. Lo demás del fichero no cambia.
+
+    Con `salvo_si`, no la pone si ese texto ya está en la bitácora.
+    """
     ruta = Path(ruta)
-    texto = leer(ruta) or t("# Bitácora — {carpeta}\n", carpeta=ruta.parent.name)
-    lineas = texto.splitlines(keepends=True)
-    for indice, linea in _fuera_de_comentarios([l.rstrip("\n") for l in lineas]):
-        if linea.startswith("## "):
-            lineas.insert(indice, f"{entrada}\n\n")
-            break
-    else:
-        lineas = [texto.rstrip("\n"), f"\n\n{entrada}\n"]
-    _escribir(ruta, "".join(lineas))
+    with en_exclusiva(ruta.parent):
+        texto = leer(ruta) or t("# Bitácora — {carpeta}\n", carpeta=ruta.parent.name)
+        if salvo_si and salvo_si in texto:
+            return
+        lineas = texto.splitlines(keepends=True)
+        for indice, linea in _fuera_de_comentarios([l.rstrip("\n") for l in lineas]):
+            if linea.startswith("## "):
+                lineas.insert(indice, f"{entrada}\n\n")
+                break
+        else:
+            lineas = [texto.rstrip("\n"), f"\n\n{entrada}\n"]
+        _escribir(ruta, "".join(lineas))
 
 
 def seguir_por(cuerpo):

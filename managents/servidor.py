@@ -1353,13 +1353,12 @@ class Panel:
             hecho, pregunta = informe.leer_entrada(apunte.get("afirmaciones"))
             if not (proyecto.notas and apunte.get("informe") and (hecho or pregunta)) or apunte.get("en_la_bitacora"):
                 return
-            bitacora = proyecto.notas / "Bitacora.md"
-            if Path(apunte["informe"]).name not in boveda.leer(bitacora):  # un agente puede haberla escrito él
-                cuando = datetime.now() if fin is None else datetime.fromtimestamp(fin)
-                fecha = cuando.strftime("%Y-%m-%d")
-                boveda.anadir_a_bitacora(
-                    bitacora, informe.entrada(fecha, agente["tarea"], hecho, pregunta, apunte["informe"], rama)
-                )
+            cuando = datetime.now() if fin is None else datetime.fromtimestamp(fin)
+            boveda.anadir_a_bitacora(
+                proyecto.notas / "Bitacora.md",
+                informe.entrada(cuando.strftime("%Y-%m-%d"), agente["tarea"], hecho, pregunta, apunte["informe"], rama),
+                salvo_si=Path(apunte["informe"]).name,  # la ha podido escribir el agente u otro ManAgents
+            )
             informe.anotar_entrada(datos, agente["id"])
 
     def _en_la_boveda(self, proyecto, ruta):

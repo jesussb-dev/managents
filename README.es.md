@@ -71,10 +71,11 @@ Las decisiones que más lo han marcado:
   completa la ficha y las primeras tareas. «Borrar proyecto…» manda la carpeta y las notas a la papelera del
   sistema.
 - **Sesiones.** Lista las que ya tienes con su contexto y su coste, y avisa de las que pesan demasiado.
-  Las abre y reanuda en una pestaña de la aplicación o en tu terminal.
+  Las abre y reanuda en una pestaña de la aplicación o en tu terminal. Las de una pestaña se ponen nombre según su
+  trabajo, y con el lápiz les pones tú otro.
 - **En vivo.** Junto a la sesión, enseña el contexto, los archivos y las skills que está usando.
 - **Agentes autónomos.** Les encargas una tarea y trabajan solos, con límites y un informe de lo que
-  hicieron.
+  hicieron. Ves los cambios de su rama y, si los apruebas, ManAgents abre la PR y la fusiona cuando pasa la CI.
 - **Avisos de escritorio.** Te avisa cuando un agente acaba o espera una respuesta, y cuando una sesión pide permiso,
   pregunta, acaba un turno largo o se corta por un error o por el límite de uso, también con la ventana cerrada. Se
   apagan con la campana.
@@ -150,11 +151,17 @@ Para usarlo:
 
 2. **Pulsa «Lanzar agente»** en esa tarea y elige con qué modelo.
 3. **Lee su informe** cuando termine. La tarea habrá pasado de `#auto` a `#revisar`.
-4. **Revisa su rama** en «Cambios», junto al informe, y pulsa «Aprobar y fusionar», si te convence: se fusiona sola cuando
-   pase la CI, y si no pasa te avisa.
+4. **Revisa su rama** en «Cambios», junto al informe, y pulsa «Aprobar y fusionar», si te convence.
 
-«Adjuntar» abre la sesión del agente en una pestaña, para contestarle o pedirle algo más. Cerrar la pestaña no lo para, y su
-tope de tiempo vuelve a empezar.
+Al aprobar, ManAgents sube la rama, abre la PR y la fusiona cuando todas sus comprobaciones están en verde. Lo hace con `gh`
+y tu cuenta de GitHub. Después marca la tarea, conserva el informe y te avisa. Si algo lo impide, la PR queda abierta y el
+aviso dice por qué. Con ManAgents cerrado no avanza; al abrirlo, sigue por donde iba. Hay dos casos sin CI, y la
+confirmación los avisa: un repo de GitHub que no la tiene se fusiona sin ella, y uno que no está en GitHub se mezcla en tu
+carpeta, si está en la rama principal y sin cambios pendientes.
+
+«Adjuntar» abre la sesión del agente en una pestaña, para contestarle o pedirle algo más. Con Claude Code, cerrar la pestaña
+no lo para, y su tope de tiempo vuelve a empezar. Con OpenCode solo se puede cuando el agente ha terminado, y cerrar la
+pestaña acaba esa sesión.
 
 Con Claude Code, abre antes `claude` una vez en la carpeta del proyecto y otra en la de la bóveda, y acepta
 el aviso de confianza: sin eso se niega a lanzar el agente.
@@ -162,7 +169,8 @@ el aviso de confianza: sin eso se niega a lanzar el agente.
 Cada agente trabaja con estos límites:
 
 - Tiene su propio *worktree* de git y su rama, sin tocar tu copia de trabajo.
-- Tiene instrucciones de no hacer `git push`, ni mezclar, ni abrir una PR.
+- Solo hay uno por tarea: para lanzar otro sobre la misma, borra antes el anterior.
+- Tiene instrucciones de no hacer `git push`, ni mezclar, ni abrir una PR. De eso se encarga ManAgents, cuando lo apruebas.
 - Se para al llegar a su tope de tiempo, 30 minutos por defecto, aunque cierres ManAgents.
 - Si le falta una decisión, la deja escrita en la bitácora y termina.
 
@@ -243,10 +251,10 @@ todos los posibles. Lo que no pueda fallar, exígelo también en el servidor, co
 ## Frente a otras herramientas
 
 Para llevar muchos agentes a la vez hay herramientas con más funciones, como [Orca](https://github.com/stablyai/orca),
-[Paradev](https://github.com/ParadevAI/Paradev) o [Emdash](https://github.com/generalaction/emdash): enseñan los cambios de
-cada agente, abren la PR sin salir de la aplicación y trabajan también en máquinas remotas. Si buscas eso, te irán mejor.
+[Paradev](https://github.com/ParadevAI/Paradev) o [Emdash](https://github.com/generalaction/emdash), que trabajan también
+en máquinas remotas. Si buscas eso, te irán mejor.
 
-ManAgents se centra en otra cosa:
+ManAgents también enseña los cambios de cada agente y lleva su PR hasta la fusión, pero se centra en otra cosa:
 
 - **Empezar con poco contexto.** Cada sesión arranca con un resumen del proyecto y se cierra apuntando por dónde seguir.
 - **Comprobar lo que dice el agente.** El informe contrasta sus afirmaciones con las órdenes que ejecutó y con git.
@@ -265,9 +273,9 @@ ManAgents se centra en otra cosa:
 | En vivo | Contexto, archivos y skills | Contexto y archivos | No |
 | Agentes autónomos | Sí, eligiendo modelo | Sí, con el modelo configurado | No |
 | Cuota | 5 horas y semanal (Pro o Max) | Uso de las últimas 5 horas | 5 horas y semanal ¹ |
-| Avisos de escritorio | Sí | De agentes y turnos largos, no de permisos | No |
+| Avisos de escritorio | Sí | Sí, menos el de un turno cortado por un error o por el límite | No |
 | Libro de coste | Sí | Sí | Solo tokens ¹ |
-| Última versión probada | 2.1.354 | 1.19.6 | Ninguna con cuenta |
+| Última versión probada | 2.1.358 | 1.19.6 | Ninguna con cuenta |
 
 ¹ Se leen de los registros locales de Codex. El formato no se ha podido comprobar con una cuenta real.
 
@@ -285,6 +293,7 @@ funcionar.
 | Un navegador | Para el panel web | Probado en Chrome y Firefox. La escena 3D usa WebGL; sin él, el resto funciona |
 | Claude Code u OpenCode | Para las sesiones | «Crear ficha» y «Definirlo con Claude» usan siempre Claude Code |
 | git | Para los agentes | Sus worktrees y ramas; también lo usa `/bitacora` |
+| `gh` (GitHub CLI), con tu cuenta | Opcional | Abrir y fusionar la PR de un agente, y exigir las pruebas en verde con la puerta local |
 | systemd de usuario | Para agentes y servicios de tipo `proceso` | El tope de tiempo y los procesos en segundo plano |
 | Docker con Compose v2 | Opcional | Los servicios de tipo `compose` |
 | Konsole u otra terminal | Opcional | Abrir sesiones y agentes fuera de ManAgents. Konsole es la de por defecto; se cambia con `terminal` en la configuración |
@@ -323,8 +332,13 @@ tar xzf managents-escritorio-*.tar.gz
 managents-escritorio-*/instalar.sh
 ```
 
-Va a `~/.local`, sin `sudo`, y sale en el menú como «ManAgents». Para actualizarla, haz lo mismo con la descarga nueva;
-`instalar.sh --quitar` la quita y no toca tus notas ni tus sesiones.
+Va a `~/.local`, sin `sudo`, y sale en el menú como «ManAgents». `instalar.sh --quitar` la quita y no toca tus notas ni tus
+sesiones.
+
+### Actualizar
+
+Actualiza siempre las dos piezas. Primero la orden, con `pipx upgrade managents`, y reinicia ManAgents, que cierra sus
+sesiones abiertas; se recuperan con «Reanudar». Después, instala la descarga nueva igual que la primera vez.
 
 ### Compilar la aplicación
 
@@ -434,7 +448,7 @@ cd escritorio && cargo test --locked
 - [Diseño](docs/diseno.md): cómo está hecho y por qué, la API y la configuración.
 - [La sesión en el navegador](docs/diseno-sesion-en-navegador.md): la terminal, «En vivo» y la órbita.
 - [Reglas que se cumplen](docs/diseno-reglas.md): qué cubre cada control y qué no.
-- [Aplicación de escritorio](escritorio/PARIDAD.md): qué hace ya y qué le falta respecto a la web.
+- [Aplicación de escritorio](escritorio/PARIDAD.md): qué hace igual que la web y en qué se diferencia.
 - [Claude Code](docs/herramientas/claude-code.md), [OpenCode](docs/herramientas/opencode.md) y
   [Codex](docs/herramientas/codex.md): cómo se integra cada una y qué límites tiene.
 

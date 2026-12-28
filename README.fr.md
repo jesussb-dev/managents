@@ -70,10 +70,12 @@ Les décisions qui l'ont le plus marqué :
   des questions et remplit la fiche et les premières tâches. « Delete project… » envoie le dossier et les notes à la
   corbeille du système.
 - **Sessions.** Liste celles que vous avez déjà, avec leur contexte et leur coût, et signale les plus
-  lourdes. Les ouvre et les reprend dans un onglet de l'application ou dans votre terminal.
+  lourdes. Les ouvre et les reprend dans un onglet de l'application ou dans votre terminal. Celles d'un onglet se
+  donnent un nom selon leur travail, et le crayon permet d'en choisir un autre.
 - **En direct.** À côté de la session, montre le contexte, les fichiers et les skills qu'elle utilise.
 - **Agents autonomes.** Vous leur confiez une tâche et ils travaillent seuls, avec des limites et un rapport
-  de ce qu'ils ont fait.
+  de ce qu'ils ont fait. Vous voyez les changements de leur branche et, si vous les approuvez, ManAgents ouvre la PR et
+  la fusionne quand la CI passe.
 - **Notifications de bureau.** Prévient quand un agent termine ou attend une réponse, et quand une session demande une
   permission, pose une question, termine un long tour ou s'interrompt à cause d'une erreur ou de la limite d'utilisation,
   même fenêtre fermée. La cloche les désactive.
@@ -151,11 +153,18 @@ Pour en utiliser un :
 
 2. **Appuyez sur « Launch agent »** sur cette tâche et choisissez le modèle.
 3. **Lisez son rapport** quand il a fini. La tâche sera passée de `#auto` à `#revisar` (à relire).
-4. **Relisez sa branche** dans « Changes », à côté du rapport, et appuyez sur « Approve and merge », si elle vous convainc :
-   elle fusionne d'elle-même quand la CI passe, et vous êtes prévenu si elle ne passe pas.
+4. **Relisez sa branche** dans « Changes », à côté du rapport, et appuyez sur « Approve and merge », si elle vous convainc.
 
-« Attach » ouvre la session de l'agent dans un onglet, pour lui répondre ou lui demander autre chose. Fermer l'onglet ne
-l'arrête pas, et sa limite de temps repart de zéro.
+Une fois l'approbation donnée, ManAgents pousse la branche, ouvre la PR et la fusionne quand toutes ses vérifications sont au
+vert. Il utilise pour cela `gh` et votre compte GitHub. Ensuite, il coche la tâche, conserve le rapport et vous prévient. Si
+quelque chose l'en empêche, la PR reste ouverte et la notification dit pourquoi. Rien n'avance tant que ManAgents est fermé ;
+à sa réouverture, il reprend où il en était. Il y a deux cas sans CI, et la confirmation vous en avertit : un dépôt GitHub
+qui n'en a pas est fusionné sans elle, et un dépôt qui n'est pas sur GitHub est fusionné dans votre dossier, si celui-ci est
+sur la branche principale et sans changements en attente.
+
+« Attach » ouvre la session de l'agent dans un onglet, pour lui répondre ou lui demander autre chose. Avec Claude Code,
+fermer l'onglet ne l'arrête pas, et sa limite de temps repart de zéro. Avec OpenCode, ce n'est possible qu'une fois l'agent
+terminé, et fermer l'onglet met fin à cette session.
 
 Avec Claude Code, ouvrez d'abord `claude` une fois dans le dossier du projet et une fois dans celui du
 coffre, et acceptez l'avis de confiance : sans cela, il refuse de lancer l'agent.
@@ -163,7 +172,9 @@ coffre, et acceptez l'avis de confiance : sans cela, il refuse de lancer l'agent
 Chaque agent travaille dans ces limites :
 
 - Il a son propre *worktree* git et sa branche, et ne touche pas à votre copie de travail.
-- Il a pour consigne de ne pas faire de `git push`, ni fusionner, ni ouvrir de PR.
+- Il n'y en a qu'un par tâche : pour en lancer un autre sur la même, supprimez d'abord le précédent.
+- Il a pour consigne de ne pas faire de `git push`, ni fusionner, ni ouvrir de PR. ManAgents s'en charge, quand vous
+  l'approuvez.
 - Il s'arrête à sa limite de temps, 30 minutes par défaut, même si vous fermez ManAgents.
 - S'il lui manque une décision, il laisse la question dans le journal et termine.
 
@@ -250,11 +261,10 @@ protection de branche.
 
 Pour mener beaucoup d'agents à la fois, il existe des outils plus complets, comme
 [Orca](https://github.com/stablyai/orca), [Paradev](https://github.com/ParadevAI/Paradev) ou
-[Emdash](https://github.com/generalaction/emdash) : ils montrent les changements de chaque agent, ouvrent la PR sans
-quitter l'application et travaillent aussi sur des machines distantes. Si c'est ce que vous cherchez, ils vous
-conviendront mieux.
+[Emdash](https://github.com/generalaction/emdash), qui travaillent aussi sur des machines distantes. Si c'est ce que vous
+cherchez, ils vous conviendront mieux.
 
-ManAgents se concentre sur autre chose :
+ManAgents montre aussi les changements de chaque agent et mène sa PR jusqu'à la fusion, mais il se concentre sur autre chose :
 
 - **Commencer avec peu de contexte.** Chaque session démarre avec un résumé du projet et se ferme en notant où reprendre.
 - **Vérifier ce que dit l'agent.** Le rapport confronte ses affirmations aux commandes qu'il a exécutées et à git.
@@ -274,9 +284,9 @@ ManAgents se concentre sur autre chose :
 | En direct | Contexte, fichiers et skills | Contexte et fichiers | Non |
 | Agents autonomes | Oui, en choisissant le modèle | Oui, avec le modèle configuré | Non |
 | Quota | 5 heures et hebdomadaire (Pro ou Max) | Usage des 5 dernières heures | 5 heures et hebdomadaire ¹ |
-| Notifications de bureau | Oui | Pour les agents et les longs tours, pas les permissions | Non |
+| Notifications de bureau | Oui | Oui, sauf pour un tour interrompu par une erreur ou par la limite | Non |
 | Registre des coûts | Oui | Oui | Tokens seulement ¹ |
-| Dernière version testée | 2.1.354 | 1.19.6 | Aucune avec un compte |
+| Dernière version testée | 2.1.358 | 1.19.6 | Aucune avec un compte |
 
 ¹ Lu dans les journaux locaux de Codex. Le format n'a pas été vérifié avec un vrai compte.
 
@@ -294,6 +304,7 @@ de fonctionner.
 | Un navigateur | Pour le panneau web | Testé sur Chrome et Firefox. La scène 3D utilise WebGL ; sans lui, le reste fonctionne |
 | Claude Code ou OpenCode | Pour les sessions | « Create overview » et « Define it with Claude » utilisent toujours Claude Code |
 | git | Pour les agents | Leurs worktrees et branches ; `/bitacora` l'utilise aussi |
+| `gh` (GitHub CLI), avec votre compte | Facultatif | Ouvrir et fusionner la PR d'un agent, et exiger des tests au vert avec la barrière locale |
 | systemd utilisateur | Pour les agents et les services `proceso` | La limite de temps et les processus en arrière-plan |
 | Docker avec Compose v2 | Facultatif | Les services `compose` |
 | Konsole ou un autre terminal | Facultatif | Ouvrir des sessions et des agents hors de ManAgents. Konsole par défaut ; se change avec `terminal` dans la configuration |
@@ -332,8 +343,14 @@ tar xzf managents-escritorio-*.tar.gz
 managents-escritorio-*/instalar.sh
 ```
 
-Elle va dans `~/.local`, sans `sudo`, et apparaît dans le menu sous le nom « ManAgents ». Pour la mettre à jour, faites de
-même avec le nouveau téléchargement ; `instalar.sh --uninstall` la retire sans toucher à vos notes ni à vos sessions.
+Elle va dans `~/.local`, sans `sudo`, et apparaît dans le menu sous le nom « ManAgents ». `instalar.sh --uninstall` la retire
+sans toucher à vos notes ni à vos sessions.
+
+### Mettre à jour
+
+Mettez toujours à jour les deux éléments. D'abord la commande, avec `pipx upgrade managents`, puis redémarrez ManAgents, ce
+qui ferme ses sessions ouvertes ; « Resume » permet de les retrouver. Installez ensuite le nouveau téléchargement comme la
+première fois.
 
 ### Compiler l'application
 
@@ -481,7 +498,7 @@ En espagnol :
 - [Conception](docs/diseno.md) : comment c'est fait et pourquoi, l'API et la configuration.
 - [La session dans le navigateur](docs/diseno-sesion-en-navegador.md) : le terminal, « Live » et l'orbite.
 - [Règles appliquées](docs/diseno-reglas.md) : ce que chaque contrôle couvre et ce qu'il ne couvre pas.
-- [Application de bureau](escritorio/PARIDAD.md) : ce qu'elle fait déjà et ce qui lui manque par rapport au web.
+- [Application de bureau](escritorio/PARIDAD.md) : ce qu'elle fait comme le panneau web et ce qui l'en distingue.
 - [Claude Code](docs/herramientas/claude-code.md), [OpenCode](docs/herramientas/opencode.md) et
   [Codex](docs/herramientas/codex.md) : comment chacun est intégré et quelles sont ses limites.
 

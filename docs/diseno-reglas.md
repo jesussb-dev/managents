@@ -69,7 +69,9 @@ desde su terminal: `managents reglas apagar <regla> [proyecto]`; `encender` la d
 `lectura:<skill>`. Lo nota también una sesión ya abierta, porque el guardián lo mira en cada acción.
 
 - **Dónde se guarda.** En `apagadas/` de la carpeta del guardián, un fichero por repo: es parte de los controles, así
-  que al agente se le pregunta o se le rechaza, y la orden se la rechaza B.
+  que al agente se le pregunta o se le rechaza, y la orden se la rechaza B. Lo que cambia ese fichero, o el de la puerta de
+  fusión (`puertas/`), lo relee y lo escribe con el turno de su carpeta cogido (`_en_exclusiva`, un `flock`): el panel y la
+  terminal pueden cambiarlo a la vez. Un temporal propio para cada uno quitaría el error, pero no el cambio perdido.
 - **De qué proyecto es.** El repo donde se abrió la sesión (`CLAUDE_PROJECT_DIR`), no la carpeta de ahora: con un `cd` a
   otro que la tenga apagada se apagaría también en este. En git, el repo que lanza el gancho. Un worktree cuenta como su
   repo. Si no se sabe cuál es, se aplican todas, y si el fichero está roto se rechaza la acción.

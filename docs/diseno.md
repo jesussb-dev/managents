@@ -394,6 +394,8 @@ y «Volver a intentarlo» sigue con la misma PR sin aprobarla de nuevo.
   cuando no hay `origin`. Con varios repos y ninguno elegido, no se fusiona y se pide elegir.
 - **Lo que tarda.** El estado se guarda en `fusiones/`, en la carpeta de datos: con ManAgents cerrado no avanza, y al
   abrirlo sigue por donde iba. Un corte de red se reintenta sin avisar. A la hora sin acabar, se para y se dice.
+  Corte es solo lo que se arregla solo (sin conexión, 408, 429 o 5xx); si falta permiso (403) o falla el certificado, se para con
+  lo que diga git. Se le pide en inglés: traducido no se reconocería.
 - **Al fusionarse.** Hace `git fetch`, conserva el informe y marca la tarea, y solo entonces se da por fusionado: la web y la
   aplicación releen las notas una vez, al verlo. Si se cierra ManAgents entre medias, lo termina al volver a abrirlo. La
   carpeta de la persona no se toca. No borra la rama ni el agente.

@@ -29,9 +29,12 @@ OTRA_PUESTA_AL_DIA = 120  # antes de volver a pedírsela a GitHub para el mismo 
 INTENTOS = 3  # de fusionar
 PRINCIPALES = ("main", "master")  # sin GitHub no hay a quién preguntar cuál es
 
+# Solo lo que se arregla solo. Que git diga «unable to access» no basta: también lo dice si falta permiso (403).
 _DE_RED = re.compile(
-    r"could not resolve host|error connecting|connection (?:refused|reset|timed out)|proxyconnect|i/o timeout|TLS handshake|"
-    r"network is unreachable|no such host|unable to access|HTTP 5\d\d|unexpected EOF|context deadline exceeded", re.IGNORECASE)
+    r"could not resolve (?:host|proxy)|error connecting|connection (?:refused|reset|timed out|closed by)|proxyconnect|i/o timeout|"
+    r"TLS handshake|network is unreachable|no route to host|no such host|failed to connect to|operation timed out|"
+    r"empty reply from server|recv failure|send failure|SSL_ERROR_SYSCALL|was not closed cleanly|"
+    r"(?:HTTP|returned error:) (?:408|429|5\d\d)|unexpected EOF|context deadline exceeded", re.IGNORECASE)
 _RECHAZADA = re.compile(r"non-fast-forward|fetch first|\[rejected\]")
 _NUMERO = re.compile(r"/pull/(\d+)\s*$")
 _ID = re.compile(r"[0-9A-Za-z_-]{1,64}")
@@ -158,7 +161,8 @@ class Fusiones:
 
     def _git(self, estado, *orden):
         # Sin terminal donde preguntar una contraseña: si hace falta, que falle y se diga.
-        return self._orden(estado, "env", "GIT_TERMINAL_PROMPT=0", "git", *orden)
+        # Y en inglés, que git traduce lo que dice: en otro idioma no se reconocería un corte de red.
+        return self._orden(estado, "env", "GIT_TERMINAL_PROMPT=0", "LANGUAGE=", "LC_ALL=C.UTF-8", "git", *orden)
 
     def _gh(self, estado, *orden):
         return self._orden(estado, "gh", *orden, "-R", estado["repo"])
@@ -228,7 +232,9 @@ class Fusiones:
             estado.update(paso=FUSIONADA, pr={"numero": hecha["number"], "url": hecha["url"]})
             return
         alli = f"refs/remotes/{_remoto(estado)}/{estado['principal']}"
-        self._git(estado, "fetch", "-q", _remoto(estado), f"+refs/heads/{estado['principal']}:{alli}")
+        leida = self._git(estado, "fetch", "-q", _remoto(estado), f"+refs/heads/{estado['principal']}:{alli}")
+        if leida.codigo != 0:  # con lo que hubiera de antes, se culparía a otra cosa
+            raise NoSePuede(t("No se pudo leer «{principal}» de GitHub: {motivo}", principal=estado["principal"], motivo=servicios.motivo(leida)))
         # Lo que la persona ha visto empieza en `base`: si eso no está en GitHub, la PR llevaría más de lo que aprobó.
         if self._git(estado, "merge-base", "--is-ancestor", estado["base"], alli).codigo != 0:
             raise NoSePuede(t("La rama sale de commits que aún no están en «{principal}» en GitHub: súbelos antes, o irían en la PR sin que los hayas visto aquí.", principal=estado["principal"]))

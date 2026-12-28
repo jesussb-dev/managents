@@ -877,6 +877,7 @@
   "La carpeta del proyecto está en la rama «{rama}»: ponla en la principal y vuelve a intentarlo.": "The project folder is on the branch “{rama}”: switch it to the main one and try again.",
   "La carpeta del proyecto tiene cambios sin commit: guárdalos o descártalos y vuelve a intentarlo.": "The project folder has uncommitted changes: save or discard them and try again.",
   "No se pudo mezclar y la carpeta se ha dejado como estaba: {motivo}": "It could not be merged, and the folder has been left as it was: {motivo}",
+  "No se pudo leer «{principal}» de GitHub: {motivo}": "Could not read “{principal}” from GitHub: {motivo}",
   "No se pudo subir la rama: {motivo}": "The branch could not be pushed: {motivo}",
   "La CI lleva más de una hora sin acabar: {cuales}.": "CI has been running for more than an hour: {cuales}.",
   "La CI ha pasado, pero GitHub no deja fusionar la PR: puede que falte una revisión.": "CI has passed, but GitHub does not allow the PR to be merged: a review may be missing.",

@@ -1188,5 +1188,5 @@ def anotar_entrada(datos, identificador):
 
 
 def anotar_parada(datos, identificador, momento):
-    """Que se paró desde el panel: así el informe no lo atribuye al tope."""
+    """Que se paró desde el panel: así el informe no lo atribuye al tope. None, que al final no."""
     apuntar(datos, identificador, {"parado_a_mano": momento})

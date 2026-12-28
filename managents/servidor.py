@@ -1132,24 +1132,36 @@ class Panel:
         if accion == "nombrar":
             return self._nombrar_agente(proyecto, agente, texto)
         herramienta = self._de_agentes(agente["herramienta"])
-        # El que para la persona no avisa. Antes de pararlo: el vigía puede estar preguntando a la vez.
-        seguido = self.vigia_de_agentes.olvidar(agente["id"]) if accion == "parar" else None
         try:
             if accion == "parar":
-                herramienta.parar_agente(proyecto, agente["id"])
-                momento = datetime.now().astimezone().isoformat(timespec="seconds")
-                try:
-                    informe.anotar_parada(self.configuracion.datos, agente["id"], momento)
-                except OSError as error:  # parado está: contestar con un error haría pensar que no
-                    print(t("managents: no se pudo apuntar que el agente {id} se paró a mano: {error}", id=agente["id"], error=error), file=sys.stderr)
+                self._parar_agente(proyecto, agente, herramienta)
                 return {"agentes": self._como_quedan(proyecto)}
             return self._adjuntar(proyecto, agente, herramienta, fuera)
         except FalloDeHerramienta as fallo:
-            if seguido:
-                self.vigia_de_agentes.seguir(seguido[0], agente["id"], seguido[1])
             if accion == "parar":
                 raise Fallo(500, t("No se pudo parar la sesión: {fallo}", fallo=fallo)) from fallo
             raise Fallo(500, t("No se pudo adjuntar la sesión: {fallo}", fallo=fallo)) from fallo
+
+    def _parar_agente(self, proyecto, agente, herramienta):
+        """Se apunta y se deja de seguir antes de pararlo, y se deshace si no se pudo: en cuanto está parado, otra consulta
+        puede hacer el borrador de su informe, que ya no se rehace, o avisar de que ha acabado."""
+        antes = (informe.leer_apunte(self.configuracion.datos, agente["id"]) or {}).get("parado_a_mano")
+        seguido = self.vigia_de_agentes.olvidar(agente["id"])
+        self._apuntar_parada(agente["id"], datetime.now().astimezone().isoformat(timespec="seconds"))
+        try:
+            herramienta.parar_agente(proyecto, agente["id"])
+        except Exception:
+            self._apuntar_parada(agente["id"], antes)
+            if seguido:
+                self.vigia_de_agentes.seguir(seguido[0], agente["id"], seguido[1])
+            raise
+
+    def _apuntar_parada(self, identificador, momento):
+        """Sin que un fallo al escribirlo impida pararlo, que es lo que se ha pedido."""
+        try:
+            informe.anotar_parada(self.configuracion.datos, identificador, momento)
+        except OSError as error:
+            print(t("managents: no se pudo apuntar que el agente {id} se paró a mano: {error}", id=identificador, error=error), file=sys.stderr)
 
     def _pestana_de(self, agente):
         """La pestaña viva con ese agente dentro, si la hay. Las de OpenCode se conocen por su sesión."""
@@ -1233,8 +1245,8 @@ class Panel:
         if de_agentes:  # que su coste quede en el libro antes de que desaparezca su conversación
             self.volcar(proyecto, de_agentes(proyecto, self.configuracion))
         try:
-            if agente["vivo"]:
-                herramienta.parar_agente(proyecto, agente["id"])
+            if agente["vivo"]:  # si luego no se deja borrar, se queda parado
+                self._parar_agente(proyecto, agente, herramienta)
             herramienta.borrar_agente(proyecto, agente["id"], agente.get("rama"))
         except FalloDeHerramienta as fallo:
             raise Fallo(409, t("No se pudo borrar el agente: {fallo}", fallo=fallo)) from fallo

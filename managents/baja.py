@@ -113,7 +113,7 @@ def borrar(configuracion, proyecto, confirmacion):
         for ruta in _que_hay(proyecto):
             movidas.append(_a_la_papelera(configuracion.papelera, ruta))
         _desenlazar(configuracion.boveda / "Inicio.md", proyecto.nombre)
-    except (OSError, ValueError) as error:  # ValueError: `Inicio.md` no es UTF-8
+    except (OSError, ValueError) as error:
         perdidas = [str(destino) for origen, destino, info in reversed(movidas) if not _devolver(origen, destino, info)]
         if perdidas:
             raise NoSePuede(

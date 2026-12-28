@@ -95,6 +95,18 @@ def _leer_ajustes(ruta):
     return ajustes
 
 
+def _leer_exclude(ruta):
+    """No es una nota: lleva nombres de ficheros, que en Linux son bytes. Los que no son UTF-8 se guardan como estaban."""
+    try:
+        return ruta.read_text(encoding="utf-8", errors="surrogateescape")
+    except FileNotFoundError:
+        return ""
+
+
+def _cambiar_exclude(ruta, texto):
+    boveda._escribir(ruta, texto, errores="surrogateescape")
+
+
 class Controles:
     def __init__(self, proyecto, configuracion, ejecutar=servicios.ejecutar, claude="claude"):
         self.ruta, self.configuracion = Path(proyecto.ruta), configuracion
@@ -231,7 +243,7 @@ class Controles:
         if self._git("check-ignore", "-q", _AJUSTES, bien=(0, 1)).codigo == 1:
             exclude = self._exclude()
             exclude.parent.mkdir(exist_ok=True)
-            boveda._escribir(exclude, f"{boveda.leer(exclude).rstrip()}\n{_APUNTE}\n/{_AJUSTES}\n".lstrip("\n"))
+            _cambiar_exclude(exclude, f"{_leer_exclude(exclude).rstrip()}\n{_APUNTE}\n/{_AJUSTES}\n".lstrip("\n"))
 
     def _exclude(self):
         return self.ruta / self._git("rev-parse", "--git-path", "info/exclude").salida.strip()
@@ -248,9 +260,9 @@ class Controles:
             self.ajustes.unlink(missing_ok=True)
         self._quitar_puerta()
         exclude = self._exclude()
-        texto = boveda.leer(exclude)
+        texto = _leer_exclude(exclude)
         if _APUNTE in texto:
-            boveda._escribir(exclude, texto.replace(f"{_APUNTE}\n/{_AJUSTES}\n", ""))
+            _cambiar_exclude(exclude, texto.replace(f"{_APUNTE}\n/{_AJUSTES}\n", ""))
 
 
 def ganchos_del_agente(proyecto, configuracion):
@@ -287,6 +299,8 @@ def _proyecto(configuracion, nombre):
     else:
         aqui = Path.cwd().resolve()
         hallado = next((p for p in proyectos if Path(p.ruta).resolve() in (aqui, *aqui.parents)), None)
+    if hallado is not None and hallado.fallo:
+        raise NoSePuede(hallado.fallo)
     if hallado is None or not hallado.existe:
         raise NoSePuede(t("No hay ningún proyecto «{nombre}».", nombre=nombre or os.getcwd()))
     return hallado

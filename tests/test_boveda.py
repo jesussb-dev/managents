@@ -558,3 +558,60 @@ class Lecciones(CarpetaTemporal):
         con = boveda.construir_resumen("Demo", self.carpeta, REGLAS, tope=3000, lecciones=lecciones)
         self.assertTrue(con.startswith(sin.rstrip("\n")))
         self.assertTrue(con.endswith(lecciones))
+
+
+class LoQueNoEsUtf8(CarpetaTemporal):
+    """Las notas las escriben también otros programas: se leen vengan como vengan, y nunca se toman por vacías."""
+
+    TEXTO = "# Tareas\n\n- [ ] Añadir la señal «ñ» — 5 €\n- [ ] Otra\n"
+
+    def nota(self, crudo):
+        ruta = self.carpeta / "Suelta.md"
+        ruta.write_bytes(crudo)
+        return ruta
+
+    def test_se_lee_lo_mismo_en_cada_codificacion(self):
+        for codificacion in ("utf-8", "utf-8-sig", "cp1252", "utf-16"):
+            with self.subTest(codificacion):
+                self.assertEqual(boveda.leer(self.nota(self.TEXTO.encode(codificacion))), self.TEXTO)
+
+    def test_una_linea_suelta_en_latin_1_no_estropea_las_que_estan_bien(self):
+        crudo = "- [ ] Señal\n".encode() + "- [ ] Niño\n".encode("latin-1")
+        self.assertEqual(boveda.leer(self.nota(crudo)), "- [ ] Señal\n- [ ] Niño\n")
+
+    def test_no_se_pierde_ningun_byte(self):
+        """Al reescribirla se queda así: dos bytes distintos no pueden acabar en la misma letra."""
+        leido = boveda.leer(self.nota(b"".join(bytes([byte, 10]) for byte in range(0x80, 0x100)))).splitlines()
+        letras = "".join(leido)
+        self.assertEqual((len(letras), len(set(letras))), (128, 128))
+        self.assertNotIn("\ufffd", letras)
+
+    def test_un_utf_16_roto_se_lee_igual(self):
+        self.assertIn("A", boveda.leer(self.nota("A".encode("utf-16") + b"x")))
+
+    def test_los_saltos_de_linea_de_windows_se_leen_como_los_demas(self):
+        self.assertEqual(boveda.leer(self.nota(b"una\r\ndos\rtres\n")), "una\ndos\ntres\n")
+
+    def test_marcar_una_tarea_la_deja_en_utf_8_y_sin_tocar_lo_demas(self):
+        for codificacion in ("cp1252", "utf-16", "utf-8-sig"):
+            with self.subTest(codificacion):
+                ruta = self.nota(self.TEXTO.encode(codificacion))
+                boveda.marcar_tarea(ruta, 2, "Añadir la señal «ñ» — 5 €", True)
+                self.assertEqual(ruta.read_bytes(), self.TEXTO.replace("[ ] Añ", "[x] Añ").encode())
+
+    def test_dice_cuales_no_son_utf_8(self):
+        for crudo, otra in (
+            (b"", False), ("ñ".encode(), False), ("ñ".encode("utf-8-sig"), False),
+            ("ñ".encode("latin-1"), True), ("ñ".encode("utf-16"), True),
+        ):
+            with self.subTest(crudo):
+                self.assertIs(boveda.en_otra_codificacion(self.nota(crudo)), otra)
+        self.assertFalse(boveda.en_otra_codificacion(self.carpeta / "No-esta.md"))
+
+    def test_una_que_no_se_puede_leer_lo_dice_y_no_pasa_por_vacia(self):
+        ruta = self.carpeta / "Suelta.md"
+        ruta.mkdir()
+        with self.assertRaises(boveda.NotaIlegible) as caso:
+            boveda.leer(ruta)
+        self.assertIn(str(ruta), str(caso.exception))
+        self.assertIsInstance(caso.exception, OSError)  # quien ya contaba con un fallo del disco lo sigue recogiendo

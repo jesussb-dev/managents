@@ -114,7 +114,7 @@ fn poner(todo: &gtk::Box, contenido: &Contenido, acciones: &Acciones) {
             &[("n", &cifra(arranque.caracteres)), ("tope", &cifra(arranque.tope))],
         )));
         todo.append(&lleno);
-    } else {
+    } else if !d.tiene_ficha {
         let como = t("Abre una sesión de Claude Code que redacta la ficha con las plantillas de la bóveda.");
         todo.append(&bajado(11, parrafo(&como, &["menor"])));
     }

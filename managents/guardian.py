@@ -1134,9 +1134,35 @@ def puerta_de_repo(propia, repo):
     return puerta if puerta.activa else None
 
 
+_EJECUCION = re.compile(r"/actions/runs/(\d+)")
+
+
+def vigentes(comprobaciones):
+    """Todas menos las canceladas que se han repetido en una ejecución posterior de su flujo, sobre el mismo commit.
+
+    Con «Re-run» GitHub ya deja solo la última; con dos ejecuciones (dos sucesos casi a la vez, o la PR cerrada y abierta) da
+    las dos. Cancelada no dice nada de lo que prueba: vale lo que diga la repetida. Un fallo sí lo dice, y no se quita.
+    """
+    def ejecucion(una):
+        hallada = _EJECUCION.search(str(una.get("detailsUrl") or ""))
+        return int(hallada[1]) if hallada else 0
+
+    def repetida(una):
+        # La que se cancela antes de desplegar su matriz se queda con el nombre sin rellenar: «Pruebas ${{ matrix.python }}».
+        trozos = re.split(r"\$\{\{.*?\}\}", str(una.get("name")))
+        nombre = re.compile(".+".join(map(re.escape, trozos)))
+        return bool("".join(trozos).strip()) and any(  # sin nada fijo en el nombre casaría con cualquiera
+            otra.get("workflowName") == una.get("workflowName") and nombre.fullmatch(str(otra.get("name")))
+            and ejecucion(otra) > ejecucion(una) > 0 and otra.get("conclusion") != "SKIPPED"  # saltada no es repetida
+            for otra in comprobaciones
+        )
+
+    return [una for una in comprobaciones if una.get("conclusion") != "CANCELLED" or not repetida(una)]
+
+
 def estado_del_flujo(flujo, comprobaciones):
     """None si ese flujo está en verde; si no, (clave del mensaje, comprobaciones que lo impiden)."""
-    suyas = [c for c in comprobaciones if c.get("workflowName") == flujo]
+    suyas = [c for c in vigentes(comprobaciones) if c.get("workflowName") == flujo]
     if not suyas:
         return "ci_nada", []
     malas = [str(c.get("name")) for c in suyas if c.get("conclusion") not in _BUENAS]  # sin acabar no trae conclusión

@@ -192,7 +192,7 @@ cualquiera de los dos, siempre del commit que se fusiona:
 
 - `--ci <flujo>`: todas las comprobaciones de ese flujo de GitHub Actions han acabado bien y alguna ha llegado a
   correr. Se pide su nombre porque un verde suelto puede ser de un revisor que no prueba nada: visto en una PR
-  real, con ese único verde.
+  real, con ese único verde. Una cancelada no es verde, salvo que otra ejecución posterior del flujo la repita: vale esa.
 - `--orden <orden>`: el pase local, para cuando la CI no puede correr. `managents reglas probar` ejecuta las órdenes
   de una en una, con el árbol limpio, y apunta cada una que acaba con código 0 si ni el commit ni los ficheros han
   cambiado. Lo que ya pasó no se repite, y `--solo N` permite ir por tandas: sale con 0 si la suya ha

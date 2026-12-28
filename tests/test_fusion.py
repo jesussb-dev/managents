@@ -22,11 +22,17 @@ def comprobacion(conclusion="SUCCESS", nombre="Pruebas", flujo="CI"):
     return {"__typename": "CheckRun", "name": nombre, "workflowName": flujo, "status": estado, "conclusion": conclusion}
 
 
+def de_la(ejecucion, una, empezada="2026-12-23T13:40:04Z"):
+    """Esa comprobación, de esa ejecución de su flujo."""
+    return una | {"detailsUrl": f"https://github.com/yo/demo/actions/runs/{ejecucion}/job/1", "startedAt": empezada}
+
+
 class Veredicto(unittest.TestCase):
     def test_solo_es_bien_si_alguna_ha_pasado_y_ninguna_falla_ni_falta(self):
         for esperado, conclusiones in (
             ("bien", ["SUCCESS", "SKIPPED", "NEUTRAL"]), ("nada", []), ("nada", ["SKIPPED"]),
-            ("pendiente", ["SUCCESS", ""]), ("mal", ["SUCCESS", "FAILURE"]), ("mal", ["CANCELLED", ""]),
+            ("pendiente", ["SUCCESS", ""]), ("mal", ["SUCCESS", "FAILURE"]), ("mal", ["CANCELLED", "FAILURE"]),
+            ("cancelada", ["CANCELLED", "SUCCESS"]), ("cancelada", ["CANCELLED", ""]),
             ("mal", ["TIMED_OUT"]), ("mal", ["ACTION_REQUIRED", "SUCCESS"]), ("mal", ["STALE"]),
         ):
             with self.subTest(conclusiones):
@@ -36,6 +42,40 @@ class Veredicto(unittest.TestCase):
         for esperado, dicho in (("bien", "SUCCESS"), ("mal", "FAILURE"), ("mal", "ERROR"), ("pendiente", "PENDING"), ("pendiente", "EXPECTED")):
             with self.subTest(dicho):
                 self.assertEqual(fusion.veredicto([{"__typename": "StatusContext", "context": "otro/ci", "state": dicho}])[0], esperado)
+
+    def test_una_cancelada_que_se_repite_en_otra_ejecucion_no_cuenta(self):
+        cancelada = de_la(51346256788, comprobacion("CANCELLED"), "2026-12-23T13:40:20Z")  # en cola: «empieza» al cancelarla
+        sin_desplegar = de_la(51346256788, comprobacion("CANCELLED", "Pruebas ${{ matrix.python }} (x64)"))
+        for esperado, comprobaciones in (
+            ("bien", [cancelada, de_la(51346259500, comprobacion())]),
+            ("bien", [de_la(51346259500, comprobacion()), cancelada]),
+            ("pendiente", [cancelada, de_la(51346259500, comprobacion(""), None)]),
+            ("mal", [cancelada, de_la(51346259500, comprobacion("FAILURE"))]),
+            ("cancelada", [cancelada, de_la(51346259500, comprobacion("CANCELLED"))]),
+            ("bien", [sin_desplegar, de_la(51346259500, comprobacion(nombre="Pruebas 3.14 (x64)"))]),
+            ("cancelada", [sin_desplegar, de_la(51346259500, comprobacion(nombre="Pruebas 3.14 (arm)"))]),
+        ):
+            with self.subTest(esperado, comprobaciones=comprobaciones):
+                self.assertEqual(fusion.veredicto(comprobaciones)[0], esperado)
+
+    def test_una_cancelada_sin_repetir_si_cuenta(self):
+        cancelada = de_la(20, comprobacion("CANCELLED"))
+        for porque, otra in (
+            ("la buena es de antes", de_la(10, comprobacion(), "2026-12-23T14:00:00Z")),
+            ("otra con su nombre en la misma ejecución", de_la(20, comprobacion(), "2026-12-23T14:00:00Z")),
+            ("otra comprobación", de_la(30, comprobacion(nombre="Lint"))),
+            ("otro flujo", de_la(30, comprobacion(flujo="Otro"))),
+            ("la de después se la saltó", de_la(30, comprobacion("SKIPPED"))),
+        ):
+            with self.subTest(porque):
+                self.assertEqual(fusion.veredicto([cancelada, otra]), ("cancelada", ["Pruebas"]))
+
+    def test_un_nombre_sin_nada_fijo_no_casa_con_cualquiera(self):
+        sin_nombre = de_la(1, comprobacion("CANCELLED", "${{ matrix.nombre }}"))
+        self.assertEqual(fusion.veredicto([sin_nombre, de_la(2, comprobacion(nombre="Lint"))])[0], "cancelada")
+
+    def test_un_fallo_no_se_tapa_con_otra_ejecucion(self):
+        self.assertEqual(fusion.veredicto([de_la(1, comprobacion("FAILURE")), de_la(2, comprobacion())]), ("mal", ["Pruebas"]))
 
     def test_dice_cuales(self):
         self.assertEqual(fusion.veredicto([comprobacion(), comprobacion("FAILURE", "Lint")]), ("mal", ["Lint"]))
@@ -223,6 +263,21 @@ class ConGitHub(ConRama):
         self.github.comprobaciones = [comprobacion(), comprobacion("FAILURE", "Aplicación")]
         self.aprobar()
         self.fallida(self.paso(), "Aplicación")
+
+    def test_una_cancelada_y_repetida_no_la_para(self):
+        cancelada = de_la(1, comprobacion("CANCELLED"))
+        self.github.comprobaciones = [cancelada]  # la repetida está en marcha, pero sus trabajos aún no han salido
+        self.github.ejecuciones = [{"status": "completed", "workflowName": "CI"}, {"status": "in_progress", "workflowName": "CI"}]
+        self.aprobar()
+        estado = self.paso()
+        self.assertEqual((estado["paso"], estado["esperando"], self.acabadas), ("pruebas", ["CI"], []))
+        self.github.comprobaciones, self.github.ejecuciones = [cancelada, de_la(2, comprobacion())], []
+        self.assertEqual(self.paso()["paso"], "fusionada")
+
+    def test_una_cancelada_que_nadie_repite_la_para(self):
+        self.github.comprobaciones = [comprobacion(), comprobacion("CANCELLED", "Lenta")]
+        self.aprobar()
+        self.fallida(self.paso(), "La CI no ha pasado: Lenta")
 
     def test_con_trabajos_por_salir_no_se_da_por_acabada(self):
         self.github.ejecuciones = [{"status": "in_progress", "workflowName": "CI"}]

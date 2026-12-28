@@ -23,6 +23,10 @@ _AUTO = re.compile(r"(^|\s)#auto\b")
 _REVISAR = re.compile(r"(^|\s)#revisar\b")
 _HECHA = re.compile(r"- (?:(\d{4}-\d{2}-\d{2}) · )?(.+)")  # como las escribe `archivar_hechas`
 _ITEM = re.compile(r"^\s*[-*]\s+")
+_SANGRIA = re.compile(r"[ \t]*")
+# Lo que en Markdown empieza algo nuevo aunque vaya pegado a un párrafo; cualquier otra línea lo continúa, sin sangrar también.
+_EMPIEZA_ALGO = re.compile(r"[-*+](\s|$)|\d{1,9}[.)](\s|$)|#{1,6}(\s|$)|>|<|```|~~~|([-*_][ \t]*){3,}$")
+_CIERRA_PARRAFO = re.compile(r"#{1,6}(\s|$)|```|~~~")
 _SEGUIR_POR = re.compile(rf"^\s*[-*]\s+(?:{'|'.join(map(re.escape, en_todos('Seguir por')))}):\s*(.*)$", re.IGNORECASE)
 
 
@@ -187,17 +191,27 @@ def leer_cabecera(texto):
     return cabecera, cuerpo.lstrip("\n")
 
 
+def _comentarios(lineas):
+    """De cada línea, el índice de la que abre su comentario HTML (None si está fuera), y el del que no se cierra."""
+    abren, abierto = [], None
+    for indice, linea in enumerate(lineas):
+        if abierto is not None:
+            abren.append(abierto)
+            if "-->" in linea:
+                abierto = None
+        elif "<!--" in linea:
+            abren.append(indice)
+            if "-->" not in linea.split("<!--", 1)[1]:
+                abierto = indice
+        else:
+            abren.append(None)
+    return abren, abierto
+
+
 def _fuera_de_comentarios(lineas):
     """Pares (índice, línea) de las líneas que no están dentro de un comentario HTML."""
-    dentro = False
-    for indice, linea in enumerate(lineas):
-        if dentro:
-            dentro = "-->" not in linea
-            continue
-        if "<!--" in linea:
-            dentro = "-->" not in linea.split("<!--", 1)[1]
-            continue
-        yield indice, linea
+    abren, _ = _comentarios(lineas)
+    return ((indice, linea) for indice, linea in enumerate(lineas) if abren[indice] is None)
 
 
 def leer_tareas(texto):
@@ -254,22 +268,87 @@ def marcar_tarea(ruta, linea, texto, hecha):
         _escribir(ruta, "".join(lineas))
 
 
-def archivar_hechas(carpeta, fecha):
-    """Pasa las tareas marcadas de `Tareas.md` al principio de `Tareas-hechas.md`.
+def _columnas(linea):
+    return len(_SANGRIA.match(linea).group().expandtabs(4))
 
-    Devuelve cuántas ha movido.
+
+def _sangrar_menos(linea, columnas):
+    if not columnas:
+        return linea
+    sangria = _SANGRIA.match(linea).group()
+    if sangria.startswith("\t" * (columnas // 4)) and columnas % 4 == 0:
+        return linea[columnas // 4 :]
+    return " " * max(0, _columnas(linea) - columnas) + linea[len(sangria) :]
+
+
+def _de_quien_es_cada_linea(lineas, tareas):
+    """De cada línea, la de la casilla de su tarea (None si no es de ninguna), y de cada casilla, la de la tarea que la contiene.
+
+    De una tarea es lo que Markdown pinta dentro de ella: lo que va debajo más sangrado, con sus líneas en blanco, y
+    el texto pegado que la continúa sin sangrar. Una casilla de dentro es otra tarea, con lo suyo.
+    """
+    casillas = {tarea.linea for tarea in tareas}
+    abren, sin_cerrar = _comentarios(lineas)
+    duenas, madres = [None] * len(lineas), {}
+    dentro_de = []  # las tareas que siguen abiertas en este punto, de fuera adentro
+    anterior, en_parrafo = None, False
+    indice = 0
+    while indice < len(lineas):
+        linea, fin = lineas[indice], indice + 1
+        if not linea.strip():
+            en_parrafo, indice = False, fin
+            continue
+        while fin < len(lineas) and abren[fin] == indice:  # un comentario va entero
+            fin += 1
+        columnas, texto = _columnas(linea), linea.lstrip(" \t")
+        if indice in casillas or not en_parrafo or _EMPIEZA_ALGO.match(texto):
+            while dentro_de and _columnas(lineas[dentro_de[-1]]) >= columnas:
+                dentro_de.pop()
+        if indice in casillas:
+            madres[indice] = dentro_de[-1] if dentro_de else None
+            dentro_de.append(indice)
+        elif dentro_de and abren[indice] is not None:
+            # Uno sin cerrar escondería lo que haya debajo allí adonde fuera; uno que abarca cosas de fuera se las llevaría.
+            tope = _columnas(lineas[dentro_de[-1]])
+            if sin_cerrar == indice or any(
+                _columnas(otra) <= tope and _EMPIEZA_ALGO.match(otra.lstrip(" \t")) for otra in lineas[indice + 1 : fin]
+            ):
+                dentro_de.clear()
+        duena = dentro_de[-1] if dentro_de else None
+        desde = indice if anterior is None or duenas[anterior] != duena else anterior + 1  # con los blancos de en medio
+        duenas[desde:fin] = [duena] * (fin - desde)
+        en_parrafo = abren[indice] is None and not _CIERRA_PARRAFO.match(texto)
+        anterior, indice = fin - 1, fin
+    return duenas, madres
+
+
+def archivar_hechas(carpeta, fecha):
+    """Pasa las tareas marcadas de `Tareas.md` al principio de `Tareas-hechas.md`, cada una con las líneas que lleva debajo.
+
+    Una subtarea abierta no se va con la suya: se queda, y sube al sitio de la que la contenía. Devuelve cuántas ha movido.
     """
     carpeta = Path(carpeta)
     with en_exclusiva(carpeta):
         ruta_tareas = carpeta / "Tareas.md"
         texto = leer(ruta_tareas)
-        hechas = [t for t in leer_tareas(texto) if t.hecha]
+        tareas = leer_tareas(texto)
+        hechas = {tarea.linea: [f"- {fecha} · {tarea.texto}\n"] for tarea in tareas if tarea.hecha}
         if not hechas:
             return 0
 
         lineas = texto.splitlines(keepends=True)
-        for tarea in reversed(hechas):
-            del lineas[tarea.linea]
+        duenas, madres = _de_quien_es_cada_linea(lineas, tareas)
+        suben = {None: 0}  # columnas que pierde cada tarea al irse las que la contienen
+        for casilla, madre in madres.items():
+            suben[casilla] = suben[madre] + (_columnas(lineas[casilla]) - _columnas(lineas[madre]) if madre in hechas else 0)
+
+        quedan = []
+        for indice, (linea, duena) in enumerate(zip(lineas, duenas)):
+            if duena not in hechas:
+                quedan.append(_sangrar_menos(linea, suben[duena]))
+            elif indice != duena:
+                suya = _sangrar_menos(linea, _columnas(lineas[duena]))
+                hechas[duena].append(suya if suya.endswith("\n") else suya + "\n")
 
         ruta_hechas = carpeta / "Tareas-hechas.md"
         archivo = leer(ruta_hechas) or t("# Tareas hechas — {carpeta}\n\n", carpeta=carpeta.name)
@@ -284,10 +363,10 @@ def archivar_hechas(carpeta, fecha):
             ),
             len(lineas_archivo),
         )
-        lineas_archivo[destino:destino] = [f"- {fecha} · {t.texto}\n" for t in hechas]
+        lineas_archivo[destino:destino] = [linea for suyas in hechas.values() for linea in suyas]
 
         _escribir(ruta_hechas, "".join(lineas_archivo))
-        _escribir(ruta_tareas, "".join(lineas))
+        _escribir(ruta_tareas, "".join(quedan))
         return len(hechas)
 
 

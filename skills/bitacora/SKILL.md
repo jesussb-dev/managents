@@ -29,7 +29,9 @@ arranque futuro.
    ```
 
 3. **`Tareas.md`.** Quita las líneas de las tareas terminadas y ponlas al principio de
-   `Tareas-hechas.md` con la fecha delante (`- AAAA-MM-DD · texto`). Añade las tareas nuevas que
+   `Tareas-hechas.md` con la fecha delante (`- AAAA-MM-DD · texto`). Si una lleva líneas debajo (más
+   sangradas o que la continúan), se van con ella; si entre ellas hay una subtarea abierta, esa se queda
+   en `Tareas.md`, en el sitio de la que la contenía. Añade las tareas nuevas que
    hayan salido, una línea cada una, en su ámbito (Desarrollo, Producción u Otros). Las cinco
    primeras entran en el resumen de arranque: deja arriba las más urgentes.
 

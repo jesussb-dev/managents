@@ -323,7 +323,7 @@ class AgentesDeOpenCode:
                     "antes de lanzar otro.", worktree=worktree)
             )
         identificador = self.nuevo_id()
-        while self._suya(identificador).exists() or informe.leer_apunte(configuracion.datos, identificador):
+        while self._suya(identificador).exists() or informe.hay_apunte(configuracion.datos, identificador):
             identificador = self.nuevo_id()
 
         base = self._git("rev-parse", "HEAD", donde=proyecto.ruta)
@@ -439,6 +439,8 @@ class AgentesDeOpenCode:
             if not self._activos([apunte["id"]]):
                 return
             self.dormir(_PAUSA)
+        if self._activos([apunte["id"]]):
+            raise Fallo(t("systemd ha recibido la orden, pero su unidad sigue en marcha."))
 
     def borrar(self, proyecto, identificador, rama=None):
         """Quita su worktree, su rama y lo apuntado de él. Como con Claude Code: solo si sus commits

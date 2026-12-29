@@ -32,6 +32,7 @@ HOLGURA_DEL_TOPE = 90  # segundos: una sesión que duró el tope menos esto la p
 BIEN, FALLO, ERROR, FONDO = "bien", "fallo", "error", "fondo"
 EN_CURSO = "en curso"  # pedida y sin resultado: seguía ejecutándose cuando acabó la transcripción
 COMPROBADA, FALLIDA, SIN_PRUEBA = "✓", "✗", "—"
+SIN_LEER, ROTO = "sin leer", "roto"  # por qué le falta algo a un informe: ahora no se puede leer, o no se entenderá nunca
 
 _CODIGO = re.compile(r"^\s*(?:Error:\s*)?Exit code (\d+)\s*\n?")
 _COMMIT = re.compile(r"[0-9a-f]{7,40}")
@@ -120,6 +121,13 @@ class Cotejo:
     ejecucion: Ejecucion | None = None
 
 
+VARIAS = object()  # la tarea de un agente de cuando dos que empezaban igual compartían rama, si están las dos
+
+
+class ApunteRoto(boveda.NotaIlegible):
+    """El apunte de un agente se lee, pero no se entiende: volver a intentarlo no sirve."""
+
+
 @dataclass
 class Datos:
     """Todo lo que entra en un informe, ya medido."""
@@ -137,12 +145,13 @@ class Datos:
     worktree: str | None
     boveda: str
     bitacora: str
-    tarea_ahora: object  # `boveda.Tarea` de Tareas.md, o None si ya no está
-    a_mano: bool  # lo pararon desde el panel
+    tarea_ahora: object  # `boveda.Tarea` de Tareas.md, None si ya no está o VARIAS si no se sabe cuál es
+    a_mano: bool | None  # lo pararon desde el panel; None si no se sabe, ni cuál era su tope
     guardado: str | None = None  # nombre del fichero de este informe: la entrada de la bitácora lo nombra
     sesion: str | None = None
     generado: str = ""
     ruta_de_afirmaciones: str | None = None  # dónde se le pidió dejarlas: no cuenta como escrito fuera de sitio
+    falta: str = ""  # `SIN_LEER` o `ROTO` si algo de lo de arriba no se pudo leer
 
 
 # ---------- La transcripción de Claude Code ----------
@@ -438,15 +447,12 @@ def _una_linea(texto, largo=LARGO_DE_AFIRMACION):
 
 
 def leer_afirmaciones(ruta):
-    """(afirmaciones, pendientes, problema) del JSON que deja el agente al acabar."""
+    """(afirmaciones, pendientes, problema) del JSON que deja el agente al acabar. Si está y no se puede leer, `NotaIlegible`."""
     if ruta is None:
         return [], [], t("Este agente se lanzó antes de que ManAgents pidiera las afirmaciones.")
-    try:
-        crudo = Path(ruta).read_text(encoding="utf-8")
-    except FileNotFoundError:
+    crudo = boveda.leer(ruta)
+    if not crudo:
         return [], [], t("El agente no dejó sus afirmaciones.")
-    except (OSError, UnicodeDecodeError) as error:
-        return [], [], t("No se pudo leer el fichero de afirmaciones: {error}.", error=getattr(error, 'strerror', None) or error)
     try:
         datos = json.loads(crudo)
     except ValueError as error:
@@ -480,10 +486,11 @@ def leer_afirmaciones(ruta):
 
 
 def leer_entrada(ruta):
-    """(hecho, pregunta) que el agente deja junto a sus afirmaciones para la bitácora; None en el que falte."""
+    """(hecho, pregunta) que el agente deja junto a sus afirmaciones para la bitácora; None en el que falte.
+    Si el fichero está y no se puede leer, `NotaIlegible`: no es que no dejara nada."""
     try:
-        datos = json.loads(Path(ruta).read_text(encoding="utf-8")) if ruta else None
-    except (OSError, ValueError):  # por qué no se lee ya lo dice `leer_afirmaciones`, en el informe
+        datos = json.loads(boveda.leer(ruta)) if ruta else None
+    except ValueError:  # por qué no se entiende ya lo dice `leer_afirmaciones`, en el informe
         datos = None
     valores = (datos.get(clave) for clave in ("hecho", "pregunta")) if isinstance(datos, dict) else (None, None)
     return tuple(_una_linea(valor) if isinstance(valor, str) and valor.strip() else None for valor in valores)
@@ -638,6 +645,8 @@ def como_acabo(estado, transcripcion, tope, a_mano):
     acabado = bool(transcripcion and transcripcion.turno_acabado)
     if estado == "parado" and a_mano:
         quien = t("la pararon desde el panel")
+    elif estado == "parado" and a_mano is None:
+        quien = t("se paró, y no consta si la pararon desde el panel o la paró el tope")
     elif estado == "parado" and _por_tope(transcripcion, tope):
         quien = t("la paró el tope de {tope} min", tope=tope)
     elif estado == "parado":
@@ -869,6 +878,8 @@ def _de_las_reglas(datos):
     tarea = datos.tarea_ahora
     if tarea is None:
         lineas.append(t("  - Tarea: ya no está en Tareas.md."))
+    elif tarea is VARIAS:
+        lineas.append(t("  - Tarea: no se sabe cuál es, porque varias empiezan igual."))
     elif tarea.hecha:
         lineas.append(t("  - Tarea: está marcada como hecha (las reglas le piden no marcarla)."))
     elif tarea.revisar:
@@ -942,6 +953,8 @@ def componer(datos):
         "base": datos.rama.base or "",
         "punta": datos.rama.punta or "",
     }
+    if datos.falta:  # con esto se sabe que hay que rehacerlo (`por_rehacer`)
+        cabecera["falta"] = datos.falta
     lineas = ["---", *(f"{clave}: {' '.join(str(valor).split())}" for clave, valor in cabecera.items()), "---", ""]
     lineas += [
         t("# Informe del agente · {tarea}", tarea=datos.tarea),
@@ -1021,6 +1034,16 @@ def conservado(texto):
     return bool(boveda.leer_cabecera(texto or "")[0].get("conservado"))
 
 
+def por_rehacer(cabecera, hay_sesion, fallo):
+    """Si a un borrador le falta algo que no se pudo leer y merece la pena volver a hacerlo. `fallo`, el de su apunte ahora.
+
+    No, si lo que falta es un apunte que sigue roto. Tampoco si midió una sesión que ya no está: se perdería."""
+    falta = cabecera.get("falta")
+    if not falta or (falta == ROTO and isinstance(fallo, ApunteRoto)):
+        return False
+    return hay_sesion or not cabecera.get("fin")
+
+
 def _con_cabecera(texto, **mas):
     cabecera, cuerpo = boveda.leer_cabecera(texto)
     cabecera.update(mas)
@@ -1084,13 +1107,26 @@ def _informes(notas):
 
 
 def guardados(notas):
-    """Tarea (su título) → nombre del informe guardado más reciente."""
-    hallados = {}
+    """(tarea, su rama, nombre del informe) de cada uno guardado, el más reciente al final. La tarea es su título, que
+    pueden compartir varias; la rama falta en los de antes de que se apuntara."""
+    hallados = []
     for ruta in _informes(notas):
-        tarea = boveda.leer_cabecera(boveda.leer(ruta))[0].get("tarea")
-        if tarea:
-            hallados[tarea] = ruta.name
+        cabecera = boveda.leer_cabecera(boveda.leer(ruta))[0]
+        if cabecera.get("tarea"):
+            hallados.append((cabecera["tarea"], cabecera.get("rama") or None, ruta.name))
     return hallados
+
+
+def conservado_de(notas, identificador):
+    """El informe conservado de ese agente, por su cabecera: para cuando su apunte no dice cuál es. None si no lo hay."""
+    for ruta in _informes(notas):
+        try:
+            cabecera = boveda.leer_cabecera(boveda.leer(ruta))[0]
+        except boveda.NotaIlegible:
+            continue
+        if cabecera.get("conservado") and cabecera.get("agente") == identificador:
+            return ruta
+    return None
 
 
 def cuando_de(nombre):
@@ -1151,29 +1187,58 @@ _APUNTE = re.compile(r"[0-9a-f]{8}\.json")
 
 
 def borradores(datos, proyecto):
-    """Tarea (su título) → (agente, cuándo se lanzó) del borrador más reciente de ese proyecto."""
+    """(tarea, su rama, (agente, cuándo se lanzó)) de cada borrador de ese proyecto, el más reciente al final."""
     carpeta = Path(datos) / "agentes"
-    hallados = {}
+    hallados = []
     for ruta in sorted(carpeta.glob("*.json")) if carpeta.is_dir() else []:
         if not _APUNTE.fullmatch(ruta.name):
             continue
         identificador = ruta.name.removesuffix(".json")
-        apunte = leer_apunte(datos, identificador) or {}
-        tarea, lanzado = apunte.get("tarea"), str(apunte.get("lanzado") or "")
+        apunte, fallo = lo_apuntado(datos, identificador)
+        if fallo:  # lo que haría falta de él lo dice también el propio borrador
+            try:
+                apunte = boveda.leer_cabecera(boveda.leer(borrador(datos, identificador)))[0]
+            except boveda.NotaIlegible:
+                continue
+        tarea, lanzado = apunte.get("tarea"), str(apunte.get("lanzado") or apunte.get("generado") or "")
         if apunte.get("proyecto") != proyecto or not tarea or not borrador(datos, identificador).is_file():
             continue
-        cuando = lanzado[:16].replace("T", " ")
-        if tarea not in hallados or cuando >= hallados[tarea][1]:
-            hallados[tarea] = (identificador, cuando)
-    return hallados
+        hallados.append((tarea, rama_apuntada(apunte) or apunte.get("rama") or None, (identificador, lanzado[:16].replace("T", " "))))
+    return sorted(hallados, key=lambda hallado: hallado[2][1])
+
+
+def rama_apuntada(apunte):
+    """La rama en la que trabaja un agente, del nombre que se le dio a su informe al lanzarlo (`rutas`); None si no consta."""
+    nombre = Path(str(apunte.get("informe") or "")).name
+    sello = _SELLO.match(nombre)
+    return f"worktree-{nombre[sello.end() :].removesuffix('.md')}" if sello else None
 
 
 def leer_apunte(datos, identificador):
+    """Lo que se apuntó de un agente, o None si no hay nada. Si lo hay y no se puede leer, `NotaIlegible`; roto, `ApunteRoto`."""
+    ruta = _apunte(datos, identificador)
     try:
-        apunte = json.loads(_apunte(datos, identificador).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return apunte if isinstance(apunte, dict) else None
+        return boveda.leer_json(ruta) or None
+    except OSError as error:
+        raise boveda.NotaIlegible(t("No se puede leer {ruta}: {motivo}", ruta=ruta, motivo=error.strerror or error)) from error
+    except ValueError as error:
+        raise ApunteRoto(t("{ruta} está roto: {motivo}", ruta=ruta, motivo=error)) from error
+
+
+def lo_apuntado(datos, identificador):
+    """(apunte, fallo) para quien tiene que seguir aunque no se pueda leer: lo que se sepa, y por qué falta lo demás o None."""
+    try:
+        apunte = leer_apunte(datos, identificador) or {}
+    except boveda.NotaIlegible as fallo:
+        return {}, fallo
+    # Uno roto lo aparta entero quien apunta algo después (`apuntar`): el nuevo ya no lleva lo del lanzamiento.
+    apartado = None if "proyecto" in apunte else next(_apunte(datos, identificador).parent.glob(f"{identificador}.json.*.roto"), None)
+    return apunte, ApunteRoto(t("Estaba roto y se apartó en {ruta}", ruta=apartado)) if apartado else None
+
+
+def hay_apunte(datos, identificador):
+    """Si ese agente tiene apunte, se pueda leer o no."""
+    return _apunte(datos, identificador).exists()
 
 
 def apuntar(datos, identificador, apunte):

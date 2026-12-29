@@ -7,6 +7,7 @@ agente deja sus afirmaciones con su prueba) y borra (`claude rm`, sin perder com
 en otra rama): revisar y mezclar la rama queda a mano.
 """
 
+import hashlib
 import json
 import os
 import re
@@ -20,6 +21,7 @@ from managents.herramientas.base import FalloDeHerramienta
 from managents.idioma import largo, marca, t
 
 LARGO_DEL_TITULO = 60
+LARGO_DE_LA_HUELLA = 6
 CLAUDE_DE_MENTIRA = "claude-de-mentira"  # el ejecutable de la demostración, que a lanzar un agente contesta que no puede
 ESPERA_DE_LANZAMIENTO = 30  # segundos; `claude --bg` vuelve en uno o dos
 VENTANA_DE_REGISTRO = 8 * sesiones.VENTANA  # las transcripciones llevan líneas muy largas
@@ -39,6 +41,7 @@ MODELOS = {
 
 _ID = re.compile(r"[0-9a-f]{8}")
 _DESCARTAR = re.compile(r"--discard-unpushed ([0-9a-f]{7,64}@[0-9A-Za-z_-]{1,128})")
+_WORKTREE = re.compile(r"/\.claude/worktrees/(auto-[^/]+)")
 _LANZADO = re.compile(r"^backgrounded · ([0-9a-f]{8})\b", re.MULTILINE)
 _ETIQUETA = re.compile(r"(^|\s)#(auto|revisar)\b")
 _CLAVES_DE_RESUMEN = ("command", "file_path", "path", "pattern", "url", "description", "prompt")
@@ -72,16 +75,46 @@ def titulo(texto):
     return limpio
 
 
-def worktree(texto):
-    """Nombre del worktree de una tarea. Sale del título, así que se deduce del nombre de la sesión."""
+def _worktree_de_antes(texto):
+    """El nombre sin huella, que era el entero hasta que se vio que dos tareas que empiezan igual lo compartían."""
     llano = unicodedata.normalize("NFKD", titulo(texto)).encode("ascii", "ignore").decode()
     trozo = re.sub(r"[^a-z0-9]+", "-", llano.lower()).strip("-")[:40].strip("-")
     return f"auto-{trozo or 'tarea'}"
 
 
+def _huella(texto):
+    """De la tarea entera, sin recortar, menos lo que puede cambiar con su agente ya lanzado: las etiquetas y el puntero al
+    repo, que va entre comillas de código (en «Pasar de A → B» la flecha es parte de la tarea)."""
+    entera = " ".join(_ETIQUETA.sub("", texto.split(" → `")[0]).split())
+    return hashlib.sha256(unicodedata.normalize("NFC", entera).encode()).hexdigest()[:LARGO_DE_LA_HUELLA]
+
+
+def worktree(texto):
+    """Nombre del worktree de una tarea: lo que se puede leer de su título y su huella, que la distingue de las demás."""
+    return f"{_worktree_de_antes(texto)}-{_huella(texto)}"
+
+
 def rama_de_tarea(texto):
     """La rama en la que trabaja el agente de una tarea, sea de la herramienta que sea."""
     return f"worktree-{worktree(texto)}"
+
+
+def rama_de_antes(texto):
+    """La que le tocaba a la tarea sin huella: puede haber agentes e informes de entonces."""
+    return f"worktree-{_worktree_de_antes(texto)}"
+
+
+def tareas_posibles(rama, nombre, lineas):
+    """De qué tareas puede ser lo hecho en `rama` para la que se titulaba `nombre`; cada una, por su `rama_de_tarea`.
+
+    `lineas` son las primeras líneas de las que hay. Con huella es una o ninguna. Una rama de antes puede dar varias, y
+    entonces no se sabe de cuál es: quien pregunta no elige."""
+    if rama in map(rama_de_tarea, lineas):
+        return {rama}
+    return {
+        rama_de_tarea(linea) for linea in lineas
+        if nombre in (None, titulo(linea)) and (not rama or rama == rama_de_antes(linea))
+    }
 
 
 def _prefijo(proyecto):
@@ -92,11 +125,14 @@ def nombre_de_sesion(proyecto, texto):
     return _prefijo(proyecto) + titulo(texto)
 
 
-def rama_de(nombre, proyecto):
-    """Rama en la que trabaja una sesión lanzada por ManAgents; None si la sesión no es suya."""
+def rama_de(nombre, proyecto, carpeta=None):
+    """Rama en la que trabaja una sesión lanzada por ManAgents; None si la sesión no es suya. La dice su carpeta, que es
+    su worktree. Antes de Claude Code 2.1.353 era la del repo: del nombre de la sesión solo se deduce la de antes, porque
+    lleva el título recortado (la de verdad la tiene su apunte: `informe.rama_apuntada`)."""
     if not nombre.startswith(_prefijo(proyecto)):
         return None
-    return rama_de_tarea(nombre[len(_prefijo(proyecto)) :])
+    suyo = _WORKTREE.search(str(carpeta or ""))
+    return f"worktree-{suyo.group(1)}" if suyo else rama_de_antes(nombre[len(_prefijo(proyecto)) :])
 
 
 def instrucciones(proyecto, configuracion, tarea, rutas=None):
@@ -281,7 +317,7 @@ def _agente(dato, proyecto):
         # trabaja ya, aunque claude tarde un segundo en apuntar su proceso.
         "vivo": "pid" in dato or dato.get("state") == "working",
         "desde": _fecha(dato.get("startedAt")),
-        "rama": rama_de(nombre, proyecto),
+        "rama": rama_de(nombre, proyecto, dato.get("cwd")),
         "sesion": dato.get("sessionId") if sesiones.es_id(dato.get("sessionId")) else None,
         # Tiene proceso y no está haciendo nada. Al adjuntar una que se paró esperando una respuesta, claude la da por
         # «working» hasta que se le contesta (visto en la 2.1.358): quien lista decide con su transcripción.

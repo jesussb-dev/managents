@@ -85,7 +85,8 @@ Un guion nuevo, aparte de `gancho.py`, que es solo de apuntar y sale siempre con
   Lo cargado se guarda por sesión y por subagente, porque cada uno tiene su contexto, y se olvida al
   compactar. Cuenta tanto si la invoca el agente como si la persona escribe `/skill`.
 - **B.** Rechaza las órdenes y los contenidos que incumplen una regla. Además, siempre: `--no-verify`,
-  tocar `hook.managents` o `core.hooksPath`, y editar los ajustes, las reglas o el guion.
+  tocar `hook.managents` o `core.hooksPath`, también con las variables `GIT_CONFIG…` (delante de la orden, con `export`,
+  `declare`, `typeset`, `local` o `readonly`), y editar los ajustes, las reglas o el guion.
 - **Si falla, bloquea** (`onFailure: "block"`, Claude Code 2.1.295 o posterior). Ensayado: también si el
   guion falta o se cuelga. Una regla mal escrita lo para todo hasta que se arregla.
 - **Se respeta** en modo automático, con `bypassPermissions` y en los subagentes (ensayado).
@@ -106,12 +107,19 @@ Un guion nuevo, aparte de `gancho.py`, que es solo de apuntar y sale siempre con
     `--work-tree` no cambia de repo. Esas tres variables valen delante de la orden, delante del shell que la ejecuta o exportadas
     antes en la línea (`_Exportada`): se siguen `export`, `declare -x`, `unset` y `export -n`, y lo de un subshell no sale de él.
     No se sabe si puede no llegar a hacerse, o si algo más de la línea la nombra o puede cambiarla.
+  - En `gh api repos/{owner}/{repo}/…`, `gh` pone el dueño y el nombre de `GH_REPO`, pero no su servidor (visto en 2.103.3): se mira
+    la puerta de ese repo, y la de la carpeta solo sin `GH_REPO`.
   - Con `gh -R $R`, lo mismo si hay alguna puerta puesta en el equipo. También con `gh pr merge $N`, aunque lleve `-R`: si la variable
     trae la dirección de una PR, `gh` va a su repo y no mira ni la carpeta ni `-R` (visto en 2.103.3).
   - Se rechaza escribir o quitar, en una carpeta que no se sabe, algo que sería un control si fuera la suya.
 - **Lo que ejecuta otra orden no la esconde.** De `env`, `sudo`, `exec`, `time`, `timeout`, `xargs`, `nice`, `ionice`, `chrt`,
   `taskset`, `stdbuf`, `setsid` y `flock` se sabe qué opciones llevan un valor detrás y qué va suelto antes de la orden
-  (`_DE_QUIEN_EJECUTA`, `_SOLO_PEGADO`, `_DELANTE`). Sale de su `--help`; el de `time`, de su manual.
+  (`_DE_QUIEN_EJECUTA`, `_SOLO_PEGADO`, `_DELANTE`). Sale de su `--help`; el de `time`, de su manual. De ellos, solo `time` escribe en
+  un fichero que se le diga, con `-o` o `--output` (`_ESCRIBE_EN`): cuenta como una redirección de la orden.
+- **Lo que pone `xargs` no se sabe lo que es.** Le llega por su entrada, aunque la línea lo escriba con un `echo`. Con `-I %`, cada palabra
+  que lleve `%` se lee como si llevara una variable que no se sabe lo que vale (`_LLEGA`), también dentro de un `bash -c '…'`; sin él, es
+  que puede haber más palabras detrás (`Orden.anade`). Decide lo mismo que con `gh pr merge $N`: solo se rechaza si de eso depende a qué
+  repo va, en qué carpeta actúa, qué worktree se quita o si se cambia la configuración de los ganchos. `… | xargs rm` o `xargs grep` pasan.
 - **Excepciones.** Las da la persona desde su terminal con `managents reglas permitir <regla>`, para una sola
   vez. Es la misma orden para B y para D, y B se la prohíbe al agente.
 - **Dónde.** En `.claude/settings.local.json` del proyecto, conservando lo que haya, y anotado en
@@ -259,7 +267,8 @@ terminal, donde B se los rechaza al agente. La ventana da las órdenes de desact
 - De la carpeta y del repo, no ve lo que cambia un fichero que se carga (`. entorno.sh` con un `cd` dentro), ni un `GH_REPO` que
   ya estuviera en el entorno.
 - Los programas que ejecutan otra orden y no están en su tabla la esconden: `watch`, `script -c`, `su -c`, `systemd-run`,
-  `find … -exec`… Y de `xargs` no se ve lo que añade a la orden, que le llega por su entrada.
+  `find … -exec`… Tampoco se ve la orden que está entera, o su subcomando, en una variable o en lo que le llega a `xargs`
+  (`gh $X`, `echo pr merge 7 | xargs gh`).
 - Tampoco ve dos formas raras con `$(…)`: un documento abierto dentro, con el cuerpo después de cerrarlo y otro
   documento detrás; y un shell de dentro, en otra línea, que lee el documento de la orden de fuera.
 - Una sesión abierta a mano dentro de un worktree puede no llevar A y B; D sí está.

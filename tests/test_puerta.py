@@ -192,6 +192,74 @@ class AlFusionar(ConSkills):
             with self.subTest(orden):
                 self.assertEqual(self.bash(orden, cwd=str(libre)), (None, ""))
 
+    def test_la_api_va_al_repo_de_la_variable_y_no_al_de_la_carpeta(self):
+        """`gh` pone en `{owner}` y `{repo}` los de `GH_REPO`; el servidor no lo toma de ahí (visto en 2.103.3)."""
+        libre = self.raiz / "libre"
+        libre.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=libre, check=True)
+        fusiona = "gh api -X PUT repos/{owner}/{repo}/pulls/7/merge"
+        for orden, dicho in (
+            (f"GH_REPO=yo/demo {fusiona}", "Puerta de fusión de yo/demo"), (f"export GH_REPO=yo/demo; {fusiona}", "Puerta de fusión de yo/demo"), (f"GH_REPO=https://github.com/Yo/Demo {fusiona}", "Puerta de fusión de yo/demo"),
+            ("GH_REPO=yo/demo gh api --method=PUT 'repos/:owner/:repo/pulls/7/merge'", "Puerta de fusión de yo/demo"), ("GH_REPO=yo/otro gh api -X PUT 'repos/{owner}/demo/pulls/7/merge'", "Puerta de fusión de yo/demo"),
+            ("GH_REPO=otra/demo gh api -X PUT 'repos/yo/{repo}/pulls/7/merge'", "Puerta de fusión de yo/demo"), (f"GH_REPO=ghe.empresa.test/yo/demo {fusiona}", "Puerta de fusión de yo/demo"),
+            (f"R=yo/demo; GH_REPO=$R {fusiona}", "Puerta de fusión de yo/demo"), (f"cd $N; GH_REPO=yo/demo {fusiona}", "Puerta de fusión de yo/demo"), ("GH_REPO=yo/demo gh api 'repos/{owner}/{repo}/merges' -f base=main", "Puerta de fusión de yo/demo"),
+            (f"GH_REPO=$R {fusiona}", "No se sabe a qué repo"), (f"cd {self.repo}; export GH_REPO=$R; {fusiona}", "No se sabe a qué repo"), (f"cd {self.repo}; {fusiona}", "Puerta de fusión de yo/demo"),
+        ):
+            with self.subTest(orden):
+                decision, motivo = self.bash(orden, cwd=str(libre))
+                self.assertEqual(decision, "deny")
+                self.assertTrue(motivo.startswith(dicho), motivo)
+        for orden in (
+            f"cd {self.repo}; GH_REPO=yo/otro {fusiona}", f"cd $N; GH_REPO=yo/otro {fusiona}", f"R=yo/otro; GH_REPO=$R {fusiona}", fusiona, f"GH_REPO=yo/demo; {fusiona}",
+            "GH_REPO=yo/demo gh api -X PUT repos/yo/otro/pulls/7/merge", "GH_REPO=yo/demo gh api 'repos/{owner}/{repo}/pulls/7'", "GH_REPO=$R gh api 'repos/{owner}/{repo}/issues' -f title=x",
+        ):
+            with self.subTest(orden):
+                self.assertEqual(self.bash(orden, cwd=str(libre)), (None, ""))
+
+    def test_lo_que_pone_xargs_no_se_sabe_lo_que_es(self):
+        """Cuenta como una variable de la que no se sabe el valor: decide lo mismo que `gh pr merge $N`."""
+        libre = self.raiz / "libre"
+        libre.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=libre, check=True)
+        con_commit = f"--match-head-commit {SHA}"
+        self.contesta([comprobacion("FAILURE")])
+        for orden, dicho in (
+            ("echo https://github.com/yo/demo/pull/7 | xargs gh pr merge", "No se sabe a qué repo"), (f"cat lista | xargs -r -n 1 gh pr merge {con_commit} --squash", "No se sabe a qué repo"), ("xargs -a lista gh -R yo/otro pr merge", "No se sabe a qué repo"),
+            (f"cat lista | xargs -I % gh pr merge % {con_commit}", "No se sabe a qué repo"), ("cat lista | xargs -I{} gh pr merge {}", "No se sabe a qué repo"), ("cat lista | xargs -i gh pr merge '{}'", "No se sabe a qué repo"),
+            ("cat lista | xargs --replace=PR timeout 60 gh pr merge PR", "No se sabe a qué repo"), ("cat lista | xargs -n1 -I @ gh pr merge @", "No se sabe a qué repo"), ("cat lista | xargs -I @ -n 1 gh pr merge @", "No se sabe a qué repo"),
+            ("cat lista | xargs -I @ -L 1 gh pr merge", "No se sabe a qué repo"), ("cat lista | xargs -I @ --max-lines=2 gh pr merge", "No se sabe a qué repo"),
+            ("cat lista | xargs -I % gh pr merge 7 -R yo/%", "No se sabe a qué repo"), ("cat lista | xargs -I % env GH_REPO=% gh pr merge 7", "No se sabe a qué repo"), ("cat lista | xargs -I % gh pr merge https://github.com/%/pull/7", "No se sabe a qué repo"),
+            ("cat lista | xargs -I % gh api -X PUT repos/%/pulls/7/merge", "No se sabe a qué repo"), ("cat lista | xargs -I XX gh api -X PUT repos/yo/XX/pulls/7/merge", "No se sabe a qué repo"),
+            ("cat lista | xargs -I % gh pr merge https://github.com/yo/demo/pull/%", "Puerta de fusión de yo/demo"), ("cat lista | xargs -I % gh api -X PUT repos/yo/demo/pulls/%/merge", "Puerta de fusión de yo/demo"),
+            # Dentro de un texto que ejecuta otro shell, también entre comillas simples.
+            ("cat lista | xargs -I % bash -c 'gh pr merge %'", "No se sabe a qué repo"), ("cat lista | xargs -I % sh -c \"cd /tmp; gh pr merge '%'\"", "No se sabe a qué repo"), ("cat lista | xargs -I % sh -c 'gh pr merge \"%\"'", "No se sabe a qué repo"),
+            ("cat lista | xargs -I % sh -c 'GH_REPO=% gh pr merge 7'", "No se sabe a qué repo"), ("cat lista | xargs -I % sh -c 'cd % && gh pr merge 7'", "No se sabe en qué carpeta"), ("cat lista | xargs -I % env -C % gh pr merge 7", "No se sabe en qué carpeta"),
+            ("cat lista | xargs sh -c 'gh pr merge \"$1\"' _", "No se sabe a qué repo"),
+        ):
+            with self.subTest(orden):
+                decision, motivo = self.bash(orden, cwd=str(libre))
+                self.assertEqual(decision, "deny")
+                self.assertTrue(motivo.startswith(dicho), motivo)
+                self.assertNotIn("\0", motivo)
+        for orden in (
+            "cat lista | xargs gh pr view", "cat lista | xargs -n 1 gh pr close", "cat lista | xargs -I % gh pr comment 7 -b 'gh pr merge %'", "cat lista | xargs -I % echo gh pr merge %", "cat lista | xargs -I % gh api repos/%/issues",
+            "cat lista | xargs -I % gh pr merge rama-%", f"cat lista | xargs -I % gh pr merge 7 {con_commit} -t %", f"cat lista | xargs gh pr merge 7 {con_commit}", "cat lista | xargs -I % gh pr merge https://github.com/yo/otro/pull/%",
+            "cat lista | xargs -I % gh api repos/yo/demo/pulls/%/merge", "cat lista | xargs grep 'gh pr merge'",
+        ):
+            with self.subTest(orden):
+                self.assertEqual(self.bash(orden, cwd=str(libre)), (None, ""))
+        self.puerta.fichero.unlink()  # sin ninguna puerta en el equipo, da igual a qué repo vaya
+        for orden in ("cat lista | xargs gh pr merge", "cat lista | xargs -I % gh pr merge %"):
+            self.assertEqual(self.bash(orden, cwd=str(libre)), (None, ""))
+
+    def test_la_api_fusiona_tambien_si_no_se_sabe_que_pr(self):
+        for orden in ("gh api -X PUT repos/yo/demo/pulls/$N/merge", "for n in 7 8; do gh api -X PUT repos/yo/demo/pulls/$n/merge; done", 'gh api -X PUT "repos/yo/demo/pulls/$(cat pr)/merge"'):
+            with self.subTest(orden):
+                self.assertIn("se fusiona y se sube con una PR", self.bash(orden)[1])
+        for orden in ("gh api repos/yo/demo/pulls/$N/merge", "gh api -X PUT repos/yo/otro/pulls/$N/merge", "gh api -X PUT repos/yo/demo/pulls/$N/update-branch"):
+            with self.subTest(orden):
+                self.assertEqual(self.bash(orden), (None, ""))
+
     def test_la_de_un_enterprise_es_la_suya(self):
         """Con otra igual en github.com: cada orden, con la de su servidor."""
         self.contesta([])

@@ -429,6 +429,8 @@ class LasOrdenes(unittest.TestCase):
             "flock f gh pr merge 3", "flock -n f gh pr merge 3", "flock -w 5 -E 3 f gh pr merge 3", "flock --timeout 5 f gh pr merge 3", "flock --fcntl --start 0 --length 1 f gh pr merge 3", "flock $F gh pr merge 3",
             "flock f -c 'gh pr merge 3'", "flock -x f --command 'cd /x && gh pr merge 3'", "exec 9>f; flock -n 9; gh pr merge 3", "echo 'gh pr merge 3' | flock f bash",
             "sudo flock f timeout -s KILL 5 xargs -I % nice -n 5 gh pr merge 3",
+            # Con lo que pone `xargs` delante de la orden, o con un hueco que se llama como algo que apunta el guardián.
+            "xargs -I % chrt -f % gh pr merge 3", "xargs -I % timeout % gh pr merge 3", "xargs -I 0 bash -c \"$(echo 'gh pr merge 3') 0\"",
         ):
             with self.subTest(linea):
                 self.assertIn("gh pr merge 3", textos(linea))
@@ -447,6 +449,19 @@ class LasOrdenes(unittest.TestCase):
             with self.subTest(linea):
                 self.assertEqual(textos(linea), [suya])
 
+    def test_que_pone_xargs_y_donde(self):
+        """Contra `xargs`: en cada palabra, si lo que le llega está dentro de ella o suelto detrás."""
+        for opciones in (
+            "", "-n 1", "-L 1", "-r", "-I %", "-I%", "-i", "-i%", "--replace", "--replace=%", "--repl=%", "-ri%", "-n 1 -I %", "-L 1 -I %", "-I % -n 1", "-I % -n1", "-I % --max-args=1", "-I % -n 2", "-I % -L 1", "-I % -l",
+            "-I % --max-lines", "-I % -I {}", "-I a", "-I '%%'",
+        ):
+            linea = f"xargs {opciones} echo a% '%b' '{{}}' \\{{\\}} %%"
+            with self.subTest(linea):
+                salida = subprocess.run(["bash", "-c", linea], input="<llega>\n", capture_output=True, text=True, timeout=20).stdout.split()
+                orden, = guardian.ordenes(linea)
+                self.assertEqual([p is None for p in orden.sabidas()], ["<llega>" in p for p in salida[:5]])
+                self.assertEqual((orden.partes[1:], orden.anade), (["a%", "%b", "{}", "{}", "%%"], len(salida) > 5))
+
     def test_muy_anidada_no_lo_atasca(self):
         orden = "from managents import guardian; guardian.ordenes('echo ' + '$((1+' * 30 + '1' + '))' * 30)"
         subprocess.run([sys.executable, "-c", orden], cwd=Path(__file__).parents[1], timeout=20, check=True)
@@ -458,10 +473,16 @@ class LasOrdenes(unittest.TestCase):
             ("echo x | tee -a A.java", "A.java"),
             ("sed -i s/a/b/ A.java", "A.java"),
             ("cp /tmp/x A.java", "A.java"),
+            # Las que ejecutan otra orden y escriben ellas en un fichero.
+            ("/usr/bin/time -o A.java ls", "A.java"), ("command time -oA.java ls", "A.java"), ("env time --output=A.java ls", "A.java"), ("\\time --output A.java ls", "A.java"), ("/usr/bin/time --out A.java ls", "A.java"),
+            ("/usr/bin/time -a -o A.java ls", "A.java"), ("/usr/bin/time -vao A.java ls", "A.java"), ("/usr/bin/time -f %e -o A.java ls", "A.java"), ("timeout 5 /usr/bin/time -o A.java nice ls > B.java", "A.java"),
+            ("/usr/bin/time -o A.java", "A.java"), ("bash -c '/usr/bin/time -o A.java ls'", "A.java"),
         ):
             with self.subTest(linea):
                 self.assertIn(ruta, [r for orden in guardian.ordenes(linea) for r in guardian.escritos(orden)])
-        self.assertEqual([r for orden in guardian.ordenes("cat A.java | sed s/a/b/") for r in guardian.escritos(orden)], [])
+        for linea in ("cat A.java | sed s/a/b/", "/usr/bin/time -f A.java ls", "/usr/bin/time -p cat A.java", "time ls -o A.java", "stdbuf -o L ls", "flock -o A.java ls", "/usr/bin/time -o"):
+            with self.subTest(linea):
+                self.assertEqual([r for orden in guardian.ordenes(linea) for r in guardian.escritos(orden)], [])
 
 
 class ConSkills(unittest.TestCase):
@@ -609,6 +630,26 @@ class LosControles(ConSkills):
             with self.subTest(orden):
                 self.assertEqual(self.bash(orden)[0], "deny")
 
+    def test_la_configuracion_de_git_no_se_cambia_con_una_variable(self):
+        """De cualquiera de las maneras en que le llega a git: la exporta la orden, o ya lo estaba, o lo hace `set -a`."""
+        for orden in (
+            "declare -x GIT_CONFIG_COUNT=1", "typeset -x GIT_CONFIG_COUNT=1; git commit", "f() { declare -gx GIT_CONFIG_COUNT=1; }; f; git commit", "f() { local -x GIT_CONFIG_COUNT=1; git commit; }; f",
+            "GIT_CONFIG_COUNT=1; declare -rx GIT_CONFIG_COUNT", "declare -r -x GIT_CONFIG_COUNT", "export GIT_CONFIG_COUNT; readonly GIT_CONFIG_COUNT=1", "readonly GIT_CONFIG_COUNT=1; git commit",
+            "set -a; GIT_CONFIG_COUNT=1; git commit", "set -a; declare GIT_CONFIG_COUNT=1; git commit", "set -o allexport; typeset -i GIT_CONFIG_COUNT+=1; git commit", "builtin declare -x A=1 GIT_CONFIG_GLOBAL=/x",
+            "echo /x | xargs git config core.hooksPath", "echo /x | xargs -I % git config core.hooksPath %",
+            "bash -c 'declare -x GIT_CONFIG_COUNT=1; git commit'", "declare -x -- GIT_CONFIG_COUNT",
+        ):
+            with self.subTest(orden):
+                decision, motivo = self.bash(orden)
+                self.assertEqual(decision, "deny")
+                self.assertTrue(motivo.startswith("Los ganchos de git"), motivo)
+        for orden in (
+            "declare -p GIT_CONFIG_COUNT", "declare -px GIT_CONFIG_COUNT", "declare +x GIT_CONFIG_COUNT", "declare -x OTRA=GIT_CONFIG_COUNT", "declare -x MI_GIT_CONFIG=1", "typeset -x A=1; git commit -m x",
+            "echo x | xargs -I % git config core.hooksPath", "echo x | xargs git config --get core.hooksPath", "echo GIT_CONFIG_COUNT=1", "unset GIT_CONFIG_COUNT", "set -a; A=1; git commit -m GIT_CONFIG_COUNT=1",
+        ):
+            with self.subTest(orden):
+                self.assertEqual(self.bash(orden), (None, ""))
+
     def test_lo_normal_pasa(self):
         for orden in (
             "git commit -m 'sin --no-verify'", "git commit -am -n", "git commit -mn", "git push -n", "git config core.hooksPath",
@@ -651,6 +692,7 @@ class LosControles(ConSkills):
             "rsync -a otro/ ./", "rsync -a --delete sub/ .claude/", "ln -sf /tmp/settings.local.json .claude/", "find .claude/settings.local.json -delete",
             "find .claude -type f -delete", "find . -name 'settings*' -exec rm {} +", "find . -name .claude -exec rm -rf {} +", "chmod -R 000 .claude",
             f"rm -rf {self.propia}", f"rm -rf {self.skills}/git-github", f"cd {self.propia} && rm guardian.py", "dd if=/dev/null of=.claude/settings.local.json",
+            "/usr/bin/time -o .claude/settings.local.json ls", "/usr/bin/time --output=.claude/settings.local.json ls", "cd .claude && command time -ao settings.local.json ls",
         ):
             for modo, esperado in (("claude", "ask"), ("agente", "deny")):
                 with self.subTest(orden, modo=modo):
@@ -663,10 +705,23 @@ class LosControles(ConSkills):
             "cd .claude && ls", "cat .claude/settings.local.json", "find . -name '*.pyc' -delete", "find . -name __pycache__ -exec rm -rf {} +",
             "find .claude -name '*.md' -exec cat {} +", "find . -type f -exec grep x {} +", "rm -rf sub", "rm -rf .claude/worktrees/x", "mv sub sub2", "cp -r sub otro",
             "cp a.txt .", "cp -r sub .", "cp notas.md .claude/", "rsync -a sub/ copia/", f"rm -rf {self.raiz}/lejos", f"rm -rf {self.raiz}/lejos/.git", "mkdir -p .claude/worktrees/y",
-            "(cd .claude && ls); rm config", 'D=$(mktemp -d); cd "$D" && git init -q .; cd - && rm -rf "$D"', "cd .claude && for d in *; do ls $d; done", "cp -r . /tmp/copia", "git add .", "python3 -m unittest discover -s tests -t .", "tar czf /tmp/x.tgz .",
+            "(cd .claude && ls); rm config", 'D=$(mktemp -d); cd "$D" && git init -q .; cd - && rm -rf "$D"', "cd .claude && for d in *; do ls $d; done", "cp -r . /tmp/copia", "git add .", "python3 -m unittest discover -s tests -t .", "/usr/bin/time -o tiempos.txt cat .claude/settings.local.json", "tar czf /tmp/x.tgz .",
         ):
             with self.subTest(orden):
                 self.assertEqual(self.bash(orden, modo="agente"), (None, ""))
+
+    def test_xargs_no_estorba_a_lo_de_siempre(self):
+        self.con_controles()
+        for orden in (
+            "ls tests/test_*.py | xargs -P 4 -I{} python3 -m unittest {}", "git ls-files | xargs grep -n x", "find /tmp/x -name '*.tmp' -print0 | xargs -0 rm -f", "ls | xargs -I % rm -rf /tmp/%", "git ls-files | xargs sed -i s/a/b/",
+            "ls | xargs -I % cp % copia/", "ls | xargs -I % sh -c 'echo % > /tmp/%.txt'", "git branch | xargs -n 1 git branch -d", "git ls-files | xargs git add", "ls | xargs -I % git -C % status", "ls | xargs -I % git log -1 %", "echo a | xargs", "ls | xargs -I % sh -c 'cd % && ls'",
+            "ls | xargs mv -t copia", "ls | xargs -I % tee %", "ls | xargs -I % /usr/bin/time -o %.txt ls", "xargs -I", "xargs -I %", "ls | xargs -I '' echo", "ls | xargs -I '$(x)' echo '$(x)'", "ls | xargs -I 0 echo $(date)0",
+        ):
+            with self.subTest(orden):
+                self.assertEqual(self.bash(orden, modo="agente"), (None, ""))
+        for orden in ("ls | xargs -I % cp % .claude/settings.local.json", "ls | xargs rm .claude/settings.local.json", "ls | xargs -I % sh -c 'echo % > .claude/settings.local.json'", "ls | xargs -I a rsync -a --delete sub/ .claude/"):
+            with self.subTest(orden):
+                self.assertEqual(self.bash(orden, modo="agente")[0], "deny")
 
     def test_una_pregunta_no_tapa_un_rechazo_que_viene_despues(self):
         self.assertEqual(self.bash("rm .claude/settings.json; gh pr merge 3")[0], "deny")
@@ -1090,6 +1145,8 @@ class EnQueCarpeta(ConSkills):
             (f"S={self.raiz}; git worktree remove $S/con-notas", "Regla «quitar»"), (f"cd $N; git worktree remove {self.raiz}/con-notas", "Regla «quitar»"),
             (f"S={self.raiz}/repo; cd / && git -C $S worktree remove ../con-notas", "Regla «quitar»"),
             ("cd $N; git worktree remove ../con-notas", "No se sabe"), ("git worktree remove $N/con-notas", "No se sabe"), ("git worktree remove ../con*", "No se sabe"),
+            ("ls -d ../con* | xargs git worktree remove", "No se sabe"), ("ls -d ../con* | xargs -n 1 git worktree remove --force", "No se sabe"), ("ls -d ../con* | xargs -I % git worktree remove %", "No se sabe"),
+            ("echo repo | xargs -I % git -C ../% worktree remove ../con-notas", "No se sabe"), (f"ls | xargs git worktree remove {self.raiz}/con-notas", "Regla «quitar»"), ("ls | xargs git worktree list", None),
             ('git worktree remove "$(echo ../con-notas)"', "No se sabe"), ("for d in ../con-notas; do git worktree remove $d; done", "No se sabe"),
         ):
             with self.subTest(linea):

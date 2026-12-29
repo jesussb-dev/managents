@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -352,8 +353,10 @@ class VigilarALosAgentes(unittest.TestCase):
     def setUp(self):
         self.hay = {"P": [agente()], "Q": []}
         self.preguntas, self.avisados = [], []
+        self.ahora = 0.0
         self.vigia = avisos.VigiaDeAgentes(
-            lambda: list(self.hay), self.agentes, lambda proyecto, uno: self.avisados.append((proyecto, uno["id"], uno["estado"]))
+            lambda: list(self.hay), self.agentes, lambda proyecto, uno: self.avisados.append((proyecto, uno["id"], uno["estado"])),
+            reloj=lambda: self.ahora,
         )
 
     def agentes(self, proyecto):
@@ -422,6 +425,129 @@ class VigilarALosAgentes(unittest.TestCase):
         self.assertEqual(self.vigia.olvidar("a1"), ("P", "trabajando"))
         self.assertEqual(self.pasan([agente(estado="parado")]), [])
         self.assertIsNone(self.vigia.olvidar("a1"))
+
+    def siguiente(self):
+        """La siguiente vuelta, cuando toca. Devuelve lo que se ha esperado y a quién se ha preguntado."""
+        self.preguntas.clear()
+        pausa = self.vigia.pausa()
+        self.ahora += pausa
+        self.vigia.paso()
+        return pausa, list(self.preguntas)
+
+    def test_al_que_no_contesta_al_arrancar_se_le_vuelve_a_preguntar(self):
+        self.hay = {"P": RuntimeError("claude no contesta"), "Q": [agente("q1")], "R": []}
+        self.vigia.primera_vuelta()
+        self.hay["P"] = [agente()]
+        self.assertEqual(self.siguiente(), (6, ["Q", "P"]))
+        self.pasan([agente(estado="terminado")])
+        self.pasan([agente("q1", "terminado")], proyecto="Q")
+        self.assertEqual(self.avisados, [("P", "a1", "terminado"), ("Q", "q1", "terminado")])
+        self.assertIsNone(self.vigia.pausa())
+
+    def test_si_nunca_contesta_se_le_pregunta_cada_vez_menos(self):
+        self.hay = {"P": RuntimeError("no hay claude"), "Q": []}
+        self.vigia.primera_vuelta()
+        vueltas = [self.siguiente() for _ in range(8)]
+        self.assertEqual([pausa for pausa, _ in vueltas], [6, 12, 24, 48, 96, 192, 300, 300])
+        self.assertEqual({tuple(preguntas) for _, preguntas in vueltas}, {("P",)})
+
+    def test_seguir_a_otro_no_adelanta_al_que_no_contesta(self):
+        self.hay = {"P": RuntimeError("no"), "Q": [agente("q1")]}
+        self.vigia.primera_vuelta()
+        self.assertEqual([self.siguiente() for _ in range(4)], [(6, ["Q", "P"]), (6, ["Q"]), (6, ["Q", "P"]), (6, ["Q"])])
+
+    def test_la_espera_cuenta_desde_que_acaba_la_vuelta(self):
+        self.hay = {"P": RuntimeError("no")}
+
+        def lento(proyecto):
+            self.ahora += 8
+            raise RuntimeError("no ha contestado a tiempo")
+
+        self.vigia._agentes = lento
+        self.vigia.primera_vuelta()
+        self.assertEqual(self.vigia.pausa(), 6)
+
+    def test_del_que_ya_ha_acabado_cuando_por_fin_contesta_no_se_avisa(self):
+        self.hay["P"] = RuntimeError("no")
+        self.vigia.primera_vuelta()
+        self.hay["P"] = [agente(estado="terminado"), agente("a2", "esperando")]
+        self.siguiente()
+        self.assertEqual(self.avisados, [])
+        self.assertEqual(self.vigia.olvidar("a2"), ("P", "esperando"))
+
+    def test_si_no_se_sabe_ni_que_proyectos_hay_se_vuelve_a_mirar(self):
+        with mock.patch.object(self.vigia, "_proyectos", side_effect=OSError("sin permiso")), mock.patch("traceback.print_exc"):
+            self.vigia.primera_vuelta()
+            self.assertEqual(self.siguiente(), (6, []))
+        self.assertEqual(self.siguiente(), (12, ["P", "Q"]))
+        self.assertEqual(self.pasan([agente(estado="terminado")]), [("P", "a1", "terminado")])
+
+    def test_si_falla_la_lista_de_proyectos_los_pendientes_lo_siguen_estando(self):
+        self.hay["P"] = RuntimeError("no")
+        self.vigia.primera_vuelta()
+        with mock.patch.object(self.vigia, "_proyectos", side_effect=OSError("sin permiso")), mock.patch("traceback.print_exc"):
+            self.siguiente()
+        self.assertEqual(self.siguiente(), (12, ["P"]))
+
+    def test_un_pendiente_que_se_borra_deja_de_estarlo(self):
+        self.hay["P"] = RuntimeError("no")
+        self.vigia.primera_vuelta()
+        del self.hay["P"]
+        self.assertEqual(self.siguiente(), (6, []))
+        self.assertIsNone(self.vigia.pausa())
+
+    def test_el_lanzado_en_un_proyecto_pendiente_avisa_aunque_ya_espere_al_contestar(self):
+        self.hay["P"] = RuntimeError("no")
+        self.vigia.primera_vuelta()
+        self.vigia.seguir("P", "a1")
+        self.assertEqual(self.pasan([agente(estado="esperando")]), [("P", "a1", "esperando")])
+        self.assertEqual(self.vigia.pausa(), avisos.CADA_AGENTES_QUIETOS)  # ha contestado: ya no está pendiente
+
+    def test_el_que_para_la_persona_antes_de_que_su_proyecto_conteste_no_avisa(self):
+        self.hay["P"] = RuntimeError("no")
+        self.vigia.primera_vuelta()
+        self.assertIsNone(self.vigia.olvidar("a1"))
+        self.assertEqual(self.pasan(RuntimeError("no")), [])
+        self.hay["P"] = [agente()]  # aún no se ha enterado de que lo paran
+        self.siguiente()
+        self.assertEqual(self.pasan([agente(estado="parado")]), [])
+
+    def test_si_no_se_pudo_parar_se_le_sigue_conteste_su_proyecto_antes_o_despues(self):
+        for antes in (True, False):
+            with self.subTest(antes=antes):
+                self.avisados.clear()
+                self.hay["P"] = RuntimeError("no")
+                self.vigia.primera_vuelta()
+                self.vigia.olvidar("a1")
+                self.hay["P"] = [agente()]
+                for paso in (self.siguiente, lambda: self.vigia.recuperar("a1"))[:: 1 if antes else -1]:
+                    paso()
+                self.assertEqual(self.pasan([agente(estado="terminado")]), [("P", "a1", "terminado")])
+
+    def test_con_su_hilo_vuelve_a_preguntar_al_que_no_contesto(self):
+        self.hay = {"P": RuntimeError("no")}
+        self.vigia._reloj = time.monotonic
+        with mock.patch.object(avisos, "CADA_AGENTES", 0.02):
+            self.vigia.empezar()
+            self.addCleanup(self.vigia.parar)
+            hasta(lambda: self.preguntas)
+            self.hay["P"] = [agente()]
+            hasta(lambda: self.vigia._seguidos)
+            self.hay["P"] = [agente(estado="terminado")]
+            hasta(lambda: self.avisados)
+        self.assertEqual(self.avisados, [("P", "a1", "terminado")])
+
+    def test_parar_mientras_espera_a_un_pendiente_acaba_sin_preguntar_mas(self):
+        self.hay = {"P": RuntimeError("no")}
+        esperando, pausa = threading.Event(), self.vigia.pausa
+        with mock.patch.object(self.vigia, "pausa", lambda: (pausa(), esperando.set())[0]):
+            hilo = threading.Thread(target=self.vigia._vigilar, daemon=True)
+            hilo.start()
+            self.assertTrue(esperando.wait(5))
+            self.vigia.parar()
+            hilo.join(3)  # menos que la espera, que es de 6
+        self.assertFalse(hilo.is_alive())
+        self.assertEqual(self.preguntas, ["P"])
 
     def test_un_fallo_suelto_al_preguntar_no_pierde_al_agente(self):
         self.vigia.primera_vuelta()

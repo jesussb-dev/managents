@@ -549,7 +549,7 @@ Para dejar trabajando a los agentes y las sesiones sin volver a mirar cada rato.
 
 | Cuándo | De dónde sale |
 |---|---|
-| Un agente lanzado por ManAgents termina, espera respuesta o se para sin acabar | `VigiaDeAgentes`: al arrancar da una vuelta por todos los proyectos, sin avisar; después pregunta cada 6 s solo por los que tienen alguno sin acabar (30 s si todos esperan) |
+| Un agente lanzado por ManAgents termina, espera respuesta o se para sin acabar | `VigiaDeAgentes`: al arrancar da una vuelta por todos los proyectos, sin avisar; después pregunta cada 6 s solo por los que tienen alguno sin acabar (30 s si todos esperan). Al proyecto que no contesta en la primera vuelta se le vuelve a preguntar a los 6 s, a los 12… y como mucho cada 5 minutos, hasta que conteste; del agente que ya ha acabado para entonces no se avisa, porque no se sabe si fue antes de arrancar |
 | Una sesión pide permiso o hace una pregunta con opciones | El gancho `Notification`, que Claude Code lanza si nadie contesta en unos 6 s. En OpenCode los cuenta el plugin de «En vivo» |
 | Una sesión acaba un turno de más de un minuto | `Seguimiento`, desde lo último que hizo la persona: contestar a una pregunta vuelve a empezar la cuenta |
 | Un turno se corta por un error o por el límite de uso, dure lo que dure | El gancho `StopFailure`, que Claude Code lanza en vez de `Stop`. El de un subagente (trae `agent_id`) no cuenta: la conversación sigue |

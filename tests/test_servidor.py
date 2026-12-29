@@ -2265,6 +2265,12 @@ class Agentes(ConServidor):
         self.assertEqual(estado, 500)
         self.assertEqual(self.panel.vigia_de_agentes.olvidar(self.CORTO), ("Demo", "trabajando"))
 
+    def test_si_no_se_pudo_parar_antes_de_saber_de_el_se_le_sigue_igual(self):
+        self.maquina.responder(["claude", "stop"], servicios.Resultado(1, "", "no se deja"))
+        self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})
+        self.panel.vigia_de_agentes.primera_vuelta()
+        self.assertEqual(self.panel.vigia_de_agentes.olvidar(self.CORTO), ("Demo", "trabajando"))
+
     def test_parar_desde_el_panel_queda_apuntado(self):
         self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})
         self.assertIn("parado_a_mano", self.apunte())

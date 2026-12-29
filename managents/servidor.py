@@ -1197,14 +1197,13 @@ class Panel:
         """Se apunta y se deja de seguir antes de pararlo, y se deshace si no se pudo: en cuanto está parado, otra consulta
         puede hacer el borrador de su informe, que ya no se rehace, o avisar de que ha acabado."""
         antes = (informe.leer_apunte(self.configuracion.datos, agente["id"]) or {}).get("parado_a_mano")
-        seguido = self.vigia_de_agentes.olvidar(agente["id"])
+        self.vigia_de_agentes.olvidar(agente["id"])
         self._apuntar_parada(agente["id"], datetime.now().astimezone().isoformat(timespec="seconds"))
         try:
             herramienta.parar_agente(proyecto, agente["id"])
         except Exception:
             self._apuntar_parada(agente["id"], antes)
-            if seguido:
-                self.vigia_de_agentes.seguir(seguido[0], agente["id"], seguido[1])
+            self.vigia_de_agentes.recuperar(agente["id"])
             raise
 
     def _apuntar_parada(self, identificador, momento):

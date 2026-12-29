@@ -43,6 +43,10 @@ class Fallo(Exception):
     """Una acción que no ha salido, con el motivo en palabras para quien mira el panel."""
 
 
+class SinContestar(Fallo):
+    """Docker o systemd no han contestado a tiempo: puede ser un tropiezo, no un error suyo."""
+
+
 @dataclass(frozen=True)
 class Servicio:
     id: str
@@ -320,7 +324,8 @@ class Operador:
         try:
             return {"contenedores": [], **base, **self._estado(proyecto, servicio)}
         except Fallo as fallo:
-            return {**base, "estado": "desconocido", "detalle": str(fallo), "contenedores": []}
+            tarde = {"sin_contestar": True} if isinstance(fallo, SinContestar) else {}
+            return {**base, "estado": "desconocido", "detalle": str(fallo), "contenedores": [], **tarde}
 
     def _estado(self, proyecto, servicio):
         directorio = self._carpeta(proyecto, servicio)
@@ -332,7 +337,7 @@ class Operador:
         resultado = self._correr(orden, directorio)
         palabra = resultado.salida.strip()
         if not palabra:
-            raise Fallo(t("systemd no ha contestado.") if resultado.codigo is None else motivo(resultado))
+            raise SinContestar(t("systemd no ha contestado.")) if resultado.codigo is None else Fallo(motivo(resultado))
         abierto = self.puerto_abierto(servicio.puerto) if servicio.puerto is not None else False
         return estado_de_proceso(palabra, servicio.puerto, abierto)
 
@@ -387,7 +392,7 @@ class Operador:
     def _consultar(self, orden, directorio):
         resultado = self._correr(orden, directorio, espera=ESPERA_DE_CONSULTA)
         if resultado.codigo is None:
-            raise Fallo(t("«{orden}» no ha contestado en {espera} segundos.", orden=orden[0], espera=ESPERA_DE_CONSULTA))
+            raise SinContestar(t("«{orden}» no ha contestado en {espera} segundos.", orden=orden[0], espera=ESPERA_DE_CONSULTA))
         if resultado.codigo != 0:
             raise Fallo(motivo(resultado))
         return resultado

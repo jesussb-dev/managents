@@ -17,6 +17,7 @@ const estado = {
   pestana: 'tareas', busqueda: '', sesion: null, orden: 'recientes',
   servicios: null, ocupados: new Set(), registro: null, agentes: null, tope: null, anteriores: false,
   agentesSinContestar: null, // las consultas de agentes que han fallado seguidas: { veces, motivo }
+  serviciosSinContestar: null, // y las de servicios
   lanzadoSinVer: false, // se ha lanzado un agente y aún no se ha podido leer cómo queda la lista
   modelos: null, herramientaDe: {}, // la herramienta elegida para «Nueva sesión», por proyecto
   motivoDe: {}, // la herramienta que no se puede usar cuyo motivo se está enseñando, por proyecto
@@ -148,20 +149,26 @@ function leerLlave() {
 
 class SinLlave extends Error {}
 
-async function api(ruta, cuerpo) {
+// Con `tope` (ms), lo que no llegue entero a tiempo cuenta como que ManAgents no responde.
+async function api(ruta, cuerpo, tope) {
   const opciones = { headers: { 'X-ManAgents-Token': estado.llave || '', 'X-ManAgents-Tamano': tamanoDelHueco() } };
   if (cuerpo) {
     opciones.method = 'POST';
     opciones.headers['Content-Type'] = 'application/json';
     opciones.body = JSON.stringify(cuerpo);
   }
+  if (tope) opciones.signal = AbortSignal.timeout(tope);
+  const noResponde = () => new Error(t('ManAgents no responde. Comprueba que sigue en marcha en su terminal.'));
   let respuesta;
   try {
     respuesta = await fetch(ruta, opciones);
   } catch {
-    throw new Error(t('ManAgents no responde. Comprueba que sigue en marcha en su terminal.'));
+    throw noResponde();
   }
-  const datos = await respuesta.json().catch(() => ({}));
+  const datos = await respuesta.json().catch(() => {
+    if (tope && respuesta.ok) throw noResponde();
+    return {};
+  });
   if (respuesta.status === 403) throw new SinLlave();
   if (!respuesta.ok) {
     const error = new Error(datos.error || t('ManAgents respondió con un error {status}.', { status: respuesta.status }));
@@ -791,16 +798,41 @@ function pintarServicios() {
   const titulo = (resumen) => h('h2', { clase: 'flex items-center gap-2 text-sm font-semibold text-tinta-2' },
     icono(SERVIDOR, 16), t('Servicios'),
     h('span', { clase: 'ml-auto text-xs font-normal tabular-nums text-tinta-3' }, resumen));
+  const falta = sinNoticiasDe(lista, estado.serviciosSinContestar);
+  const nota = (texto) => h('p', { clase: 'mt-2 text-xs wrap-anywhere text-tinta-3' }, texto);
   if (!lista) {
-    bloqueServicios.replaceChildren(titulo(''), h('p', { clase: 'mt-2 text-xs text-tinta-3' }, t('Preguntando a docker y a systemd…')));
+    bloqueServicios.replaceChildren(titulo(''), nota(falta || t('Preguntando a docker y a systemd…')));
     return;
   }
   const foco = bloqueServicios.contains(document.activeElement) ? document.activeElement.dataset.foco : null;
   const arriba = lista.filter((servicio) => servicio.estado === 'en_marcha').length;
   bloqueServicios.replaceChildren(
     titulo(t('{arriba} de {n} en marcha', { arriba, n: lista.length })),
+    ...(falta ? [nota(falta)] : []),
     h('ul', { clase: 'mt-2.5 grid gap-2' }, lista.map(filaDeServicio)));
   if (foco) bloqueServicios.querySelector(`[data-foco="${foco}"]`)?.focus();
+}
+
+// Se queda lo que se sabía, y se sigue preguntando.
+function apuntarFalloDeServicios(motivo) {
+  const antes = sinNoticiasDe(estado.servicios, estado.serviciosSinContestar);
+  estado.serviciosSinContestar = { veces: (estado.serviciosSinContestar?.veces || 0) + 1, motivo };
+  if (sinNoticiasDe(estado.servicios, estado.serviciosSinContestar) !== antes) pintarServicios();
+}
+
+function ponerServicios(lista) {
+  const falta = sinNoticiasDe(estado.servicios, estado.serviciosSinContestar);
+  estado.serviciosSinContestar = null;
+  // El que docker o systemd dejan sin contestar una vez sigue como estaba: al borde del tope, cada consulta diría una cosa.
+  const nueva = lista.map((servicio) => {
+    if (!servicio.sin_contestar) return servicio;
+    const previo = (estado.servicios || []).find((uno) => uno.id === servicio.id);
+    const veces = (previo?.veces || 0) + 1;
+    return previo && !previo.sin_contestar && veces < FALLOS_SEGUIDOS ? { ...previo, veces } : servicio;
+  });
+  if (!falta && JSON.stringify(nueva) === JSON.stringify(estado.servicios)) return;
+  estado.servicios = nueva;
+  pintarServicios();
 }
 
 // Pregunta el estado cada pocos segundos mientras la pestaña está a la vista: más deprisa
@@ -813,6 +845,10 @@ let turnosSinAgentes = 0;
 // Con estos fallos seguidos ya no es uno suelto: se dice, y si aún no se sabe qué agentes hay se pregunta menos. En un
 // equipo sin `claude` fallan todas.
 const FALLOS_SEGUIDOS = 3;
+// Lo que se espera a una respuesta, en ms. A docker y a systemd el servidor les da 8 segundos: pasado esto, el que no
+// contesta es él. Por los agentes puede preguntar a varias herramientas y leer sus informes.
+const TOPE_DE_SERVICIOS = 20000;
+const TOPE_DE_AGENTES = 60000;
 const agentesPorSaber = () => estado.agentes === null || estado.lanzadoSinVer;
 
 async function vigilar() {
@@ -825,23 +861,25 @@ async function vigilar() {
     || (agentesPorSaber() && !(estado.agentesSinContestar?.veces >= FALLOS_SEGUIDOS))
     || (estado.agentes || []).some((agente) => agente.vivo || fusionEnCurso(agente.fusion)));
   turnosSinAgentes = tocaAgentes ? 0 : turnosSinAgentes + 1;
-  // Que falle una consulta no cambia lo que se sabía ni tira lo que conteste la otra.
-  const preguntar = (ruta) => api(`${ruta}?nombre=${nombre}`).catch((error) => {
-    if (error instanceof SinLlave) throw error;
-    return { fallo: error.message };
-  });
+  // Cada consulta se pinta al llegar: que una falle o tarde no cambia lo que se sabía ni retiene lo que conteste la otra.
+  // Lo que llega cuando ya se ha elegido otro proyecto no se pinta en él.
+  const preguntar = async (ruta, tope, poner, apuntarFallo) => {
+    let hacer;
+    try {
+      const datos = await api(`${ruta}?nombre=${nombre}`, undefined, tope);
+      hacer = () => poner(datos);
+    } catch (error) {
+      if (error instanceof SinLlave) throw error;
+      hacer = () => apuntarFallo(error.message);
+    }
+    if (turno === turnoServicios && estado.elegido === d.nombre) hacer();
+  };
   try {
-    const [servicios, agentes] = await Promise.all([
-      d.servicios ? preguntar('/api/servicios') : null,
-      tocaAgentes ? preguntar('/api/agentes') : null,
+    await Promise.all([
+      d.servicios ? preguntar('/api/servicios', TOPE_DE_SERVICIOS, (datos) => ponerServicios(datos.servicios), apuntarFalloDeServicios) : null,
+      tocaAgentes ? preguntar('/api/agentes', TOPE_DE_AGENTES, ponerAgentes, apuntarFalloDeAgentes) : null,
     ]);
     if (turno !== turnoServicios) return;
-    if (servicios?.servicios && JSON.stringify(servicios.servicios) !== JSON.stringify(estado.servicios)) {
-      estado.servicios = servicios.servicios;
-      pintarServicios();
-    }
-    if (agentes?.fallo) apuntarFalloDeAgentes(agentes.fallo);
-    else if (agentes) ponerAgentes(agentes);
     if (dialogo.open) await leerRegistro();
   } catch (error) {
     if (error instanceof SinLlave) {
@@ -1289,12 +1327,14 @@ function confirmarBorrado({ texto, clase = '', foco, alBorrar, alCancelar }) {
     }, t('Cancelar')));
 }
 
-// Por qué no se sabe cómo van los agentes, si hay que decirlo: enseguida si nunca se ha sabido, o cuando el fallo dura.
-function sinNoticias() {
-  const { veces, motivo } = estado.agentesSinContestar || {};
-  if (estado.agentes !== null && !(veces >= FALLOS_SEGUIDOS)) return undefined;
-  return estado.agentes?.length ? `${t('Esto es lo último que se supo.')} ${motivo}` : motivo;
+// Por qué no se sabe cómo van los agentes o los servicios, si hay que decirlo: enseguida si nunca se ha sabido, o cuando el
+// fallo dura.
+function sinNoticiasDe(lista, fallos) {
+  const { veces, motivo } = fallos || {};
+  if (lista !== null && !(veces >= FALLOS_SEGUIDOS)) return undefined;
+  return lista?.length ? `${t('Esto es lo último que se supo.')} ${motivo}` : motivo;
 }
+const sinNoticias = () => sinNoticiasDe(estado.agentes, estado.agentesSinContestar);
 
 function pintarAgentes() {
   const lista = estado.agentes || [];
@@ -2081,6 +2121,7 @@ async function elegir(nombre) {
   estado.servicios = null;
   estado.agentes = null;
   estado.agentesSinContestar = null;
+  estado.serviciosSinContestar = null;
   estado.lanzadoSinVer = false;
   estado.anteriores = false;
   if (dialogo.open) dialogo.close();

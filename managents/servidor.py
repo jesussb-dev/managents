@@ -26,6 +26,7 @@ import time
 import traceback
 import uuid
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -967,7 +968,13 @@ class Panel:
                     pass  # no estaba en marcha, o este equipo no tiene systemd
 
     def _estados(self, proyecto):
-        return [self.operador.estado(proyecto, servicio) for servicio in self._definidos(proyecto)]
+        """A todos a la vez: si docker y systemd no contestan, se espera el tope de una consulta y no la suma. La página
+        da por perdida la respuesta a los 20 segundos (`TOPE_DE_SERVICIOS`)."""
+        definidos = self._definidos(proyecto)
+        if not definidos:
+            return []
+        with ThreadPoolExecutor(len(definidos)) as a_la_vez:
+            return list(a_la_vez.map(lambda servicio: self.operador.estado(proyecto, servicio), definidos))
 
     def _servicio(self, proyecto, identificador):
         for servicio in self._definidos(proyecto):

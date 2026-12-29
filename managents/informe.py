@@ -121,6 +121,9 @@ class Cotejo:
     ejecucion: Ejecucion | None = None
 
 
+VARIAS = object()  # la tarea de un agente de cuando dos que empezaban igual compartían rama, si están las dos
+
+
 class ApunteRoto(boveda.NotaIlegible):
     """El apunte de un agente se lee, pero no se entiende: volver a intentarlo no sirve."""
 
@@ -142,7 +145,7 @@ class Datos:
     worktree: str | None
     boveda: str
     bitacora: str
-    tarea_ahora: object  # `boveda.Tarea` de Tareas.md, o None si ya no está
+    tarea_ahora: object  # `boveda.Tarea` de Tareas.md, None si ya no está o VARIAS si no se sabe cuál es
     a_mano: bool | None  # lo pararon desde el panel; None si no se sabe, ni cuál era su tope
     guardado: str | None = None  # nombre del fichero de este informe: la entrada de la bitácora lo nombra
     sesion: str | None = None
@@ -875,6 +878,8 @@ def _de_las_reglas(datos):
     tarea = datos.tarea_ahora
     if tarea is None:
         lineas.append(t("  - Tarea: ya no está en Tareas.md."))
+    elif tarea is VARIAS:
+        lineas.append(t("  - Tarea: no se sabe cuál es, porque varias empiezan igual."))
     elif tarea.hecha:
         lineas.append(t("  - Tarea: está marcada como hecha (las reglas le piden no marcarla)."))
     elif tarea.revisar:
@@ -1102,12 +1107,13 @@ def _informes(notas):
 
 
 def guardados(notas):
-    """Tarea (su título) → nombre del informe guardado más reciente."""
-    hallados = {}
+    """(tarea, su rama, nombre del informe) de cada uno guardado, el más reciente al final. La tarea es su título, que
+    pueden compartir varias; la rama falta en los de antes de que se apuntara."""
+    hallados = []
     for ruta in _informes(notas):
-        tarea = boveda.leer_cabecera(boveda.leer(ruta))[0].get("tarea")
-        if tarea:
-            hallados[tarea] = ruta.name
+        cabecera = boveda.leer_cabecera(boveda.leer(ruta))[0]
+        if cabecera.get("tarea"):
+            hallados.append((cabecera["tarea"], cabecera.get("rama") or None, ruta.name))
     return hallados
 
 
@@ -1181,9 +1187,9 @@ _APUNTE = re.compile(r"[0-9a-f]{8}\.json")
 
 
 def borradores(datos, proyecto):
-    """Tarea (su título) → (agente, cuándo se lanzó) del borrador más reciente de ese proyecto."""
+    """(tarea, su rama, (agente, cuándo se lanzó)) de cada borrador de ese proyecto, el más reciente al final."""
     carpeta = Path(datos) / "agentes"
-    hallados = {}
+    hallados = []
     for ruta in sorted(carpeta.glob("*.json")) if carpeta.is_dir() else []:
         if not _APUNTE.fullmatch(ruta.name):
             continue
@@ -1197,10 +1203,15 @@ def borradores(datos, proyecto):
         tarea, lanzado = apunte.get("tarea"), str(apunte.get("lanzado") or apunte.get("generado") or "")
         if apunte.get("proyecto") != proyecto or not tarea or not borrador(datos, identificador).is_file():
             continue
-        cuando = lanzado[:16].replace("T", " ")
-        if tarea not in hallados or cuando >= hallados[tarea][1]:
-            hallados[tarea] = (identificador, cuando)
-    return hallados
+        hallados.append((tarea, rama_apuntada(apunte) or apunte.get("rama") or None, (identificador, lanzado[:16].replace("T", " "))))
+    return sorted(hallados, key=lambda hallado: hallado[2][1])
+
+
+def rama_apuntada(apunte):
+    """La rama en la que trabaja un agente, del nombre que se le dio a su informe al lanzarlo (`rutas`); None si no consta."""
+    nombre = Path(str(apunte.get("informe") or "")).name
+    sello = _SELLO.match(nombre)
+    return f"worktree-{nombre[sello.end() :].removesuffix('.md')}" if sello else None
 
 
 def leer_apunte(datos, identificador):

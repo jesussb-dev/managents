@@ -326,6 +326,9 @@ pub struct Agente {
     pub vivo: bool,
     pub desde: Option<String>,
     pub rama: Option<String>,
+    /// La que tendría ahora un agente de su tarea: así se sabe cuál es. La suya puede ser de antes de que llevara huella.
+    #[serde(default)]
+    pub rama_de_su_tarea: Option<String>,
     pub herramienta: String,
     pub adjuntable: bool,
     /// Su informe está en `Informes/`.

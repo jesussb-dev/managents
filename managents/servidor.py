@@ -316,24 +316,33 @@ class Panel:
         return boveda.leer_hechas(boveda.leer(proyecto.notas / "Tareas-hechas.md")) if proyecto.notas else []
 
     def _tareas_para_la_pagina(self, proyecto):
-        """Las tareas, con la rama en la que trabaja o trabajaría su agente (`rama`: así se sabe cuál es de
-        la lista de agentes) y, en las que esperan revisión, el informe de su agente: el conservado en la
-        bóveda (`informe`, su fichero) o, si el último lanzamiento aún no se ha conservado, su borrador
+        """Las tareas, con la rama que tendría un agente que se lanzara ahora (`rama`: el suyo, en la lista de agentes, es
+        el que la lleva en `rama_de_su_tarea`) y, en las que esperan revisión, el informe de su agente: el conservado
+        en la bóveda (`informe`, su fichero) o, si el último lanzamiento aún no se ha conservado, su borrador
         (`borrador`, el agente)."""
         tareas = self._tareas(proyecto)
-        revisar = any(tarea.revisar for tarea in tareas)
-        guardados = informe.guardados(proyecto.notas) if revisar else {}
-        borradores = informe.borradores(self.configuracion.datos, proyecto.nombre) if revisar else {}
+        en_revision = [tarea.primera for tarea in tareas if tarea.revisar]
+
+        def por_su_tarea(hallados):
+            suyos = {}
+            for nombre, rama, que in hallados:
+                posibles = agentes.tareas_posibles(rama, nombre, en_revision)
+                if len(posibles) == 1:
+                    suyos[posibles.pop()] = que
+            return suyos
+
+        guardados = por_su_tarea(informe.guardados(proyecto.notas)) if en_revision else {}
+        borradores = por_su_tarea(informe.borradores(self.configuracion.datos, proyecto.nombre)) if en_revision else {}
         lista = []
         for tarea in tareas:
-            titulo = agentes.titulo(tarea.primera)
-            guardado, borrador = guardados.get(titulo), borradores.get(titulo)
+            rama = agentes.rama_de_tarea(tarea.primera)
+            guardado, borrador = guardados.get(rama), borradores.get(rama)
             if borrador and guardado and (informe.cuando_de(guardado) or "") > borrador[1]:
                 borrador = None
             de_su_agente = {"informe": None, "borrador": None}
             if tarea.revisar:
                 de_su_agente = {"informe": None if borrador else guardado, "borrador": borrador[0] if borrador else None}
-            lista.append({**asdict(tarea), "rama": agentes.rama_de_tarea(tarea.primera), **de_su_agente})
+            lista.append({**asdict(tarea), "rama": rama, **de_su_agente})
         return lista
 
     def _definidos(self, proyecto):
@@ -1024,6 +1033,14 @@ class Panel:
         lista.sort(key=lambda agente: agente["desde"], reverse=True)
         puestos = self.nombres.todos()
         for agente in lista:
+            self._reconocer(proyecto, agente)
+        try:
+            tareas = self._tareas(proyecto) if any(agente["auto"] for agente in lista) else []
+        except boveda.NotaIlegible:  # la página ya lo dice, y tampoco hay tareas con las que emparejarlos
+            tareas = []
+        for agente in lista:
+            posibles = self._tareas_de(agente, tareas)
+            agente["rama_de_su_tarea"] = posibles.pop() if len(posibles) == 1 else None
             propuesto = self._nombre_propuesto(agente)
             agente["nombre"] = puestos.get(agente.get("sesion"), "") or propuesto
             if propuesto:
@@ -1041,6 +1058,19 @@ class Panel:
                 if transcripcion and transcripcion.turno_acabado:
                     agente["estado"] = "esperando"
         return lista
+
+    def _reconocer(self, proyecto, agente):
+        """Si lo lanzó ManAgents, para qué tarea y en qué rama, de lo que apuntó al lanzarlo: el nombre de su sesión, del que
+        se deducía, lleva la tarea recortada y se puede cambiar desde dentro (`/rename`)."""
+        apunte, _ = informe.lo_apuntado(self.configuracion.datos, agente["id"])
+        if apunte.get("tarea") and apunte.get("proyecto") == proyecto.nombre:
+            rama = informe.rama_apuntada(apunte) or agente["rama"] or agentes.rama_de_antes(apunte["tarea"])
+            agente.update(auto=True, tarea=apunte["tarea"], rama=rama)
+
+    @staticmethod
+    def _tareas_de(agente, tareas):
+        """Las que pueden ser la suya (`agentes.tareas_posibles`): más de una, solo con un agente de antes de las huellas."""
+        return agentes.tareas_posibles(agente["rama"], agente["tarea"], [tarea.primera for tarea in tareas]) if agente["auto"] else set()
 
     def _nombre_propuesto(self, agente):
         """El que se ha puesto el propio agente (nombrar.py): está en su fichero, junto a sus afirmaciones, hasta que se
@@ -1134,8 +1164,13 @@ class Panel:
                 raise Fallo(409, t("El agente de esa tarea ya se está lanzando."))
             self._lanzando.add(suyo)
         try:
-            if any(agente["auto"] and agente["rama"] == rama for agente in self._agentes(proyecto)):
-                raise Fallo(409, t("Esa tarea ya tiene un agente. Para lanzar otro, borra antes ese."))
+            for agente in self._agentes(proyecto):
+                if agente["rama_de_su_tarea"] == rama:
+                    raise Fallo(409, t("Esa tarea ya tiene un agente. Para lanzar otro, borra antes ese."))
+                if rama in self._tareas_de(agente, tareas):
+                    raise Fallo(409, t(
+                        "Hay un agente en la rama `{rama}` que puede ser el de esta tarea o el de otra que empieza igual. Revísalo y "
+                        "bórralo antes de lanzar otro.", rama=agente["rama"]))
             lanzado = herramienta.lanzar_agente(proyecto, self.configuracion, tarea, modelo=modelo)
         except FalloDeHerramienta as fallo:
             raise Fallo(500, t("No se pudo lanzar el agente: {fallo}", fallo=fallo)) from fallo
@@ -1459,7 +1494,9 @@ class Panel:
                 if not falta:
                     sin_entrada = t("Su entrada en la bitácora no se pudo apuntar. {error}", error=error)
                     falta, problema = informe.SIN_LEER, f"{problema} {sin_entrada}" if problema else sin_entrada
-        de_la_tarea = [tarea for tarea in self._tareas(proyecto) if agentes.titulo(tarea.primera) == agente["tarea"]]
+        tareas = self._tareas(proyecto)
+        posibles = self._tareas_de(agente, tareas)
+        de_la_tarea = [tarea for tarea in tareas if agentes.rama_de_tarea(tarea.primera) in posibles]
         # La bitácora nombra el informe por su nombre en la bóveda aunque aún no esté allí.
         nombrado = Path(apunte["informe"]).name if apunte.get("informe") else None
         texto = informe.componer(
@@ -1477,7 +1514,7 @@ class Panel:
                 worktree=worktree,
                 boveda=str(self.configuracion.boveda),
                 bitacora=str(proyecto.notas / "Bitacora.md") if proyecto.notas else "",
-                tarea_ahora=de_la_tarea[-1] if de_la_tarea else None,
+                tarea_ahora=informe.VARIAS if len(posibles) > 1 else de_la_tarea[-1] if de_la_tarea else None,
                 a_mano=bool(apunte.get("parado_a_mano")) or (None if fallo else False),
                 guardado=nombrado or (definitivo.name if definitivo is not None and not trabajando and not fallo else None),
                 sesion=agente.get("sesion"),
@@ -1665,7 +1702,10 @@ class Panel:
             self._conservar(proyecto, self._agente(proyecto, estado["agente"]))
         except Fallo as fallo:
             print(t("managents: fusionado, pero sin conservar el informe del agente {id}: {error}", id=estado["agente"], error=fallo), file=sys.stderr)
-        suyas = [tarea for tarea in self._tareas(proyecto) if agentes.rama_de_tarea(tarea.primera) == estado["rama"]]
+        tareas = self._tareas(proyecto)
+        apunte, _ = informe.lo_apuntado(self.configuracion.datos, estado["agente"])
+        posibles = agentes.tareas_posibles(estado["rama"], apunte.get("tarea"), [tarea.primera for tarea in tareas])
+        suyas = [tarea for tarea in tareas if len(posibles) == 1 and agentes.rama_de_tarea(tarea.primera) in posibles]
         if any(tarea.hecha for tarea in suyas):
             return None
         try:  # si se cambió o se quitó mientras tanto, no se adivina cuál era

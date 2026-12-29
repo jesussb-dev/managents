@@ -832,7 +832,7 @@ class Guardar(unittest.TestCase):
                  "conservado": None, "registro": False},
             ],
         )
-        self.assertEqual(informe.guardados(self.notas), {"X": nuevo.name, "Viejo": "2026-12-18-0229-auto-viejo.md"})
+        self.assertEqual(informe.guardados(self.notas), [("Viejo", None, "2026-12-18-0229-auto-viejo.md"), ("X", None, nuevo.name)])
         self.assertEqual(informe.lista(self.notas / "no-existe"), [])
         self.assertEqual(informe.lista(None), [])
 
@@ -843,10 +843,34 @@ class Guardar(unittest.TestCase):
         self.assertTrue(informe.guardar(ruta, "---\ngenerado: 3\n---\nB\n"))
         self.assertEqual(ruta.read_text(encoding="utf-8"), "---\ngenerado: 3\n---\nB\n")
 
-    def test_de_cada_tarea_el_mas_reciente(self):
-        for nombre, tarea in (("2026-12-19-1000-auto-x.md", "X"), ("2026-12-20-1000-auto-x.md", "X"), ("2026-12-20-1100-auto-y.md", "Y")):
-            informe.guardar(self.notas / "Informes" / nombre, f"---\ntarea: {tarea}\n---\n")
-        self.assertEqual(informe.guardados(self.notas), {"X": "2026-12-20-1000-auto-x.md", "Y": "2026-12-20-1100-auto-y.md"})
+    def test_los_guardados_van_con_su_rama_y_el_mas_reciente_al_final(self):
+        for nombre, rama in (("2026-12-20-1000-auto-x.md", "rama: worktree-auto-x\n"), ("2026-12-19-1000-auto-x.md", "")):
+            informe.guardar(self.notas / "Informes" / nombre, f"---\ntarea: X\n{rama}---\n")
+        self.assertEqual(
+            informe.guardados(self.notas),
+            [("X", None, "2026-12-19-1000-auto-x.md"), ("X", "worktree-auto-x", "2026-12-20-1000-auto-x.md")])
+
+    def test_los_borradores_van_con_su_rama_y_el_mas_reciente_al_final(self):
+        from datetime import datetime
+
+        datos = Path(self.notas) / "datos"
+        for identificador, hora in (("aaaaaaaa", "11"), ("bbbbbbbb", "10")):
+            _, definitivo = informe.rutas(self.notas, datos, "Demo", "auto-x-123456", datetime(2026, 12, 20, int(hora)))
+            informe.apuntar(datos, identificador, {
+                "proyecto": "Demo", "tarea": "X", "lanzado": f"2026-12-20T{hora}:00:00+01:00", "informe": str(definitivo)})
+            informe.guardar(informe.borrador(datos, identificador), "---\ntarea: X\n---\n")
+        self.assertEqual(informe.borradores(datos, "Demo"), [
+            ("X", "worktree-auto-x-123456", ("bbbbbbbb", "2026-12-20 10:00")), ("X", "worktree-auto-x-123456", ("aaaaaaaa", "2026-12-20 11:00"))])
+        self.assertEqual(informe.borradores(datos, "Otro"), [])
+
+    def test_con_su_apunte_roto_la_rama_la_dice_el_propio_borrador(self):
+        datos = Path(self.notas) / "datos"
+        informe.guardar(
+            informe.borrador(datos, "aaaaaaaa"),
+            "---\nproyecto: Demo\ntarea: X\nrama: worktree-auto-x-123456\ngenerado: 2026-12-20 11:00\n---\n")
+        (datos / "agentes" / "aaaaaaaa.json").write_text("{", encoding="utf-8")
+        self.assertEqual(
+            informe.borradores(datos, "Demo"), [("X", "worktree-auto-x-123456", ("aaaaaaaa", "2026-12-20 11:00"))])
 
     def test_solo_se_lee_un_informe_de_su_carpeta(self):
         informe.guardar(self.notas / "Informes" / "a.md", "hola")

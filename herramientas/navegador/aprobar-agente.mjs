@@ -17,7 +17,7 @@ const comprobar = (cierto, que) => {
 };
 const git = (...orden) => execFileSync('git', ['-C', `${P}/github/github.com/yo/faro.git`, ...orden], { encoding: 'utf8' }).trim();
 const ci = (como) => writeFileSync(`${P}/github/ci`, como);
-const RAMA = 'worktree-auto-anadir-pruebas-del-cambio-de-hora-en-los';
+const RAMA = 'worktree-auto-anadir-pruebas-del-cambio-de-hora-en-los-1c4466';
 const LANZADOR = `[...document.querySelectorAll('[data-lanzador="${RAMA}"]')].find((caja) => caja.offsetParent)`;
 const CAJA = `document.querySelector('dialog[open] [data-aprobar]')`;
 const TARJETA = `document.querySelector('[data-foco^="informe-"]')?.closest('li')`;

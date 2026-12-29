@@ -12,6 +12,7 @@ import hashlib
 import json
 import os
 import re
+import secrets
 import sys
 import time
 import unicodedata
@@ -21,6 +22,7 @@ from pathlib import Path
 from managents import aislamiento, boveda, informe, reglas, servicios, sesiones, vivo
 from managents.herramientas.base import FalloDeHerramienta
 from managents.idioma import largo, marca, t
+from managents.tope import unidad as unidad_de_tope
 
 LARGO_DEL_TITULO = 60
 LARGO_DE_LA_HUELLA = 6
@@ -244,17 +246,12 @@ def es_del_proyecto(carpeta, ruta):
     return carpeta == ruta or os.path.commonpath([carpeta, worktrees]) == worktrees
 
 
-def unidad_de_tope(identificador):
-    return f"managents-tope-{identificador}"
-
-
 TOPE = Path(__file__).with_name("tope.py")
 # Si `tope.py` no puede ni arrancar (se ha actualizado ManAgents mientras tanto) o no lo para, se insiste, sin marca.
 _PARAR_AL_TOPE = '"$1" -I -S "$2" "$3" "$4" "$5" || { rm -f "$5"; exec "$3" stop "$4"; }'
 
 
-def orden_de_tope(identificador, minutos, claude, camino, marca):
-    """Temporizador de systemd de usuario que para la sesión cuando se le acaba el tiempo, y lo deja dicho en `marca`."""
+def _temporizador(identificador, minutos, camino, ejecutable, *argumentos):
     return [
         "systemd-run",
         "--user",
@@ -266,10 +263,22 @@ def orden_de_tope(identificador, minutos, claude, camino, marca):
         "--timer-property=AccuracySec=1s",
         *([f"--setenv=PATH={camino}"] if camino else []),
         "--",
-        "/bin/sh",
-        "-c",
-        *servicios.tal_cual([_PARAR_AL_TOPE, "sh", sys.executable, str(TOPE), claude, identificador, str(marca)]),
+        ejecutable,
+        *servicios.tal_cual(argumentos),
     ]
+
+
+def orden_de_tope(identificador, minutos, claude, camino, marca):
+    """Temporizador de systemd de usuario que para la sesión cuando se le acaba el tiempo, y lo deja dicho en `marca`."""
+    return _temporizador(
+        identificador, minutos, camino, "/bin/sh", "-c", _PARAR_AL_TOPE, "sh", sys.executable, str(TOPE), claude, identificador, str(marca))
+
+
+def orden_de_tope_provisional(provisional, minutos, claude, camino, carpeta, nombre, marcas):
+    """El que se pone antes de lanzarlo, que lo buscará por su worktree y su nombre: si ManAgents se cierra antes de ponerle el
+    suyo, lo para este."""
+    return _temporizador(
+        provisional, minutos, camino, sys.executable, "-I", "-S", str(TOPE), "--provisional", claude, str(carpeta), nombre, str(marcas))
 
 
 # Claude Code (2.1.353) no arranca su servicio de fondo para `stop` ni `rm`, y sin él no para ni quita
@@ -451,8 +460,9 @@ class Agentes:
         texto += "\n" + largo("aislamiento-del-agente", agente=Path(configuracion.boveda) / "Agente")
         fichero.write_text(texto, encoding="utf-8")
 
+        de_mentira = Path(self.claude).name == CLAUDE_DE_MENTIRA
         try:
-            if Path(self.claude).name != CLAUDE_DE_MENTIRA:
+            if not de_mentira:
                 aislamiento.comprobar(self.ejecutar)
         except aislamiento.NoSePuede as error:
             raise Fallo(str(error)) from error
@@ -472,14 +482,26 @@ class Agentes:
         minutos = configuracion.tope_agente
         lo_suyo = {"tope": minutos, "modelo": modelo, "afirmaciones": str(afirmaciones), "informe": str(guardado)}
         apuntar(lo_suyo)
-        resultado = self._correr(orden, directorio=proyecto.ruta, espera=ESPERA_DE_LANZAMIENTO)
+        # Se quita en cuanto tiene el suyo o consta que no hay agente. Mientras no se sepa, se queda.
+        provisional = None if de_mentira else self._poner_tope_provisional(proyecto, tarea, carpeta, minutos, configuracion.datos)
+        try:
+            resultado = self._correr(orden, directorio=proyecto.ruta, espera=ESPERA_DE_LANZAMIENTO)
+        except SinRespuesta:  # puede salir más tarde
+            raise
+        except Fallo:
+            self._quitar_tope(provisional)
+            raise
         if resultado.codigo != 0:
+            self._quitar_tope(provisional)
             raise Fallo(explicar(resultado))
         identificador = id_lanzado(resultado.salida)
         if not identificador:
             motivo = explicar(resultado)
+            if motivo == servicios.motivo(resultado):  # puede haberla abierto: se queda con el provisional
+                raise Fallo(t("claude no ha dicho qué sesión ha abierto: {motivo}", motivo=motivo))
             # Claude puede negarse sin fallar (código 0): entonces el motivo ya es la explicación.
-            raise Fallo(motivo if motivo != servicios.motivo(resultado) else t("claude no ha dicho qué sesión ha abierto: {motivo}", motivo=motivo))
+            self._quitar_tope(provisional)
+            raise Fallo(motivo)
 
         try:
             tope = self._crear_tope(identificador, minutos, configuracion.datos)
@@ -489,7 +511,9 @@ class Agentes:
         if motivo is not None:
             # Sin tope no hay agente: nada lo pararía si se queda dando vueltas.
             self._parar_como_sea(proyecto, identificador, motivo)
+            self._quitar_tope(provisional)
             raise Fallo(t("No se pudo poner el tope de tiempo ({motivo}), así que el agente se ha parado.", motivo=motivo))
+        self._quitar_tope(provisional)
         return {"id": identificador, **lo_suyo}
 
     def _parar_como_sea(self, proyecto, identificador, motivo):
@@ -516,6 +540,28 @@ class Agentes:
         except Fallo:
             return False
         return suyo is not None and not suyo["vivo"] and suyo["estado"] != "esperando"
+
+    def _poner_tope_provisional(self, proyecto, tarea, carpeta, minutos, datos):
+        """Devuelve cómo se llama. Cada lanzamiento tiene el suyo: así, dos ManAgents a la vez no se lo quitan el uno al otro."""
+        provisional = f"{carpeta.name}-{secrets.token_hex(4)}"
+        orden = orden_de_tope_provisional(
+            provisional, minutos, self.claude, self.camino, carpeta, nombre_de_sesion(proyecto.nombre, tarea.primera),
+            informe.marca_del_tope(datos, "").parent)
+        try:
+            puesto = self._correr(orden)
+            motivo = servicios.motivo(puesto) if puesto.codigo != 0 else None
+        except Fallo as error:
+            motivo = str(error).rstrip(".")
+        if motivo is not None:
+            self._quitar_tope(provisional)  # si no contestó, puede haberlo puesto
+            raise Fallo(t("No se pudo poner el tope de tiempo ({motivo}), así que no se ha lanzado el agente.", motivo=motivo))
+        return provisional
+
+    def _quitar_tope(self, identificador):
+        """Que no exista (saltó o nunca lo hubo) no es un error."""
+        if identificador is not None:
+            with contextlib.suppress(Fallo):
+                self._correr(["systemctl", "--user", "stop", f"{unidad_de_tope(identificador)}.timer"])
 
     def _crear_tope(self, identificador, minutos, datos):
         marca = informe.marca_del_tope(datos, identificador)
@@ -552,11 +598,7 @@ class Agentes:
         resultado = self._correr([self.claude, "stop", identificador], directorio=proyecto.ruta)
         if resultado.codigo != 0:
             raise Fallo(servicios.motivo(resultado))
-        try:
-            # El tope ya no hace falta; que no exista (saltó o nunca lo hubo) no es un error.
-            self._correr(["systemctl", "--user", "stop", f"{unidad_de_tope(identificador)}.timer"])
-        except Fallo:
-            pass
+        self._quitar_tope(identificador)
 
     def borrar(self, proyecto, identificador, rama):
         """Quita la sesión en segundo plano y su worktree con `claude rm`. Sin remoto, claude se niega

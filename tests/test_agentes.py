@@ -1,12 +1,13 @@
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from managents import agentes, boveda, config, idioma, reglas, servicios, vivo
+from managents import agentes, boveda, config, idioma, reglas, servicios, tope, vivo
 from tests.test_servicios import Maquina
 
 ID = "cb35fa6e"
@@ -18,6 +19,7 @@ backgrounded · {ID} · auto · Demo · Añadir prueba de la cola
 """
 FICHA = "---\nproyecto: Demo\nresumen: De qué va\nruta: {ruta}\n---\n\n# Demo\n\nUna cosa de prueba.\n"
 TEXTO = "Añadir prueba de la cola #auto → `tests/test_cola.py`"
+PONER_SU_TOPE = ["systemd-run", "--user", "--quiet", "--collect", f"--unit=managents-tope-{ID}"]  # el provisional no se llama así
 
 
 def sesion(**cambios):
@@ -451,6 +453,95 @@ class Tope(unittest.TestCase):
         self.assertEqual(orden[-3:], ["/bin/claude", ID, "/datos/con $$dolar.tope"])
 
 
+class Provisional(unittest.TestCase):
+    """Lo que hace el provisional al saltar, con un `claude` y un `systemctl` de mentira."""
+
+    NOMBRE = "auto · Demo · Añadir prueba de la cola"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.raiz = Path(tmp.name)
+        self.worktree = self.raiz / "repo" / ".claude" / "worktrees" / "auto-x"
+        self.guion("claude", '[ "$1" = agents ] && exec cat lista\necho "$@" >> paradas')
+        self.guion("systemctl", 'grep -qxF "$4" con_tope')  # is-active --quiet <unidad>
+        (self.raiz / "con_tope").touch()
+        entorno = mock.patch.dict(os.environ, {"PATH": f"{self.raiz}:{os.environ['PATH']}"})
+        entorno.start()
+        self.addCleanup(entorno.stop)
+        self.esperas = []
+        dormir = mock.patch.object(tope, "time", mock.Mock(sleep=self.esperas.append))  # no el de `subprocess`
+        dormir.start()
+        self.addCleanup(dormir.stop)
+
+    def guion(self, nombre, cuerpo):
+        (self.raiz / nombre).write_text(f'#!/bin/sh\ncd "{self.raiz}" || exit 9\n{cuerpo}\n', encoding="utf-8")
+        (self.raiz / nombre).chmod(0o755)
+
+    def salta(self, *sesiones):
+        (self.raiz / "lista").write_text(json.dumps(sesiones), encoding="utf-8")
+        return tope.provisional(str(self.raiz / "claude"), str(self.worktree), self.NOMBRE, str(self.raiz))
+
+    def paradas(self):
+        fichero = self.raiz / "paradas"
+        return fichero.read_text(encoding="utf-8").splitlines() if fichero.exists() else []
+
+    def suya(self, **cambios):
+        return sesion(**{"cwd": str(self.worktree), "name": self.NOMBRE, **cambios})
+
+    def test_para_al_que_se_quedo_sin_tope_y_lo_deja_dicho(self):
+        self.assertEqual(self.salta(self.suya()), 0)
+        self.assertEqual(self.paradas(), [f"stop {ID}"])
+        self.assertEqual((self.raiz / f"{ID}.tope").read_text(encoding="utf-8"), "salto\n")
+
+    def test_no_toca_a_nadie_mas(self):
+        otro = str(self.worktree.with_name("auto-x2"))
+        for que, ajena in {
+            "abierta a mano en su worktree": self.suya(name="Mirar qué hizo"),
+            "otra tarea que empieza igual": self.suya(cwd=otro),
+            "en la carpeta del repo": self.suya(cwd=str(self.raiz / "repo")),
+            "sin carpeta": self.suya(cwd=None),
+            "con alguien delante": self.suya(kind="interactive"),
+            "ya parado": self.suya(state="stopped", pid=None),
+            "ya terminado": self.suya(state="done", pid=None),
+        }.items():
+            with self.subTest(que):
+                self.assertEqual(self.salta(ajena), 0)
+                self.assertEqual(self.paradas(), [])
+        self.assertEqual(self.salta(), 0)
+        self.assertEqual(self.esperas, [])  # y no insiste: no hay nada que parar
+
+    def test_si_ya_tiene_el_suyo_manda_ese(self):
+        (self.raiz / "con_tope").write_text(f"{agentes.unidad_de_tope(ID)}.timer\n", encoding="utf-8")
+        self.assertEqual(self.salta(self.suya(), self.suya(id="aaaaaaaa")), 0)
+        self.assertEqual(self.paradas(), ["stop aaaaaaaa"])
+
+    def test_si_la_lista_no_contesta_o_no_se_deja_parar_insiste(self):
+        for guion in ('[ -e ya ] || exit 1\n[ "$1" = agents ] && exec cat lista\necho "$@" >> paradas',
+                      '[ "$1" = agents ] && exec cat lista\n[ -e ya ] || exit 1\necho "$@" >> paradas'):
+            with self.subTest(guion):
+                self.guion("claude", guion)
+                (self.raiz / "ya").unlink(missing_ok=True)
+                (self.raiz / "paradas").unlink(missing_ok=True)
+                with mock.patch.object(tope.time, "sleep", lambda _: (self.raiz / "ya").touch()):
+                    self.assertEqual(self.salta(self.suya()), 0)
+                self.assertEqual(self.paradas(), [f"stop {ID}"])
+
+    def test_no_insiste_para_siempre(self):
+        self.guion("claude", "exit 1")
+        self.assertEqual(self.salta(self.suya()), 1)
+        self.assertEqual(len(self.esperas), tope.INTENTOS - 1)
+
+    def test_la_orden_del_temporizador_llega_entera_aunque_la_tarea_lleve_signos(self):
+        nombre = 'auto · Demo · Quitar ${HOME} y "50 %" de $1'
+        orden = agentes.orden_de_tope_provisional("auto-x-1234", 30, str(self.raiz / "claude"), "/usr/bin", self.worktree, nombre, self.raiz)
+        self.assertIn("--unit=managents-tope-auto-x-1234", orden[: orden.index("--")])
+        (self.raiz / "lista").write_text(json.dumps([self.suya(name=nombre)]), encoding="utf-8")
+        orden = [parte.replace("$$", "$") for parte in orden[orden.index("--") + 1 :]]  # como lo deja systemd
+        self.assertEqual(subprocess.run(orden, timeout=20, check=False).returncode, 0)
+        self.assertEqual(self.paradas(), [f"stop {ID}"])
+
+
 class RenovarElTope(Base):
     RENOVAR = ["systemctl", "--user", "restart", f"managents-tope-{ID}.timer"]
 
@@ -582,10 +673,76 @@ class Lanzar(Base):
         self.assertTrue(fichero.is_relative_to(self.configuracion.cache))
         self.assertIn("git push", fichero.read_text(encoding="utf-8"))
 
-        (tope,) = self.maquina.lanzadas(["systemd-run"])
+        (tope,) = self.maquina.lanzadas(PONER_SU_TOPE)
         self.assertEqual(tope["orden"], agentes.orden_de_tope(ID, 30, "claude", "/usr/bin", self.marca))
-        ordenes = [paso["orden"][:2] for paso in self.maquina.ordenes]
-        self.assertLess(ordenes.index(["claude", "--bg"]), ordenes.index(["systemd-run", "--user"]))
+        # Sin un momento sin tope: el provisional va antes de lanzarlo y se quita cuando ya tiene el suyo.
+        (provisional,) = self.provisionales()
+        self.assertEqual(
+            [paso["orden"] for paso in self.maquina.ordenes][-4:],
+            [provisional, lanzada["orden"], tope["orden"], self.quitar(provisional)])
+
+    def provisionales(self):
+        return [paso["orden"] for paso in self.maquina.lanzadas(["systemd-run"]) if paso["orden"][: len(PONER_SU_TOPE)] != PONER_SU_TOPE]
+
+    @staticmethod
+    def quitar(orden):
+        return ["systemctl", "--user", "stop", orden[4].removeprefix("--unit=") + ".timer"]
+
+    def test_si_managents_se_cierra_antes_de_ponerle_su_tope_se_queda_el_provisional(self):
+        class SeCae(BaseException):
+            """No se ejecuta nada de lo que iba detrás."""
+
+        with mock.patch.object(self.agentes, "_crear_tope", side_effect=SeCae), self.assertRaises(SeCae):
+            self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
+        (provisional,) = self.provisionales()
+        self.assertEqual(len(self.maquina.lanzadas(["claude", "--bg"])), 1)
+        self.assertEqual(self.maquina.lanzadas(["systemctl"]), [])
+        self.assertIn("--on-active=1800", provisional)
+        self.assertEqual(
+            provisional[provisional.index("--provisional") + 1 :],
+            ["claude", str(self.repo / ".claude" / "worktrees" / "auto-anadir-prueba-de-la-cola-85f9c9"),
+             "auto · Demo · Añadir prueba de la cola", str(self.configuracion.datos / "agentes")])
+
+    def test_el_provisional_se_quita_solo_si_consta_que_no_queda_ninguno_sin_tope(self):
+        sin_confianza = servicios.Resultado(0, "Added folder not trusted: /x. Leave out its --add-dir\n", "")
+        for respuesta, se_quita in (
+            (servicios.Resultado(1, "", "no\n"), True),
+            (FileNotFoundError(2, "No existe"), True),
+            (sin_confianza, True),
+            (servicios.Resultado(None, "", ""), False),  # cortada: puede salir después
+            (servicios.Resultado(0, "algo inesperado\n", ""), False),
+        ):
+            with self.subTest(respuesta):
+                self.maquina.ordenes.clear()
+                self.maquina.responder(["claude", "--bg"], respuesta)
+                with self.assertRaises(agentes.Fallo):
+                    self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
+                (provisional,) = self.provisionales()
+                quitados = [paso["orden"] for paso in self.maquina.lanzadas(["systemctl"])]
+                self.assertEqual(quitados, [self.quitar(provisional)] if se_quita else [])
+
+    def test_sin_el_provisional_no_se_lanza(self):
+        for respuesta in (servicios.Resultado(1, "", "sin bus\n"), FileNotFoundError(2, "No existe"), servicios.Resultado(None, "", "")):
+            with self.subTest(respuesta):
+                self.maquina.responder(["systemd-run"], respuesta)
+                with self.assertRaisesRegex(agentes.Fallo, "así que no se ha lanzado el agente") as error:
+                    self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
+                self.assertNotIsInstance(error.exception, agentes.SinRespuesta)  # se sabe que no hay agente
+        self.assertEqual(self.maquina.lanzadas(["claude", "--bg"]), [])
+
+    def test_cada_lanzamiento_tiene_su_provisional(self):
+        """Dos ManAgents a la vez con la misma tarea: el que falla no le quita el suyo al otro."""
+        for _ in range(2):
+            self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
+        una, otra = self.provisionales()
+        self.assertNotEqual(una[4], otra[4])
+
+    def test_la_demostracion_no_pone_ninguno(self):
+        self.agentes.claude = "/demo/" + agentes.CLAUDE_DE_MENTIRA
+        self.maquina.responder([self.agentes.claude], servicios.Resultado(1, "", "aquí no hay agentes\n"))
+        with self.assertRaisesRegex(agentes.Fallo, "aquí no hay agentes"):
+            self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
+        self.assertEqual(self.maquina.lanzadas(["systemd-run"]), [])
 
     def ajustes(self):
         self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
@@ -634,8 +791,8 @@ class Lanzar(Base):
     def test_el_tope_es_el_de_la_configuracion(self):
         self.configuracion.tope_agente = 5
         self.assertEqual(self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)["tope"], 5)
-        (tope,) = self.maquina.lanzadas(["systemd-run"])
-        self.assertIn("--on-active=300", tope["orden"])
+        topes = self.maquina.lanzadas(["systemd-run"])
+        self.assertEqual(["--on-active=300" in tope["orden"] for tope in topes], [True, True])
 
     def test_se_puede_elegir_el_modelo_al_lanzar(self):
         self.configuracion.modelo_agente = "sonnet"
@@ -661,7 +818,7 @@ class Lanzar(Base):
         with self.assertRaises(agentes.Fallo) as error:
             self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
         self.assertIn("Workspace not trusted", str(error.exception))
-        self.assertEqual(self.maquina.lanzadas(["systemd-run"]), [])
+        self.assertEqual(self.maquina.lanzadas(PONER_SU_TOPE), [])
 
     def test_una_carpeta_sin_confianza_se_explica_en_espanol_con_el_arreglo(self):
         # Claude Code 2.1.x se niega con código 0 y sin id de sesión.
@@ -674,7 +831,7 @@ class Lanzar(Base):
                 self.assertIn("no se fía", str(error.exception))
                 self.assertIn("cd /home/usuario/Boveda && claude", str(error.exception))
                 self.assertNotIn("Added folder", str(error.exception))
-        self.assertEqual(self.maquina.lanzadas(["systemd-run"]), [])
+        self.assertEqual(self.maquina.lanzadas(PONER_SU_TOPE), [])
 
     def test_no_se_lanzan_dos_agentes_sobre_la_misma_tarea(self):
         (self.repo / ".claude" / "worktrees" / "auto-anadir-prueba-de-la-cola-85f9c9").mkdir(parents=True)
@@ -692,33 +849,36 @@ class Lanzar(Base):
         self.assertEqual(self.maquina.ordenes, [])
 
     def test_si_no_se_puede_poner_el_tope_el_agente_se_para(self):
-        self.maquina.responder(["systemd-run"], servicios.Resultado(1, "", "Failed to start transient timer unit\n"))
+        self.maquina.responder(PONER_SU_TOPE, servicios.Resultado(1, "", "Failed to start transient timer unit\n"))
         with self.assertRaises(agentes.Fallo) as error:
             self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
         self.assertIn("tope", str(error.exception))
         self.assertEqual([paso["orden"] for paso in self.maquina.lanzadas(["claude", "stop"])], [["claude", "stop", ID]])
+        (provisional,) = self.provisionales()
+        self.assertEqual(self.maquina.ordenes[-1]["orden"], self.quitar(provisional))
 
     def test_tampoco_sigue_si_systemd_falta_o_no_contesta(self):
         for respuesta in (FileNotFoundError(2, "No existe"), servicios.Resultado(None, "", "")):
             with self.subTest(respuesta):
                 self.maquina.ordenes.clear()
-                self.maquina.responder(["systemd-run"], respuesta)
+                self.maquina.responder(PONER_SU_TOPE, respuesta)
                 with self.assertRaisesRegex(agentes.Fallo, "así que el agente se ha parado"):
                     self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
                 self.assertEqual(len(self.maquina.lanzadas(["claude", "stop", ID])), 1)
 
     def test_si_tampoco_se_deja_parar_se_insiste_y_se_dice_que_sigue(self):
-        self.maquina.responder(["systemd-run"], servicios.Resultado(1, "", "no\n"))
+        self.maquina.responder(PONER_SU_TOPE, servicios.Resultado(1, "", "no\n"))
         self.maquina.responder(["claude", "stop"], [servicios.Resultado(1, "", "ocupado\n"), servicios.Resultado(0, "", "")])
         with self.assertRaisesRegex(agentes.Fallo, "así que el agente se ha parado"):
             self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
         self.maquina.responder(["claude", "stop"], servicios.Resultado(1, "", "ocupado\n"))
         with self.assertRaisesRegex(agentes.Fallo, f"SIGUE TRABAJANDO sin tope.*claude stop {ID}"):
             self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
+        self.assertNotIn(self.quitar(self.provisionales()[-1]), [paso["orden"] for paso in self.maquina.ordenes])  # le queda ese
 
     def test_si_la_orden_de_pararlo_se_corta_manda_como_esta_el_agente(self):
         """Que `claude stop` no conteste a tiempo no dice que siga: decirlo mandaba a parar a uno ya parado."""
-        self.maquina.responder(["systemd-run"], servicios.Resultado(1, "", "no\n"))
+        self.maquina.responder(PONER_SU_TOPE, servicios.Resultado(1, "", "no\n"))
         self.maquina.responder(["claude", "stop"], servicios.Resultado(None, "", ""))
         carpeta = str(self.repo / ".claude" / "worktrees" / "auto-x")
         for como_esta, dice in (
@@ -741,7 +901,7 @@ class Lanzar(Base):
         self.maquina.responder(["claude", "--bg"], servicios.Resultado(0, "algo inesperado\n", ""))
         with self.assertRaises(agentes.Fallo):
             self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
-        self.assertEqual(self.maquina.lanzadas(["systemd-run"]), [])
+        self.assertEqual(self.maquina.lanzadas(PONER_SU_TOPE), [])
 
 
 class Parar(Base):

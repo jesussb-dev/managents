@@ -63,7 +63,7 @@ Principios:
 | `managents/agentes.py`, `informe.py` | Agente autónomo de Claude Code e informe de cualquier agente |
 | `managents/aislamiento.py` | Con qué se aíslan las órdenes del agente de Claude Code |
 | `managents/adjuntados.py` | Renueva el tope de los agentes que tienen su pestaña abierta |
-| `managents/tope.py` | Lo que ejecuta el temporizador del tope: para al agente de Claude Code y deja dicho que fue él |
+| `managents/tope.py` | Lo que ejecuta el temporizador del tope: para al agente de Claude Code y deja dicho que fue él. También el provisional, que lo busca por su worktree y su nombre |
 | `managents/cambios.py` | Las líneas que cambió un agente en su rama, leídas de git |
 | `managents/fusion.py` | Lleva hasta la rama principal el trabajo que la persona aprueba, cuando pasa la CI |
 | `managents/guardian.py`, `reglas.py` | Hacen cumplir las reglas de las skills ([diseño](diseno-reglas.md)) |
@@ -306,8 +306,9 @@ sale de `journalctl` o de `docker compose logs`, con un tope de 60.000 caractere
 
 **Si no contestan.** El servidor pregunta por todos los servicios a la vez y corta cada consulta a los 8 segundos. Si es
 docker o systemd quien no contesta, o contesta con un error, ese servicio sale como «No se sabe» con el motivo. Si es
-ManAgents, la web espera 20 segundos y lo dice en el bloque. En los dos casos sigue preguntando. En la web, con el estado ya
-sabido, un fallo suelto no se enseña: hacen falta tres seguidos, salvo si docker o systemd dan un error, que se ve enseguida.
+ManAgents, la web y la aplicación esperan 20 segundos y lo dicen en el bloque. En los dos casos siguen preguntando. Con el
+estado ya sabido, un fallo suelto no se enseña: hacen falta tres seguidos, salvo si docker o systemd dan un error, que se ve
+enseguida.
 
 ## Agente autónomo
 
@@ -365,6 +366,12 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   aunque el panel esté cerrado. Si no se puede poner el tope, aunque sea porque systemd falta o no contesta, el agente se
   para; y si no se deja, el error dice que sigue trabajando y con qué orden pararlo. Que esa orden se corte no dice que siga: se
   mira cómo está.
+- **Ni un momento sin tope.** El tope de Claude Code va por el identificador de la sesión, que solo se sabe con el agente ya en
+  marcha. Por eso antes de lanzarlo se pone uno provisional, y si no se puede, no se lanza. Se quita cuando el agente tiene el suyo
+  o consta que no lo hay. Se queda si ManAgents se cierra entre medias, si la orden de lanzar se corta o no dice qué sesión
+  abrió, o si el agente no se deja parar. Al cumplirse, busca una sesión en segundo plano con ese worktree **y** ese nombre, y la
+  para si sigue en pie y no tiene ya el suyo; si `claude` no contesta, insiste unos diez minutos. Cada lanzamiento tiene el suyo,
+  así que dos ManAgents no se lo quitan. No se espera a que ManAgents vuelva a abrirse, porque puede no volver.
 - **Controles.** Si el proyecto tiene activadas las [reglas](diseno-reglas.md), el agente de Claude Code las lleva
   con `--settings`; el de OpenCode solo encuentra los ganchos de git.
 - **Órdenes aisladas.** Las del agente de Claude Code solo pueden escribir en lo que necesita, y no llegan a sus controles ni al
@@ -757,7 +764,8 @@ o posteriores.
   `sin_moverse`). Una ventana suelta el teclado antes de cambiar lo que lleva dentro (`dialogo.rs` · `vaciar`): si no, GTK lo
   sigue dando por suyo del botón que ya no está y el campo nuevo no lo coge.
 - Lo que está en marcha (servicios y agentes) lo lleva `ventana/marcha.rs`: pregunta cada 6 s, o cada 2,5 s con algo
-  cambiando o un registro abierto, y solo repinta si la respuesta es otra. Con la ventana minimizada o sin verse
+  cambiando o un registro abierto, y solo repinta si la respuesta es otra. Pregunta por los dos a la vez y pinta cada uno al
+  llegar, con el mismo tope que la web: 20 s para los servicios y 60 s para los agentes. Con la ventana minimizada o sin verse
   (`is_suspended`) no pregunta: de los avisos de escritorio se encarga ManAgents. Mandar algo empieza otra vuelta y deja sin efecto la que hubiera, para que una respuesta
   vieja no tape la nueva.
 - Si al repintar desaparece el botón que tenía el teclado (el de arrancar, al arrancar), pasa al «Registro» de lo mismo.

@@ -47,6 +47,8 @@ pub struct SinContestar {
 pub struct Marcha {
     /// `None`: aún no se sabe.
     pub servicios: Option<Vec<Servicio>>,
+    /// Las consultas de servicios que han fallado seguidas y el motivo de la última.
+    pub servicios_sin_contestar: Option<(u32, String)>,
     pub agentes: Option<Vec<Agente>>,
     pub sin_contestar: Vec<SinContestar>,
     pub tope: Option<u32>,
@@ -68,6 +70,43 @@ impl Marcha {
     pub fn olvidar(&mut self) {
         (self.servicios, self.agentes, self.anteriores, self.borrando) = (None, None, false, None);
         self.sin_contestar.clear();
+        self.servicios_sin_contestar = None;
+    }
+
+    /// Pone los servicios recién leídos y dice si cambia lo que se ve.
+    pub fn poner_servicios(&mut self, mut servicios: Vec<Servicio>) -> bool {
+        let se_decia = self.sin_noticias_de_servicios().is_some();
+        self.servicios_sin_contestar = None;
+        // El que docker o systemd dejan sin contestar una vez sigue como estaba: al borde del tope, cada consulta diría una
+        // cosa.
+        for servicio in servicios.iter_mut().filter(|servicio| servicio.sin_contestar) {
+            let previo = self.servicios.iter().flatten().find(|uno| uno.id == servicio.id && !uno.sin_contestar);
+            if let Some(previo) = previo.filter(|previo| previo.tropiezos + 1 < FALLOS_SEGUIDOS) {
+                *servicio = Servicio { tropiezos: previo.tropiezos + 1, ..previo.clone() };
+            }
+        }
+        let cambia = se_decia || self.servicios.as_ref() != Some(&servicios);
+        self.servicios = Some(servicios);
+        cambia
+    }
+
+    /// Ha fallado la consulta de servicios: se queda lo que se sabía. Dice si cambia lo que se ve.
+    pub fn sin_servicios(&mut self, motivo: String) -> bool {
+        let se_decia = self.sin_noticias_de_servicios();
+        let veces = self.servicios_sin_contestar.as_ref().map_or(0, |(veces, _)| *veces) + 1;
+        self.servicios_sin_contestar = Some((veces, motivo));
+        self.sin_noticias_de_servicios() != se_decia
+    }
+
+    /// Por qué no se sabe cómo van los servicios, si hay que decirlo: como con los agentes, enseguida si nunca se ha sabido, o
+    /// cuando el fallo dura.
+    pub fn sin_noticias_de_servicios(&self) -> Option<String> {
+        let (veces, motivo) = self.servicios_sin_contestar.as_ref()?;
+        match &self.servicios {
+            Some(_) if *veces < FALLOS_SEGUIDOS => None,
+            Some(servicios) if !servicios.is_empty() => Some(t("Esto es lo último que se supo.") + " " + motivo),
+            _ => Some(motivo.clone()),
+        }
     }
 
     /// Pone lo que han contestado las herramientas; de las que fallan se queda lo que se sabía. Devuelve lo que había y si
@@ -729,6 +768,70 @@ mod pruebas {
 
     fn ids(marcha: &Marcha) -> String {
         marcha.agentes.iter().flatten().map(|agente| agente.id.as_str()).collect()
+    }
+
+    fn servicio(estado: &str) -> Servicio {
+        let sin_contestar = estado == "sin contestar";
+        serde_json::from_value(serde_json::json!({
+            "id": "web", "tipo": "proceso", "nombre": "Web", "puerto": null, "contenedores": [], "detalle": "",
+            "estado": if sin_contestar { "desconocido" } else { estado }, "sin_contestar": sin_contestar,
+        }))
+        .unwrap()
+    }
+
+    fn estados(marcha: &Marcha) -> String {
+        marcha.servicios.iter().flatten().map(|servicio| servicio.estado.as_str()).collect()
+    }
+
+    #[test]
+    fn si_nunca_se_ha_sabido_de_los_servicios_el_motivo_se_dice_al_primer_fallo() {
+        let mut marcha = Marcha::default();
+        assert_eq!(marcha.sin_noticias_de_servicios(), None, "aún no se ha preguntado");
+        assert!(marcha.sin_servicios("no responde".into()), "hay que pintarlo");
+        assert_eq!(marcha.sin_noticias_de_servicios().as_deref(), Some("no responde"));
+        assert!(!marcha.sin_servicios("no responde".into()), "ya se dice");
+        assert!(marcha.sin_servicios("otra cosa".into()), "el motivo es otro");
+        assert!(marcha.poner_servicios(vec![servicio("parado")]));
+        assert_eq!(marcha.sin_noticias_de_servicios(), None);
+    }
+
+    #[test]
+    fn con_los_servicios_sabidos_un_fallo_suelto_no_se_dice_y_el_que_dura_si() {
+        let mut marcha = Marcha::default();
+        marcha.poner_servicios(vec![servicio("en_marcha")]);
+        for tanda in 1..=2 {
+            for vez in 1..=3 {
+                assert_eq!(marcha.sin_servicios("no responde".into()), vez == 3, "{tanda}, {vez}");
+                assert_eq!((estados(&marcha).as_str(), marcha.sin_noticias_de_servicios().is_some()), ("en_marcha", vez == 3));
+            }
+            assert_eq!(marcha.sin_noticias_de_servicios().unwrap(), "Esto es lo último que se supo. no responde");
+            // Contesta lo mismo que se sabía: hay que quitar el motivo, y la cuenta empieza otra vez.
+            assert!(marcha.poner_servicios(vec![servicio("en_marcha")]));
+            assert_eq!(marcha.sin_noticias_de_servicios(), None);
+            assert!(!marcha.poner_servicios(vec![servicio("en_marcha")]), "nada cambia");
+        }
+        marcha.sin_servicios("no responde".into());
+        marcha.olvidar();
+        assert!(marcha.sin_servicios("no responde".into()), "de otro proyecto no se sabe nada");
+        assert_eq!(marcha.sin_noticias_de_servicios().as_deref(), Some("no responde"));
+    }
+
+    #[test]
+    fn un_servicio_sin_contestar_una_vez_sigue_como_estaba() {
+        let mut marcha = Marcha::default();
+        marcha.poner_servicios(vec![servicio("sin contestar")]);
+        assert_eq!(estados(&marcha), "desconocido", "no se sabía nada de él");
+        for _ in 1..=2 {
+            marcha.poner_servicios(vec![servicio("en_marcha")]);
+            for vez in 1..=4 {
+                marcha.poner_servicios(vec![servicio("sin contestar")]);
+                assert_eq!(estados(&marcha), if vez < 3 { "en_marcha" } else { "desconocido" }, "{vez}");
+            }
+        }
+        // Un error de docker o de systemd no es un tropiezo.
+        marcha.poner_servicios(vec![servicio("en_marcha")]);
+        marcha.poner_servicios(vec![servicio("desconocido")]);
+        assert_eq!(estados(&marcha), "desconocido");
     }
 
     #[test]

@@ -77,16 +77,21 @@ impl Cliente {
     }
 
     pub fn pedir<T: DeserializeOwned>(&self, ruta: &str) -> Result<T, Fallo> {
-        self.hablar("GET", ruta, None)
+        self.pedir_con_tope(ruta, RESPUESTA)
+    }
+
+    /// Para lo que se pregunta cada poco: si en ese tiempo no llega nada, es que ManAgents no responde.
+    pub fn pedir_con_tope<T: DeserializeOwned>(&self, ruta: &str, tope: Duration) -> Result<T, Fallo> {
+        self.hablar("GET", ruta, None, tope)
     }
 
     pub fn mandar<T: DeserializeOwned>(&self, ruta: &str, cuerpo: &Value) -> Result<T, Fallo> {
-        self.hablar("POST", ruta, Some(cuerpo))
+        self.hablar("POST", ruta, Some(cuerpo), RESPUESTA)
     }
 
     /// El flujo de las terminales, ya pasadas las cabeceras: una línea JSON por suceso, hasta que se corte.
     pub fn flujo(&self) -> Result<BufReader<TcpStream>, Fallo> {
-        let (estado, longitud, mut lector) = self.enviar("GET", "/api/terminales/flujo", None)?;
+        let (estado, longitud, mut lector) = self.enviar("GET", "/api/terminales/flujo", None, RESPUESTA)?;
         if estado != 200 {
             return Err(rechazo(estado, &cuerpo(&mut lector, longitud)?));
         }
@@ -94,8 +99,8 @@ impl Cliente {
         Ok(lector)
     }
 
-    fn hablar<T: DeserializeOwned>(&self, metodo: &str, ruta: &str, datos: Option<&Value>) -> Result<T, Fallo> {
-        let (estado, longitud, mut lector) = self.enviar(metodo, ruta, datos)?;
+    fn hablar<T: DeserializeOwned>(&self, metodo: &str, ruta: &str, datos: Option<&Value>, tope: Duration) -> Result<T, Fallo> {
+        let (estado, longitud, mut lector) = self.enviar(metodo, ruta, datos, tope)?;
         let leido = cuerpo(&mut lector, longitud)?;
         if estado != 200 {
             return Err(rechazo(estado, &leido));
@@ -109,12 +114,18 @@ impl Cliente {
         })
     }
 
-    fn enviar(&self, metodo: &str, ruta: &str, datos: Option<&Value>) -> Result<(u16, usize, BufReader<TcpStream>), Fallo> {
+    fn enviar(
+        &self,
+        metodo: &str,
+        ruta: &str,
+        datos: Option<&Value>,
+        tope: Duration,
+    ) -> Result<(u16, usize, BufReader<TcpStream>), Fallo> {
         let (puerto, llave) = self.donde.read().unwrap().clone();
         let direccion = SocketAddr::from((Ipv4Addr::LOCALHOST, puerto));
         let mut enchufe = TcpStream::connect_timeout(&direccion, CONEXION)?;
         enchufe.set_nodelay(true)?;
-        enchufe.set_read_timeout(Some(RESPUESTA))?;
+        enchufe.set_read_timeout(Some(tope))?;
         let mut peticion = format!(
             "{metodo} {ruta} HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nX-ManAgents-Token: {}\r\nConnection: close\r\n",
             puerto, llave
@@ -209,5 +220,14 @@ mod pruebas {
         });
         assert_eq!(Cliente::nuevo(puerto, "x").pedir::<Value>("/"), Err(Fallo::SinRespuesta));
         hilo.join().unwrap();
+    }
+
+    #[test]
+    fn a_quien_no_contesta_se_le_espera_lo_que_diga_el_tope() {
+        let oyente = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); // acepta y no dice nada
+        let cliente = Cliente::nuevo(oyente.local_addr().unwrap().port(), "x");
+        let (enviar, recibir) = std::sync::mpsc::channel();
+        std::thread::spawn(move || enviar.send(cliente.pedir_con_tope::<Value>("/", Duration::from_millis(100))));
+        assert_eq!(recibir.recv_timeout(Duration::from_secs(10)), Ok(Err(Fallo::SinRespuesta)));
     }
 }

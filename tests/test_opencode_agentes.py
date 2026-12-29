@@ -850,8 +850,10 @@ class ElPanel(ConServidor):
         estado, _ = self.lanzar()
         self.assertEqual(estado, 200)
         self.assertEqual(len(self.maquina.lanzadas(["claude", "--bg"])), 1)
-        # El único `systemd-run` es el tope de Claude Code.
-        self.assertEqual([p["orden"][4] for p in self.maquina.lanzadas(["systemd-run"])], [f"--unit=managents-tope-{self.CORTO}"])
+        # Los únicos `systemd-run` son los topes de Claude Code: el provisional y el suyo.
+        provisional, suyo = [p["orden"][4] for p in self.maquina.lanzadas(["systemd-run"])]
+        self.assertTrue(provisional.startswith("--unit=managents-tope-auto-tercera-para-el-agente-c77654-"), provisional)
+        self.assertEqual(suyo, f"--unit=managents-tope-{self.CORTO}")
 
     def test_con_opencode_no_se_elige_otro_modelo(self):
         estado, datos = self.lanzar(herramienta="opencode", modelo="sonnet")

@@ -379,6 +379,15 @@ pub async fn pedir<T: serde::de::DeserializeOwned + Send + 'static>(cliente: &Ar
     gio::spawn_blocking(move || cliente.pedir(&ruta)).await.unwrap_or(Err(Fallo::SinRespuesta))
 }
 
+/// Lo que se pregunta cada poco: sin respuesta en ese tiempo, cuenta como que ManAgents no responde.
+async fn pedir_con_tope<T>(cliente: &Arc<Cliente>, ruta: String, tope: Duration) -> Result<T, Fallo>
+where
+    T: serde::de::DeserializeOwned + Send + 'static,
+{
+    let cliente = cliente.clone();
+    gio::spawn_blocking(move || cliente.pedir_con_tope(&ruta, tope)).await.unwrap_or(Err(Fallo::SinRespuesta))
+}
+
 pub async fn mandar<T: serde::de::DeserializeOwned + Send + 'static>(
     cliente: &Arc<Cliente>,
     ruta: &'static str,

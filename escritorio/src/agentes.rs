@@ -2,7 +2,7 @@
 //! worktree y con un tope de tiempo, y las que la persona haya dejado así en esa carpeta.
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
@@ -23,6 +23,8 @@ use crate::ventana::{Accion, Acciones};
 /// Lo que se espera a que se confirme un borrado o se elija un modelo antes de quitar la pregunta.
 pub const SIN_CONTESTAR: Duration = Duration::from_secs(30);
 const A_LA_VISTA: usize = 3;
+/// Con estos fallos seguidos se deja de esperar a ver un agente recién lanzado. El servidor no lanza otro en su tarea.
+const FALLOS_SEGUIDOS: u32 = 3;
 
 #[derive(Debug, Default)]
 pub struct Lanzadores(RefCell<Vec<Weak<Lanzador>>>);
@@ -37,6 +39,8 @@ pub struct Marcha {
     pub modelos: Vec<Modelo>,
     /// A lo que se le ha mandado algo que aún no ha contestado («Faro/servicio/web»).
     pub ocupados: HashSet<String>,
+    /// Las tareas con un agente lanzado que aún no se ha podido ver en la lista, y las consultas que han fallado desde entonces.
+    pub sin_ver: HashMap<String, u32>,
     /// Se ven también los agentes más antiguos.
     pub anteriores: bool,
     /// El que se ha pedido borrar y espera el sí.
@@ -46,7 +50,7 @@ pub struct Marcha {
 }
 
 impl Marcha {
-    /// Lo de antes era de otro proyecto. Con qué se lanza es lo mismo en todos.
+    /// Lo de antes era de otro proyecto. Con qué se lanza es lo mismo en todos, y lo lanzado sin ver sigue lanzado.
     pub fn olvidar(&mut self) {
         (self.servicios, self.agentes, self.anteriores, self.borrando) = (None, None, false, None);
     }
@@ -64,6 +68,35 @@ impl Marcha {
     /// Puede cambiar algo de sus agentes: hay uno vivo o un trabajo aprobado que se está fusionando.
     pub fn hay_que_preguntar_por_agentes(&self) -> bool {
         self.agentes.as_ref().is_none_or(|agentes| agentes.iter().any(|agente| agente.vivo || agente.fusionandose()))
+    }
+
+    /// Está lanzado, pero no se sabe cómo queda la lista: hasta que se sepa, no se ofrece otro en esa tarea.
+    pub fn lanzado_sin_ver(&mut self, clave: String) {
+        self.sin_ver.insert(clave, 0);
+    }
+
+    pub fn falta_ver_alguno(&self, proyecto: &str) -> bool {
+        self.sin_ver.keys().any(|tarea| tarea.starts_with(&clave(proyecto, "tarea", "")))
+    }
+
+    /// Ha llegado la lista de sus agentes, y manda ella. Dice si faltaba por ver alguno.
+    pub fn contesta(&mut self, proyecto: &str) -> bool {
+        let faltaba = self.falta_ver_alguno(proyecto);
+        self.sin_ver.retain(|tarea, _| !tarea.starts_with(&clave(proyecto, "tarea", "")));
+        faltaba
+    }
+
+    /// Ha fallado la consulta de sus agentes: se queda lo que se sabía. Si no se sabía nada se ofrece lanzar, y al pulsarlo se
+    /// dirá qué falla; en una tarea recién lanzada, solo si el fallo dura. Dice si cambia algo.
+    pub fn no_contesta(&mut self, proyecto: &str) -> bool {
+        let (suyas, antes) = (clave(proyecto, "tarea", ""), self.sin_ver.len());
+        self.sin_ver.retain(|tarea, fallos| {
+            *fallos += u32::from(tarea.starts_with(&suyas));
+            *fallos < FALLOS_SEGUIDOS
+        });
+        let no_se_sabia = self.agentes.is_none();
+        self.agentes.get_or_insert_default();
+        no_se_sabia || self.sin_ver.len() != antes
     }
 
     /// El agente de una tarea, si lo tiene.
@@ -412,7 +445,7 @@ fn puede(marcha: &Marcha, clave: &str, rama: Option<&str>) -> Puede {
         Puede::Lanzando
     } else if let Some(suyo) = marcha.agente_de(rama) {
         Puede::Tiene(suyo.estado.clone())
-    } else if marcha.agentes.is_none() {
+    } else if marcha.agentes.is_none() || marcha.sin_ver.contains_key(clave) {
         Puede::NoSeSabe
     } else {
         Puede::Lanzar
@@ -628,6 +661,46 @@ mod pruebas {
         let mut lanzando = con(Some(vec![]));
         lanzando.ocupados.insert("Faro/tarea/x".into());
         assert_eq!(mira(&lanzando), Puede::Lanzando);
+    }
+
+    #[test]
+    fn tras_lanzar_un_fallo_suelto_no_vuelve_a_ofrecerlo() {
+        let mira = |marcha: &Marcha, tarea: &str| puede(marcha, &format!("Faro/tarea/{tarea}"), Some(&format!("auto-{tarea}")));
+        let lanzada = || {
+            let mut marcha = Marcha { agentes: Some(vec![uno("a", "trabajando", true)]), ..Default::default() };
+            marcha.lanzado_sin_ver("Faro/tarea/x".into());
+            marcha
+        };
+
+        let mut marcha = lanzada();
+        assert_eq!(mira(&marcha, "x"), Puede::NoSeSabe, "recién lanzado");
+        assert_eq!(mira(&marcha, "y"), Puede::Lanzar, "de las demás se sabe lo mismo que antes");
+        assert!(!marcha.no_contesta("Faro"));
+        assert_eq!(mira(&marcha, "x"), Puede::NoSeSabe, "un fallo suelto");
+        assert_eq!(marcha.agentes.as_ref().map(Vec::len), Some(1), "se queda lo que se sabía");
+
+        // La lista manda, esté o no en ella.
+        assert!(marcha.falta_ver_alguno("Faro") && marcha.contesta("Faro") && !marcha.falta_ver_alguno("Faro"));
+        assert_eq!(mira(&marcha, "x"), Puede::Lanzar, "ya no está");
+        marcha.agentes = Some(vec![Agente { rama_de_su_tarea: Some("auto-x".into()), ..uno("b", "trabajando", true) }]);
+        assert_eq!(mira(&marcha, "x"), Puede::Tiene("trabajando".into()));
+
+        // Al mirar otro proyecto y volver no se sabe nada, y el fallo tampoco lo ofrece. Los del otro no cuentan.
+        let mut marcha = lanzada();
+        marcha.olvidar();
+        for _ in 0..5 {
+            marcha.no_contesta("Faro 2");
+            assert!(!marcha.contesta("Faro 2"));
+        }
+        marcha.olvidar();
+        assert!(marcha.no_contesta("Faro"), "las demás tareas ya se ofrecen");
+        assert_eq!((mira(&marcha, "x"), mira(&marcha, "y")), (Puede::NoSeSabe, Puede::Lanzar));
+
+        // Si no deja de fallar, no se queda así para siempre.
+        assert!(!marcha.no_contesta("Faro"));
+        assert_eq!(mira(&marcha, "x"), Puede::NoSeSabe);
+        assert!(marcha.no_contesta("Faro"), "hay que repasar su botón");
+        assert_eq!(mira(&marcha, "x"), Puede::Lanzar, "al tercer fallo seguido");
     }
 
     #[test]

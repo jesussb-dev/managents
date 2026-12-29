@@ -353,6 +353,9 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
 - **Si no se puede preguntar cómo van.** La página deja lo último que se supo y sigue preguntando; al tercer fallo seguido
   lo dice, con el motivo. Si nunca ha contestado, lo dice al primero, no ofrece lanzar y desde el tercero pregunta una de
   cada cinco veces: en un equipo sin `claude` fallan todas.
+- **Si se ha lanzado uno y no se puede leer cómo queda la lista.** Un fallo no vuelve a ofrecer lanzar en su tarea: se espera a
+  que la lista conteste, y manda ella. En la aplicación, al tercer fallo seguido se vuelve a ofrecer, para no dejarlo
+  bloqueado; al pulsarlo, el servidor mira antes si la tarea ya tiene agente.
 
 Cada herramienta lo hace a su manera. Con Claude Code es una sesión en segundo plano (`claude --bg -w`)
 y un temporizador que ejecuta `claude stop`. Con OpenCode es una unidad de systemd con el tope incluido

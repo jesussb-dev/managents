@@ -1769,7 +1769,8 @@ class Panel:
         apunte, fallo = informe.lo_apuntado(datos, identificador) if agentes._ID.fullmatch(identificador) else ({}, None)
         if fallo:  # de qué proyecto es lo dicen también sus informes
             conservado = informe.conservado_de(proyecto.notas, identificador)
-            de_quien = boveda.leer_cabecera(boveda.leer(informe.borrador(datos, identificador)))[0].get("proyecto")
+            # El borrador, solo si hace falta: puede ser otro que no se lea.
+            de_quien = None if conservado else boveda.leer_cabecera(boveda.leer(informe.borrador(datos, identificador)))[0].get("proyecto")
             if not conservado and not de_quien:
                 raise Fallo(500, str(fallo))
             apunte = {"proyecto": proyecto.nombre if conservado else de_quien, "informe": conservado}
@@ -1803,7 +1804,7 @@ class Panel:
             return t("Hay cambios sin commit en su worktree: haz commit o descártalos.")
         if rama.posteriores:
             return t("Su rama tiene commits de después de su sesión, que aquí no se ven: fusiónala a mano.")
-        return None
+        return rama.ilegible  # el que se dio por bueno al conservarlo puede ser otro
 
     def _aprobar(self, proyecto, agente, commit):
         """La persona da por bueno ese commit, el que ha visto en «Cambios». Lo demás lo hace `fusion.Fusiones`."""
@@ -1896,11 +1897,12 @@ class Panel:
 
     def cambios(self, nombre, identificador=None, fichero=None):
         """Los ficheros que cambió un agente en su rama, por su id o por su informe guardado. Sin comparación posible,
-        `base` y `punta` son None y `aviso` dice por qué. De un agente de la lista, además, si se puede aprobar."""
+        `base` y `punta` son None y `aviso` dice por qué; con ellos, `aviso` es que no se pudo leer su informe de la bóveda y
+        pueden no ser los suyos. De un agente de la lista, además, si se puede aprobar."""
         proyecto = self._buscar(nombre)
         rama = self._que_comparar(proyecto, identificador, fichero)
         leidos = self._leer_cambios(proyecto, rama)
-        se_puede = None if identificador is None or leidos["aviso"] else self._para_aprobar(proyecto, identificador, rama)
+        se_puede = None if identificador is None or not leidos["punta"] else self._para_aprobar(proyecto, identificador, rama)
         return {**leidos, "aprobar": se_puede}
 
     @staticmethod
@@ -1931,7 +1933,7 @@ class Panel:
                 {"ruta": ruta, "nombre": cambios.nombre(ruta, antes), "antes": antes, "mas": numero(mas), "menos": numero(menos)}
                 for mas, menos, ruta, antes in de_git
             ],
-            "aviso": aviso,
+            "aviso": aviso or (rama.ilegible and t("Estos commits pueden no ser los que apuntó su informe. {error}", error=rama.ilegible)),
         }
 
     def cambios_de_fichero(self, nombre, ruta, base, punta, identificador=None, fichero=None):
@@ -1956,39 +1958,46 @@ class Panel:
 
     def _que_comparar(self, proyecto, identificador, fichero):
         """La `informe.Rama` con los dos commits: los que apuntó su informe, para que digan lo mismo; mientras trabaja y
-        no hay uno conservado, los de su sesión de ahora."""
-        agente, trabajando = None, False
+        no hay uno conservado, los de su sesión de ahora. También si el de la bóveda no se puede leer, y se apunta en
+        `ilegible`: no se sabe cuáles tiene. `NotaIlegible` si solo podían salir de un informe que no se lee."""
+        agente, de_su_sesion, ilegible, sin_borrador = None, False, None, None
         if fichero is not None:
             texto = informe.leer_guardado(self._con_ficha(proyecto.nombre).notas, fichero)
             if texto is None:
                 raise Fallo(404, t("No hay ningún informe con ese nombre en este proyecto."))
         else:
             try:
-                agente = self._agente(proyecto, identificador)
-            except Fallo as no_sale:
-                texto = self._texto_sin_agente(proyecto, identificador, no_sale)[0]
-            else:
-                if not agente["auto"]:
-                    raise Fallo(409, t("Solo tienen informe los agentes que lanza ManAgents."))
-                trabajando = agente["estado"] == "trabajando"
-                if trabajando:  # sin componerlo: se pregunta cada poco
-                    apunte, _ = informe.lo_apuntado(self.configuracion.datos, agente["id"])
-                    definitivo = self._ruta_del_informe(proyecto, agente, apunte)
-                    texto = boveda.leer(definitivo) if definitivo else ""
-                    if not informe.conservado(texto):
-                        texto = boveda.leer(informe.borrador(self.configuracion.datos, agente["id"]))
+                try:
+                    agente = self._agente(proyecto, identificador)
+                except Fallo as no_sale:
+                    texto = self._texto_sin_agente(proyecto, identificador, no_sale)[0]
                 else:
-                    texto = self._su_informe(proyecto, agente)[0]  # rehace el borrador si su sesión siguió
+                    if not agente["auto"]:
+                        raise Fallo(409, t("Solo tienen informe los agentes que lanza ManAgents."))
+                    de_su_sesion = agente["estado"] == "trabajando"
+                    if de_su_sesion:  # sin componerlo: se pregunta cada poco
+                        apunte, _ = informe.lo_apuntado(self.configuracion.datos, agente["id"])
+                        definitivo = self._ruta_del_informe(proyecto, agente, apunte)
+                        texto = boveda.leer(definitivo) if definitivo else ""
+                    else:
+                        texto = self._su_informe(proyecto, agente)[0]  # rehace el borrador si su sesión siguió
+            except boveda.NotaIlegible as error:
+                texto, ilegible, de_su_sesion = "", error, True
+            if de_su_sesion and not informe.conservado(texto):
+                try:
+                    texto = boveda.leer(informe.borrador(self.configuracion.datos, identificador))
+                except boveda.NotaIlegible as error:  # solo hace falta si no salen de su sesión
+                    texto, sin_borrador = "", error
         cabecera = boveda.leer_cabecera(texto)[0]
         apuntados = informe.commits_de(cabecera)
-        if agente is None and not apuntados:  # de un informe de antes: quizá su agente siga en la lista
+        if agente is None and not apuntados and not ilegible:  # de un informe de antes: quizá su agente siga en la lista
             agente = self._si_esta(proyecto, cabecera.get("agente"))
             agente = agente if agente and agente["auto"] else None
         rama = informe.Rama(cabecera.get("rama") or None)
         transcripcion = self._transcripcion(agente) if agente else None
         if transcripcion is not None:
             rama = self._hechos_de_git(proyecto, agente, transcripcion)[0]
-        if apuntados and (informe.conservado(texto) or not trabajando or not rama.punta) and apuntados != (rama.base, rama.punta):
+        if apuntados and (informe.conservado(texto) or not de_su_sesion or not rama.punta) and apuntados != (rama.base, rama.punta):
             despues = 0
             if rama.existe:
                 try:
@@ -1996,7 +2005,9 @@ class Panel:
                 except cambios.Fallo:
                     pass  # tampoco se podrán enseñar: lo dice `cambios`
             rama = replace(rama, base=apuntados[0], punta=apuntados[1], posteriores=despues)
-        return rama
+        if not rama.punta and (ilegible or sin_borrador):
+            raise ilegible or sin_borrador
+        return replace(rama, ilegible=str(ilegible) if ilegible else None)
 
     def informe_guardado(self, nombre, fichero, registro=False):
         proyecto = self._con_ficha(nombre)

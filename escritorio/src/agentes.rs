@@ -9,7 +9,7 @@ use std::time::Duration;
 use gtk::prelude::*;
 
 use crate::cabecera::nombre_de_herramienta;
-use crate::datos::{Agente, Fusion, Modelo, Servicio, Tarea};
+use crate::datos::{Agente, FalloDeAgentes, Fusion, Modelo, Servicio, Tarea};
 use crate::fusion::como_va;
 use crate::idioma::{t, t_con};
 use crate::piezas::{
@@ -23,9 +23,23 @@ use crate::ventana::{Accion, Acciones};
 /// Lo que se espera a que se confirme un borrado o se elija un modelo antes de quitar la pregunta.
 pub const SIN_CONTESTAR: Duration = Duration::from_secs(30);
 const A_LA_VISTA: usize = 3;
+/// Con estos fallos seguidos ya no es uno suelto: se dice, y si aún no se sabe qué agentes hay se pregunta menos.
+const FALLOS_SEGUIDOS: u32 = 3;
 
 #[derive(Debug, Default)]
 pub struct Lanzadores(RefCell<Vec<Weak<Lanzador>>>);
+
+/// Quien no contesta al preguntarle por sus agentes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SinContestar {
+    /// `None`: no contesta ninguna.
+    herramienta: Option<String>,
+    motivo: String,
+    /// Las que lleva seguidas.
+    veces: u32,
+    /// Contestó antes, y en la lista siguen los suyos de entonces.
+    sabido: bool,
+}
 
 /// Lo que el proyecto tiene en marcha, tal como se supo la última vez.
 #[derive(Debug, Default)]
@@ -33,6 +47,7 @@ pub struct Marcha {
     /// `None`: aún no se sabe.
     pub servicios: Option<Vec<Servicio>>,
     pub agentes: Option<Vec<Agente>>,
+    pub sin_contestar: Vec<SinContestar>,
     pub tope: Option<u32>,
     pub modelos: Vec<Modelo>,
     /// A lo que se le ha mandado algo que aún no ha contestado («Faro/servicio/web»).
@@ -49,6 +64,64 @@ impl Marcha {
     /// Lo de antes era de otro proyecto. Con qué se lanza es lo mismo en todos.
     pub fn olvidar(&mut self) {
         (self.servicios, self.agentes, self.anteriores, self.borrando) = (None, None, false, None);
+        self.sin_contestar.clear();
+    }
+
+    /// Pone lo que han contestado las herramientas; de las que fallan se queda lo que se sabía. Devuelve lo que había y si
+    /// alguna de la que no se sabía nada ha contestado ya.
+    pub fn poner_agentes(&mut self, mut agentes: Vec<Agente>, fallos: Vec<FalloDeAgentes>) -> (Option<Vec<Agente>>, bool) {
+        let antes = self.agentes.take();
+        let fallaban = std::mem::take(&mut self.sin_contestar);
+        for FalloDeAgentes { herramienta, motivo } in fallos {
+            let previa = fallaban.iter().find(|una| una.herramienta.as_ref() == Some(&herramienta));
+            let sabido = antes.is_some() && previa.is_none_or(|una| una.sabido);
+            let veces = previa.map_or(0, |una| una.veces) + 1;
+            agentes.extend(antes.iter().flatten().filter(|agente| agente.herramienta == herramienta).cloned());
+            self.sin_contestar.push(SinContestar { herramienta: Some(herramienta), motivo, veces, sabido });
+        }
+        agentes.sort_by(|uno, otro| otro.desde.cmp(&uno.desde));
+        self.agentes = Some(agentes);
+        let falla = |una: &SinContestar| self.sin_contestar.iter().any(|otra| otra.herramienta == una.herramienta);
+        let estrena = fallaban.iter().any(|una| una.herramienta.is_some() && !una.sabido && !falla(una));
+        (antes, estrena)
+    }
+
+    /// No ha contestado ninguna: se queda lo que se sabía.
+    pub fn sin_agentes(&mut self, motivo: String) {
+        let sabido = self.agentes.is_some();
+        match self.sin_contestar.iter_mut().find(|una| una.herramienta.is_none()) {
+            Some(una) => (una.motivo, una.veces, una.sabido) = (motivo, una.veces + 1, sabido),
+            None => self.sin_contestar.push(SinContestar { herramienta: None, motivo, veces: 1, sabido }),
+        }
+    }
+
+    /// Por qué no se sabe cómo van los agentes, si hay que decirlo: enseguida si nunca se ha sabido, o cuando el fallo dura.
+    pub fn sin_noticias(&self) -> Option<String> {
+        let por_decir = || self.sin_contestar.iter().filter(|una| !una.sabido || una.veces >= FALLOS_SEGUIDOS);
+        let agentes = self.agentes.as_deref().unwrap_or_default();
+        if let Some(ninguna) = por_decir().find(|una| una.herramienta.is_none()) {
+            let antes = if agentes.is_empty() { String::new() } else { t("Esto es lo último que se supo.") + " " };
+            return Some(antes + &ninguna.motivo);
+        }
+        let dichos: Vec<String> = por_decir()
+            .filter_map(|una| {
+                let suya = una.herramienta.as_deref()?;
+                let nombre = nombre_de_herramienta(suya);
+                let dicho = t_con(
+                    "No se pudo preguntar a {herramienta} por sus agentes: {motivo}",
+                    &[("herramienta", &nombre), ("motivo", &una.motivo)],
+                );
+                let quedan = agentes.iter().any(|agente| agente.herramienta == suya);
+                let antes = t_con("De {herramienta} se ve lo último que se supo.", &[("herramienta", &nombre)]);
+                Some(if quedan { format!("{antes} {dicho}") } else { dicho })
+            })
+            .collect();
+        (!dichos.is_empty()).then(|| dichos.join(" "))
+    }
+
+    /// Falta saber qué agentes hay, al menos los de una herramienta.
+    pub fn por_saber(&self) -> bool {
+        self.agentes.is_none() || self.sin_contestar.iter().any(|una| !una.sabido)
     }
 
     pub fn ocupado(&self, proyecto: &str, de: &str, id: &str) -> bool {
@@ -63,7 +136,8 @@ impl Marcha {
 
     /// Puede cambiar algo de sus agentes: hay uno vivo o un trabajo aprobado que se está fusionando.
     pub fn hay_que_preguntar_por_agentes(&self) -> bool {
-        self.agentes.as_ref().is_none_or(|agentes| agentes.iter().any(|agente| agente.vivo || agente.fusionandose()))
+        let insistir = self.por_saber() && self.sin_contestar.iter().all(|una| una.veces < FALLOS_SEGUIDOS);
+        insistir || self.agentes.iter().flatten().any(|agente| agente.vivo || agente.fusionandose())
     }
 
     /// El agente de una tarea, si lo tiene.
@@ -125,11 +199,15 @@ fn a_la_vista(agentes: &[Agente], todos: bool) -> Vec<&Agente> {
     agentes.iter().enumerate().filter(|(i, agente)| todos || *i < A_LA_VISTA || agente.vivo).map(|(_, agente)| agente).collect()
 }
 
-/// El bloque entero, si hay alguno.
+/// El bloque entero, si hay alguno o no se puede saber.
 pub fn bloque(proyecto: &str, marcha: &Marcha, acciones: &Acciones) -> Option<gtk::Widget> {
-    let agentes = marcha.agentes.as_deref().filter(|agentes| !agentes.is_empty())?;
+    let (agentes, falta) = (marcha.agentes.as_deref().unwrap_or_default(), marcha.sin_noticias());
+    if agentes.is_empty() && falta.is_none() {
+        return None;
+    }
     let trabajando = agentes.iter().filter(|agente| agente.trabaja()).count();
     let resumen = match (trabajando, agentes.len()) {
+        (_, 0) => String::new(),
         (0, 1) => format!("1 {}", t("sesión")),
         (0, n) => format!("{n} {}", t("sesiones")),
         (n, _) => t_con("{n} trabajando", &[("n", &n)]),
@@ -145,6 +223,10 @@ pub fn bloque(proyecto: &str, marcha: &Marcha, acciones: &Acciones) -> Option<gt
     );
     titulo.add_css_class("secundario");
     let todo = columna(8, &[titulo.upcast_ref()]);
+    if let Some(falta) = falta {
+        todo.append(&parrafo(&gtk::glib::markup_escape_text(&falta), &["menor"]));
+        // el motivo es de fuera
+    }
     for agente in a_la_vista(agentes, marcha.anteriores) {
         todo.append(&un_agente(proyecto, agente, marcha, acciones));
     }
@@ -412,7 +494,7 @@ fn puede(marcha: &Marcha, clave: &str, rama: Option<&str>) -> Puede {
         Puede::Lanzando
     } else if let Some(suyo) = marcha.agente_de(rama) {
         Puede::Tiene(suyo.estado.clone())
-    } else if marcha.agentes.is_none() {
+    } else if marcha.por_saber() {
         Puede::NoSeSabe
     } else {
         Puede::Lanzar
@@ -471,7 +553,9 @@ impl Lanzador {
                 suyo.elegir();
             }
         });
-        lanzar.set_tooltip_text(Some(&t("Abre un agente en segundo plano, en su propio worktree, para esta tarea")));
+        let falta = self.marcha.borrow().sin_noticias().filter(|_| puede == Puede::NoSeSabe);
+        let abre = || t("Abre un agente en segundo plano, en su propio worktree, para esta tarea");
+        lanzar.set_tooltip_text(Some(&falta.unwrap_or_else(abre)));
         lanzar.set_widget_name(&self.nombre);
         lanzar.set_halign(gtk::Align::Start);
         lanzar.set_sensitive(puede == Puede::Lanzar);
@@ -605,6 +689,84 @@ mod pruebas {
         assert!(!marcha(con("fusionada")).hay_que_preguntar_por_agentes());
     }
 
+    fn de(herramienta: &str, id: &str, desde: &str) -> Agente {
+        Agente { herramienta: herramienta.into(), desde: Some(desde.into()), ..uno(id, "trabajando", false) }
+    }
+
+    fn falla(herramienta: &str) -> Vec<FalloDeAgentes> {
+        vec![FalloDeAgentes { herramienta: herramienta.into(), motivo: "no contesta".into() }]
+    }
+
+    fn ids(marcha: &Marcha) -> String {
+        marcha.agentes.iter().flatten().map(|agente| agente.id.as_str()).collect()
+    }
+
+    #[test]
+    fn si_una_herramienta_no_contesta_se_queda_lo_que_se_sabia_de_ella() {
+        for (cae, sigue, nombre) in [("claude-code", "opencode", "Claude Code"), ("opencode", "claude-code", "OpenCode")] {
+            let mut marcha = Marcha::default();
+            marcha.poner_agentes(vec![de(cae, "a", "2026-02"), de(sigue, "b", "2026-01")], vec![]);
+            for vez in 1..=3 {
+                let (antes, estrena) = marcha.poner_agentes(vec![de(sigue, "b", "2026-01")], falla(cae));
+                assert_eq!((ids(&marcha).as_str(), antes == marcha.agentes, estrena), ("ab", true, false), "{cae}");
+                assert_eq!((marcha.sin_noticias().is_some(), marcha.por_saber()), (vez == 3, false), "{cae}, {vez}");
+            }
+            let dicho = marcha.sin_noticias().unwrap();
+            assert!(dicho.contains(nombre) && dicho.ends_with("no contesta"), "{dicho}");
+            // Al contestar otra vez manda lo que diga: el que ya no está, no está.
+            marcha.poner_agentes(vec![de(sigue, "b", "2026-01")], vec![]);
+            assert_eq!((ids(&marcha).as_str(), marcha.sin_noticias()), ("b", None));
+        }
+    }
+
+    #[test]
+    fn de_la_que_no_ha_contestado_nunca_se_dice_enseguida_y_no_se_ofrece_lanzar() {
+        for (cae, sigue) in [("claude-code", "opencode"), ("opencode", "claude-code")] {
+            let mut marcha = Marcha::default();
+            let mira = |marcha: &Marcha| puede(marcha, "Faro/tarea/x", Some("worktree-auto-x"));
+            for vez in 1..=3 {
+                marcha.poner_agentes(vec![de(sigue, "b", "2026-01")], falla(cae));
+                assert_eq!((ids(&marcha).as_str(), mira(&marcha)), ("b", Puede::NoSeSabe), "{cae}");
+                assert!(marcha.sin_noticias().is_some());
+                assert_eq!(marcha.hay_que_preguntar_por_agentes(), vez < 3, "insiste, y luego pregunta menos");
+            }
+            let (_, estrena) = marcha.poner_agentes(vec![de(sigue, "b", "2026-01")], vec![]);
+            assert_eq!((estrena, mira(&marcha), marcha.sin_noticias()), (true, Puede::Lanzar, None));
+        }
+    }
+
+    #[test]
+    fn tras_lanzar_sin_verlo_una_lista_a_medias_no_vuelve_a_ofrecerlo() {
+        let mira = |marcha: &Marcha| puede(marcha, "Faro/tarea/x", Some("worktree-auto-x"));
+        for (cae, sigue) in [("claude-code", "opencode"), ("opencode", "claude-code")] {
+            let mut marcha = Marcha::default();
+            marcha.poner_agentes(vec![de(sigue, "b", "2026-01")], vec![]);
+            marcha.poner_agentes(vec![de(sigue, "b", "2026-01")], falla(cae)); // ya fallaba, y se sabía lo suyo
+            assert_eq!(mira(&marcha), Puede::Lanzar);
+            marcha.agentes = None; // lanzado, y no se pudo leer cómo quedan
+            marcha.poner_agentes(vec![de(sigue, "b", "2026-01")], falla(cae));
+            assert_eq!(mira(&marcha), Puede::NoSeSabe, "puede ser de {cae}, que no contesta");
+            let suyo = Agente { rama_de_su_tarea: Some("worktree-auto-x".into()), ..de(cae, "a", "2026-02") };
+            marcha.poner_agentes(vec![suyo, de(sigue, "b", "2026-01")], vec![]);
+            assert_eq!(mira(&marcha), Puede::Tiene("trabajando".into()));
+        }
+    }
+
+    #[test]
+    fn no_poder_preguntar_a_ninguna_no_es_que_no_haya_agentes() {
+        let mut marcha = Marcha::default();
+        marcha.sin_agentes("sin claude".into());
+        assert_eq!((marcha.agentes.is_none(), marcha.por_saber()), (true, true));
+        assert_eq!(marcha.sin_noticias().as_deref(), Some("sin claude"));
+        marcha.poner_agentes(vec![de("opencode", "b", "2026-01")], vec![]);
+        for vez in 1..=3 {
+            marcha.sin_agentes("sin claude".into());
+            assert_eq!((ids(&marcha).as_str(), marcha.sin_noticias().is_some()), ("b", vez == 3));
+        }
+        marcha.olvidar();
+        assert_eq!(marcha.sin_noticias(), None);
+    }
+
     #[test]
     fn a_la_vista_quedan_los_ultimos_y_los_que_siguen_vivos() {
         let todos: Vec<Agente> = (0..6).map(|i| uno(&i.to_string(), "terminado", i == 4)).collect();
@@ -713,6 +875,29 @@ mod pruebas {
         repasar(&marcha);
         let boton = crate::piezas::buscar_por_nombre(donde.upcast_ref(), "agente-7").unwrap();
         assert!(!boton.is_sensitive(), "no dice que se está lanzando");
+    }
+
+    /// Necesita pantalla: `cargo test -- --ignored`, dentro de una sesión gráfica.
+    #[gtk::test]
+    #[ignore]
+    fn el_bloque_dice_de_quien_no_se_sabe_y_por_que_aunque_no_haya_ninguno() {
+        fn textos(de: &gtk::Widget) -> String {
+            let suyo = de.downcast_ref::<gtk::Label>().map(|uno| uno.text().to_string() + "\n").unwrap_or_default();
+            let hijos = std::iter::successors(de.first_child(), |hijo| hijo.next_sibling());
+            suyo + &hijos.map(|hijo| textos(&hijo)).collect::<String>()
+        }
+        let acciones: Acciones = Rc::new(|_| {});
+        let mut marcha = Marcha::default();
+        assert!(bloque("Faro", &marcha, &acciones).is_none(), "aún no se ha preguntado");
+        for agentes in [vec![], vec![de("claude-code", "a", "2026-01-01T00:00:00Z")]] {
+            let fallo = FalloDeAgentes { herramienta: "opencode".into(), motivo: "exit <1> & nada".into() };
+            marcha.olvidar();
+            marcha.poner_agentes(agentes, vec![fallo]);
+            let visto = textos(&bloque("Faro", &marcha, &acciones).unwrap());
+            assert!(visto.contains("OpenCode") && visto.contains("exit <1> & nada"), "{visto}");
+        }
+        marcha.poner_agentes(vec![], vec![]);
+        assert!(bloque("Faro", &marcha, &acciones).is_none(), "no hay ninguno, y se sabe");
     }
 
     /// Necesita pantalla: `cargo test -- --ignored`, dentro de una sesión gráfica.

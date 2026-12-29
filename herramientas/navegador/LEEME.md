@@ -42,7 +42,7 @@ AGENTE_DE_MENTIRA=1 CON_CAMBIOS=1 RUTA_DEL_PROYECTO=$T/repo python3 $H/lanzar.py
 node $H/cambios-agente.mjs $T       # del informe a los cambios, un fichero de cada clase, la rama que avanza, anchos, conservar y borrar la rama
 # Lanzar un agente una sola vez (otro ManAgents: la demostración, con un agente simulado que espera a que el guion le dé paso)
 LC_ALL=es_ES.UTF-8 MANAGENTS_DEMO_PASO=$T/paso python3 $H/demo-con-agente.py > $T/demo.log 2>&1 &
-node $H/lanzar-agente.mjs $T         # «Lanzando…», el segundo rechazado, su estado en la tarea, que falle la consulta de agentes, parar, borrar y hasta que acaba (código 1 si algo va mal)
+node $H/lanzar-agente.mjs $T         # «Lanzando…», el segundo rechazado, su estado en la tarea, que falle la consulta de agentes o solo la de una herramienta, parar, borrar y hasta que acaba (código 1 si algo va mal)
 # Aprobar su trabajo (otro ManAgents: la demostración, con un GitHub de mentira; `$T/github` no puede existir, lo crea él)
 LC_ALL=es_ES.UTF-8 MANAGENTS_DEMO_GITHUB=$T/github python3 $H/demo-con-agente.py > $T/demo.log 2>&1 &
 node $H/aprobar-agente.mjs $T        # confirmar, esperar a la CI, dejarla, que falle, volver a intentarlo, fusionado y lo que deja hecho

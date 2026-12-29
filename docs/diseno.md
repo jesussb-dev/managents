@@ -350,9 +350,13 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   systemd con el disco en solo lectura.
 - **Revisión humana.** Nada del agente llega a la rama principal sin que la persona lo apruebe en «Cambios», y aun así
   tiene que pasar la CI ([cómo](#aprobar-y-fusionar)).
-- **Si no se puede preguntar cómo van.** La página deja lo último que se supo y sigue preguntando; al tercer fallo seguido
-  lo dice, con el motivo. Si nunca ha contestado, lo dice al primero, no ofrece lanzar y desde el tercero pregunta una de
-  cada cinco veces: en un equipo sin `claude` fallan todas.
+- **Si no se puede preguntar cómo van.** La página y la aplicación dejan lo último que se supo y siguen preguntando; al
+  tercer fallo seguido lo dicen, con el motivo. Si nunca ha contestado, lo dicen al primero, no ofrecen lanzar y desde el
+  tercero preguntan una de cada cinco veces: en un equipo sin `claude` fallan todas.
+- **Si solo falla una herramienta**, se ven los agentes de la otra y se puede con ellos, y lo de arriba vale solo para la que
+  falla. Con la lista a medias no se decide nada: ni se lanza otro (el de esa tarea puede ser de la que no contesta), ni se
+  borra el proyecto, ni se da por acabado al que no sale. `/api/agentes` solo la da así con `parcial=1`, con los `fallos`
+  de cada herramienta; sin eso contesta con un error, para que una aplicación de antes no la tome por entera.
 
 Cada herramienta lo hace a su manera. Con Claude Code es una sesión en segundo plano (`claude --bg -w`)
 y un temporizador que ejecuta `claude stop`. Con OpenCode es una unidad de systemd con el tope incluido
@@ -567,7 +571,7 @@ Para dejar trabajando a los agentes y las sesiones sin volver a mirar cada rato.
 
 | Cuándo | De dónde sale |
 |---|---|
-| Un agente lanzado por ManAgents termina, espera respuesta o se para sin acabar | `VigiaDeAgentes`: al arrancar da una vuelta por todos los proyectos, sin avisar; después pregunta cada 6 s solo por los que tienen alguno sin acabar (30 s si todos esperan). Al proyecto que no contesta en la primera vuelta se le vuelve a preguntar a los 6 s, a los 12… y como mucho cada 5 minutos, hasta que conteste; del agente que ya ha acabado para entonces no se avisa, porque no se sabe si fue antes de arrancar |
+| Un agente lanzado por ManAgents termina, espera respuesta o se para sin acabar | `VigiaDeAgentes`: al arrancar da una vuelta por todos los proyectos, sin avisar; después pregunta cada 6 s solo por los que tienen alguno sin acabar (30 s si todos esperan). Al proyecto que no contesta en la primera vuelta, o en el que falla una herramienta, se le vuelve a preguntar a los 6 s, a los 12… y como mucho cada 5 minutos, hasta que conteste; del agente que ya ha acabado para entonces no se avisa, porque no se sabe si fue antes de arrancar |
 | Una sesión pide permiso o hace una pregunta con opciones | El gancho `Notification`, que Claude Code lanza si nadie contesta en unos 6 s. En OpenCode los cuenta el plugin de «En vivo» |
 | Una sesión acaba un turno de más de un minuto | `Seguimiento`, desde lo último que hizo la persona: contestar a una pregunta vuelve a empezar la cuenta |
 | Un turno se corta por un error o por el límite de uso, dure lo que dure | El gancho `StopFailure`, que Claude Code lanza en vez de `Stop`. El de un subagente (trae `agent_id`) no cuenta: la conversación sigue |
@@ -648,7 +652,7 @@ Todas las rutas de `/api/` exigen la llave. Las de la terminal están en el docu
 | `POST /api/regla` | Encender una regla apagada en ese proyecto |
 | `GET /api/servicios?nombre=`, `POST /api/servicio` | Estado de los servicios; arrancar o parar |
 | `GET /api/registro?nombre=&servicio=` | Registro de un servicio |
-| `GET /api/agentes?nombre=`, `GET /api/agente?nombre=&id=` | Agentes de un proyecto; registro de uno |
+| `GET /api/agentes?nombre=[&parcial=1]`, `GET /api/agente?nombre=&id=` | Agentes de un proyecto; registro de uno |
 | `POST /api/agente` | `lanzar`, `parar`, `adjuntar` (con `fuera`, en la terminal externa), `conservar`, `nombrar` (con `nombre`), `borrar` o, con el `commit` que se aprueba, `fusionar` |
 | `GET /api/informe?nombre=&id=` (o `&fichero=`) | Informe de un agente, o uno guardado |
 | `GET /api/cambios?nombre=&id=` (o `&fichero=`) | Ficheros que cambió un agente en su rama; con `&ruta=&base=&punta=`, las líneas de uno |

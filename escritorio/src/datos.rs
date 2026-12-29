@@ -308,9 +308,18 @@ pub struct Contenedor {
 #[derive(Debug, Clone, Deserialize)]
 pub struct Agentes {
     pub agentes: Vec<Agente>,
+    /// Las herramientas que no contestan: faltan los suyos. Un servidor de antes no las manda, y entonces contesta con un error.
+    #[serde(default)]
+    pub fallos: Vec<FalloDeAgentes>,
     /// Los minutos que puede trabajar uno.
     pub tope: u32,
     pub modelos: Vec<Modelo>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct FalloDeAgentes {
+    pub herramienta: String,
+    pub motivo: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

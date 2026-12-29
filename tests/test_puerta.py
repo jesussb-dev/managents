@@ -260,6 +260,95 @@ class AlFusionar(ConSkills):
             with self.subTest(orden):
                 self.assertEqual(self.bash(orden), (None, ""))
 
+    def _otra_carpeta(self):
+        libre = self.raiz / "libre"
+        libre.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=libre, check=True)
+        return str(libre)
+
+    def _rechaza(self, dicho, ordenes, carpeta):
+        for orden in ordenes:
+            with self.subTest(orden):
+                decision, motivo = self.bash(orden, cwd=carpeta)
+                self.assertEqual(decision, "deny")
+                self.assertTrue(motivo.startswith(dicho), motivo)
+                self.assertNotIn("\0", motivo)
+
+    def _pasan(self, ordenes, carpeta):
+        for orden in ordenes:
+            with self.subTest(orden):
+                self.assertEqual(self.bash(orden, cwd=carpeta), (None, ""))
+
+    def test_la_api_con_la_ruta_en_una_variable(self):
+        """Desde una carpeta sin puerta: la ruta puede ir al repo que la tiene."""
+        libre = self._otra_carpeta()
+        escriben = (
+            "gh api -X PUT $RUTA", 'gh api --method=PATCH "${RUTA}" -f sha=x', "gh api $RUTA -f base=main", 'gh api -X PUT "$(cat ruta)"', "gh api -X DELETE `cat ruta`", "gh api -X $M $RUTA", "gh api $RUTA --input datos.json",
+            "gh api -X PUT $PR/merge", "gh api -X PUT $BASE/pulls/$N", "gh api -X PUT ${BASE}pulls/12/merge", "gh api -X PATCH $BASE/git/refs/heads/main -f sha=x", "gh api -X PUT https://api.github.com/$RUTA", "gh api -X PUT repos/$RUTA", "gh api -X PUT /$RUTA",
+            "cat lista | xargs -I % gh api -X PUT %", "cat lista | xargs gh api -X PUT", "for r in a b; do gh api -X PUT $r; done", "cd $N; gh api -X PUT $RUTA",
+        )
+        self._rechaza("No se sabe dónde escribe", escriben[:12] + escriben[13:], libre)
+        self._rechaza("No se sabe", escriben[12:13], libre)
+        self._rechaza("No se sabe a qué repo", ['gh api -X PUT "repos/$(cat repo)/pulls/7/merge"'], libre)
+        self._rechaza("Puerta de fusión de yo/demo", ["RUTA=repos/yo/demo/pulls/7/merge; gh api -X PUT $RUTA"], libre)
+        self._pasan((
+            "gh api $RUTA", 'gh api "$RUTA" --paginate --jq .x', "gh api -X GET $RUTA -f state=closed", 'gh api "$(cat ruta)" --method GET -F per_page=100', "cat lista | xargs gh api", "cat lista | xargs -I % gh api %",
+            "RUTA=repos/yo/otro/pulls/7/merge; gh api -X PUT $RUTA", "gh api $BASE/issues -f title=x", "gh api -X PATCH $BASE/issues/7 -f state=closed", "gh api $BASE/issues/$N/comments -f body=x", "gh api gists/$ID -X PATCH -f description=x",
+            "gh api repos/$R/issues -f title=x", "gh api -X PATCH repos/$R/issues/$N -f state=closed", "gh api -X PATCH repos/$R -f has_wiki=false", "gh api -X PATCH repos/$O/$R -f has_wiki=false", "gh api markdown -f text=\"$(cat a.md)\"",
+            "gh api -X PUT orgs/$O/memberships/$U -f role=member", "gh api -X PATCH $API/repos/yo/otro/git/refs/heads/$B -f sha=x",
+        ), libre)
+        self.puerta.fichero.unlink()  # sin ninguna puerta en el equipo, da igual a qué ruta vaya
+        self._pasan(escriben, libre)
+
+    def test_la_api_con_un_trozo_de_la_ruta_en_una_variable(self):
+        aqui = str(self.repo)
+        self._rechaza("No se sabe dónde escribe", (
+            "gh api -X PATCH repos/yo/demo/git/refs/heads/$B -f sha=x", 'gh api -X DELETE "repos/yo/demo/git/refs/heads/${B}"', "gh api -X PATCH 'repos/{owner}/{repo}/git/refs/heads/'$B -f sha=x", 'gh api -X PATCH "repos/yo/demo/git/refs/heads/$(cat rama)" -f sha=x',
+            "gh api -X PATCH repos/yo/demo/git/refs/heads/ma$B -f sha=x", "gh api -X PATCH repos/yo/demo/git/refs/$REF -f sha=x", "gh api -X PATCH repos/yo/demo/git/$REF -f sha=x", "cat ramas | xargs -I % gh api -X DELETE repos/yo/demo/git/refs/heads/%",
+            "gh api -X PUT repos/yo/demo/$RESTO", "gh api repos/yo/demo/$RESTO -f base=main", "gh api -X PUT repos/yo/demo/pulls/$PR", "gh api -X PUT repos/yo/demo/pulls/12/$ACCION",
+            'gh api -X PUT "repos/yo/demo/pulls/$(jq -r .n a/pr.json)/merge"', "gh api -X DELETE repos/yo/demo/git/refs/heads/`git branch --show-current`", 'gh api -X PATCH "repos/yo/demo/git/refs/heads/$(f $(g $(h)))" -f sha=x',
+            "gh api -X PUT repos/yo/demo/pulls/$(cat a/pr)/merge", "gh api -X PUT repos/yo/demo/pulls/`cat a/pr`/merge",
+        ), aqui)
+        self._pasan((
+            "gh api repos/yo/demo/git/refs/heads/$B", "gh api -X GET repos/yo/demo/git/refs/heads/$B -f a=b", "gh api repos/yo/demo/$RESTO", "B=rama; gh api -X DELETE repos/yo/demo/git/refs/heads/$B", "gh api -X DELETE repos/yo/demo/git/refs/heads/rama-$N",
+            "gh api -X DELETE repos/yo/demo/git/refs/tags/$T", "gh api repos/yo/demo/git/refs -f ref=refs/heads/$B -f sha=x", "gh api -X PATCH repos/yo/demo/git/refs/heads/$B-vieja -f sha=x", 'gh api -X PATCH "repos/yo/demo/git/refs/heads/$(f $(g))-vieja" -f sha=x', "gh api -X PATCH repos/yo/otro/git/refs/heads/$B -f sha=x",
+            "gh api -X PATCH repos/yo/demo/pulls/$PR -f state=closed", "gh api repos/yo/demo/pulls/$PR/reviews -f event=APPROVE", "gh api repos/yo/demo/issues/$N/$COSA -f body=x", "gh api -X PUT repos/yo/demo/actions/$COSA",
+            'gh api "repos/yo/demo/issues/$(cat a/n)/comments" -f body=x', 'gh api "repos/yo/demo/issues/$(f $(g a/n))/labels" -f a=b',
+            "gh api -X PUT repos/yo/demo/pulls/$(cat a/pr)/update-branch", "gh api -X PUT repos/yo/demo/pulls/`cat a/pr`/update-branch", "gh api repos/$(cat repo)/issues -f title=x", "cat lista | xargs gh api repos/yo/demo/issues -f title=x",
+        ), aqui)
+
+    def test_la_api_con_la_rama_en_la_que_se_este(self):
+        """`gh` pone en `{branch}` y `:branch` la rama de la carpeta (visto en 2.103.3)."""
+        aqui = str(self.repo)
+        self._rechaza("No se sabe dónde escribe", (
+            "gh api -X PATCH 'repos/{owner}/{repo}/git/refs/heads/{branch}' -f sha=x", "gh api -X PATCH repos/{owner}/{repo}/git/refs/heads/{branch} -f sha=x", "gh api -X DELETE repos/:owner/:repo/git/refs/heads/:branch", "gh api -X PATCH 'repos/yo/demo/git/refs/heads/{branch}' -f sha=x",
+            "gh api -X DELETE 'repos/yo/demo/git/refs/heads/{branch}?x=1'",
+        ), aqui)
+        self._pasan((
+            "gh api 'repos/{owner}/{repo}/git/refs/heads/{branch}'", "gh api 'repos/{owner}/{repo}/commits/{branch}/status'", "gh api -X GET 'repos/{owner}/{repo}/commits' -f sha='{branch}'", "gh api -X PATCH 'repos/yo/otro/git/refs/heads/{branch}' -f sha=x",
+            "gh api -X POST 'repos/{owner}/{repo}/branches/{branch}/rename' -f new_name=x",
+        ), aqui)
+
+    def test_una_mutacion_va_a_su_repo_y_no_al_de_la_carpeta(self):
+        """Casi todas dicen a cuál con un identificador, que no se entiende sin preguntar a GitHub."""
+        libre = self._otra_carpeta()
+        con = "gh api graphql -f query='mutation{createCommitOnBranch(input:{branch:{repositoryNameWithOwner:\"%s\",branchName:\"main\"}}){clientMutationId}}'"
+        mutaciones = (
+            "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"PR_x\"}){clientMutationId}}'", "gh api graphql -f query='mutation($i:ID!){enablePullRequestAutoMerge(input:{pullRequestId:$i}){clientMutationId}}' -f i=PR_x",
+            "gh api graphql -f query='mutation{updateRef(input:{refId:\"REF_x\",oid:\"x\"}){clientMutationId}}'", con % "$r" + " -f r=yo/otro",
+            con.replace("}}'", "}} b:mergeBranch(input:{repositoryId:\"R_x\"}){clientMutationId}}'") % "yo/otro",
+            con.replace("}}'", "}} b:createCommitOnBranch(input:{branch:{repositoryNameWithOwner:\"yo/demo\"}}){clientMutationId}}'") % "yo/otro",
+        )
+        self._rechaza("No se sabe a qué repo va", mutaciones, libre)
+        self._rechaza("Puerta de fusión de yo/demo", mutaciones, str(self.repo))
+        self._rechaza("Puerta de fusión de yo/demo", [con % "Yo/Demo", f"cd $N; {con % 'yo/demo'}"], libre)
+        self._pasan((
+            con % "yo/otro", f"cd {self.repo}; {con % 'yo/otro'}", "gh api graphql -F owner='{owner}' -f query='query($owner:String!){repository(owner:$owner,name:\"x\"){id}}'", 'gh api graphql -f query="$Q"', "gh api graphql -F query=@q.graphql",
+            "gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:\"x\"}){clientMutationId}}'",
+        ), libre)
+        self.puerta.fichero.unlink()  # sin ninguna puerta en el equipo, da igual a cuál vaya
+        self._pasan(mutaciones, libre)
+
     def test_la_de_un_enterprise_es_la_suya(self):
         """Con otra igual en github.com: cada orden, con la de su servidor."""
         self.contesta([])

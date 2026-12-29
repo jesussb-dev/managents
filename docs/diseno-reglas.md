@@ -109,6 +109,13 @@ Un guion nuevo, aparte de `gancho.py`, que es solo de apuntar y sale siempre con
     No se sabe si puede no llegar a hacerse, o si algo más de la línea la nombra o puede cambiarla.
   - En `gh api repos/{owner}/{repo}/…`, `gh` pone el dueño y el nombre de `GH_REPO`, pero no su servidor (visto en 2.103.3): se mira
     la puerta de ese repo, y la de la carpeta solo sin `GH_REPO`.
+  - **La ruta de `gh api` puede no saberse**, entera o un trozo: por una variable, por `$(…)` o por `{branch}`, donde `gh` pone la rama en la
+    que se esté (visto en 2.103.3). Se rechaza escribir si con algún valor sería una fusión o la rama principal (`_VIAS`,
+    `_puede_ser_una_via`), y se pide la ruta escrita. Lo que se ve basta para descartar: pasan `issues/$N`, `git/refs/tags/$T` y
+    `heads/rama-$N`. A cambio, en un repo con puerta también se rechaza borrar una rama con `…/git/refs/heads/$B`. Leer pasa siempre.
+  - **Una mutación de `gh api graphql` no va al repo de la carpeta**, sino al del identificador que lleva, que no se entiende sin
+    preguntar a GitHub. Solo `createCommitOnBranch` puede nombrarlo, y entonces se mira ese (`_repo_de_la_mutacion`). Con las demás
+    que fusionan o mueven ramas se rechaza si la carpeta tiene puerta o hay alguna puesta en el equipo.
   - Con `gh -R $R`, lo mismo si hay alguna puerta puesta en el equipo. También con `gh pr merge $N`, aunque lleve `-R`: si la variable
     trae la dirección de una PR, `gh` va a su repo y no mira ni la carpeta ni `-R` (visto en 2.103.3).
   - Se rechaza escribir o quitar, en una carpeta que no se sabe, algo que sería un control si fuera la suya.
@@ -266,6 +273,7 @@ terminal, donde B se los rechaza al agente. La ventana da las órdenes de desact
   vigilada, y un guion creado con otra herramienta se escaparía igual. Lo que mueve una rama lo sigue mirando D.
 - De la carpeta y del repo, no ve lo que cambia un fichero que se carga (`. entorno.sh` con un `cd` dentro), ni un `GH_REPO` que
   ya estuviera en el entorno.
+- De `gh api graphql` solo ve la mutación escrita en la orden: no la que llega de un fichero, de una variable o de un `$(…)`.
 - Los programas que ejecutan otra orden y no están en su tabla la esconden: `watch`, `script -c`, `su -c`, `systemd-run`,
   `find … -exec`… Tampoco se ve la orden que está entera, o su subcomando, en una variable o en lo que le llega a `xargs`
   (`gh $X`, `echo pr merge 7 | xargs gh`).

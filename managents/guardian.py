@@ -57,6 +57,8 @@ MENSAJES = {
         "averia": "El guardián de ManAgents ha fallado y, por seguridad, rechaza la acción: {error}",
         "carpeta": "No se sabe en qué carpeta actúa «{orden}»: depende de una variable o de otra orden, o esa carpeta aún no existe. Repítela sola y con la ruta entera: «cd /ruta/entera && …» o «git -C /ruta/entera …».",
         "repo": "No se sabe a qué repo va «{orden}». Repítela con el repo escrito y la PR por su número: «gh -R dueño/repo …».",
+        "ruta": "No se sabe dónde escribe «{orden}»: la ruta de la API depende de una variable, de otra orden o de la rama en la que estés, y puede ser una fusión o la rama principal. Repítela con la ruta entera escrita, también la rama: «gh api … repos/dueño/repo/…».",
+        "mutacion": "No se sabe a qué repo va «{orden}»: esa mutación lo dice con un identificador, y puede ser uno con puerta de fusión. Fusiona con «gh pr merge N -R dueño/repo --match-head-commit …», y para lo demás usa la API con el repo escrito: «gh api … repos/dueño/repo/…».",
         "rota": "{ruta}: {error}",
     },
     "en": {
@@ -83,6 +85,8 @@ MENSAJES = {
         "averia": "The ManAgents guardian failed and, to be safe, rejects the action: {error}",
         "carpeta": "It is not known which folder “{orden}” acts on: it depends on a variable or on another command, or that folder does not exist yet. Repeat it on its own and with the full path: “cd /full/path && …” or “git -C /full/path …”.",
         "repo": "It is not known which repo “{orden}” goes to. Repeat it with the repo written out and the PR by its number: “gh -R owner/repo …”.",
+        "ruta": "It is not known where “{orden}” writes: the API path depends on a variable, on another command or on the branch you are on, and it may be a merge or the main branch. Repeat it with the full path written out, the branch too: “gh api … repos/owner/repo/…”.",
+        "mutacion": "It is not known which repo “{orden}” goes to: that mutation names it with an identifier, and it may be one with a merge gate. Merge with “gh pr merge N -R owner/repo --match-head-commit …”, and for anything else use the API with the repo written out: “gh api … repos/owner/repo/…”.",
         "rota": "{ruta}: {error}",
     },
 }
@@ -93,7 +97,8 @@ class ReglaRota(Exception):
 
 
 class SinSaber(Exception):
-    """No se sabe en qué carpeta o en qué repo actúa una orden, y la decisión depende de ello. Lleva la clave del mensaje."""
+    """No se sabe en qué carpeta, en qué repo o sobre qué ruta de la API actúa una orden, y la decisión depende de ello. Lleva
+    la clave del mensaje."""
 
 
 # ---------------------------------------------------------------- órdenes de una línea de terminal
@@ -1560,6 +1565,10 @@ _CON_VALOR = {
 }
 _SIN_SABER = "\0"  # detrás de una palabra de `gh` de la que no se sabe lo que vale
 _MUTACIONES = re.compile(r"mergePullRequest|mergeBranch|enablePullRequestAutoMerge|createCommitOnBranch|updateRefs?\b")
+# Un trozo de la ruta de `gh api` que pone una variable u otra orden. Si no se ve dónde acaba, llega hasta el final.
+_HUECO = re.compile(r"\$\((?:[^()]|\([^()]*\))*\)|\$\(.*|`[^`]*`?|\$(?:\{[^}]*\}|\w+|[^\w/?])?", re.S)
+# Lo que fusiona o mueve la rama principal por la API: con qué métodos, y un ejemplo de su ruta dentro del repo.
+_VIAS = (("PUT", "pulls/7/merge"), ("POST", "merges"), ("POST", "merge-upstream"), ("PUT DELETE", "contents/x"), ("PATCH DELETE", "git/refs/heads/{}"))
 _DE_GITHUB = re.compile(r"(?i)^mcp__.*github.*__(merge_pull_request|enable_pr_auto_merge|push_files|create_or_update_file|delete_file)$")
 
 
@@ -1613,6 +1622,46 @@ def _con_su_repo(ruta, repo):
         return ruta
     dueno, nombre = suyo.split("/")[-2:]
     return re.sub(r"\{owner\}|:owner\b", dueno, re.sub(r"\{repo\}|:repo\b", nombre, ruta))
+
+
+def _con_huecos(palabras):
+    """La ruta de `gh api` desde `repos/`, si lo lleva, y con `_SIN_SABER` en cada trozo que no se sabe. También en `{branch}`,
+    donde `gh` pone la rama en la que se esté. `gh` admite una sola palabra: si hay más, es una partida en un `$(…)` sin comillas."""
+    ruta = " ".join(palabra.removesuffix(_SIN_SABER) for palabra in palabras)
+    if any(palabra.endswith(_SIN_SABER) for palabra in palabras):
+        ruta = _HUECO.sub(_SIN_SABER, ruta)
+    ruta = re.sub(r"\{branch\}|:branch\b", _SIN_SABER, ruta).split("?")[0]
+    return re.sub(r"^(?:.*?/)??(?=repos/)|^https?://[^/]*/(?:api/v3/)?|^/", "", ruta, count=1)
+
+
+def _puede_ser_una_via(ruta, metodo, principal):
+    """Si una ruta de `_con_huecos` puede ser una de `_VIAS`, según lo que valga lo que no se sabe de ella."""
+    tramos = ruta.split("/")
+    if tramos[0] == "repos":
+        if len(tramos) > 3 or _SIN_SABER not in tramos[-1]:
+            # `repos/$R/…` suele llevar el dueño y el nombre en la misma variable: el tramo que sigue ya no es del repo.
+            juntos = _SIN_SABER in tramos[1] and _SIN_SABER not in tramos[2]
+            ruta = "/".join(["repos/yo/x", *tramos[2 if juntos else 3 :]])
+        elif metodo in ("PATCH", "DELETE"):  # cambia o borra el repo mismo
+            return False
+        else:
+            ruta = f"repos/{_SIN_SABER}"
+    if _SIN_SABER not in ruta:
+        return False
+    forma = ".*".join(map(re.escape, re.sub(r"\bpulls/\d+", "pulls/7", ruta).split(_SIN_SABER)))
+    return any(
+        (metodo in suyos.split() or "$" in metodo) and re.fullmatch(forma, f"repos/yo/x/{via.format(principal)}") for suyos, via in _VIAS
+    )
+
+
+def _repo_de_la_mutacion(texto):
+    """El `dueño/repo` al que va una mutación de `gh api graphql`; None si no lo dice. Solo `createCommitOnBranch` puede
+    nombrarlo: las demás llevan el identificador de la PR, de la rama o del repo, que no se entiende sin preguntar a GitHub."""
+    dichos = [re.match(r"[\]\s:=\"']*([\w.-]+/[\w.-]+)", resto) for resto in texto.split("repositoryNameWithOwner")[1:]]
+    if len(dichos) < len(_MUTACIONES.findall(texto)) or not all(dichos):
+        return None
+    repos = {dicho[1].lower() for dicho in dichos}
+    return repos.pop() if len(repos) == 1 else None
 
 
 class RemotoDesconocido(Exception):
@@ -2231,21 +2280,27 @@ class Guardian:
         if fusiona and _puede_ser_direccion(palabras[2:3]):  # con la dirección de una PR, `gh` no mira nada más
             dicho = palabras[2]
         servidor = opciones.get("--hostname") or puestas.get("GH_HOST") or os.environ.get("GH_HOST", "")
-        palabras = [palabra.removesuffix(_SIN_SABER) for palabra in palabras]
+        en_graphql = not fusiona and palabras[1:2] == ["graphql"]
+        por_ruta = False  # si no se sabe el repo porque no se sabe ni la ruta
         if fusiona:
+            palabras = [palabra.removesuffix(_SIN_SABER) for palabra in palabras]
             repo = repo_de(dicho.removesuffix(_SIN_SABER), servidor) if dicho else None
             sin_saber = not repo and dicho.endswith(_SIN_SABER)
+        elif en_graphql:
+            suyo, sin_saber = _repo_de_la_mutacion(orden.texto), False
+            repo = _con_su_servidor(servidor, suyo) if suyo else None
         else:
             ruta = _con_su_repo(" ".join(palabras[1:]), puestas.get("GH_REPO") or "")
             en_ruta = re.search(r"(?:^|https?://([^/:\s]+)\S*/|/)repos/([\w.-]+/[\w.-]+)", ruta)
             repo = _con_su_servidor(en_ruta[1] or servidor, en_ruta[2]) if en_ruta else None
-            sin_saber = bool(re.search(r"(?:^|/)repos/[^/\s]*(?:/[^/\s]*)?[$`]", ruta))
+            por_ruta = _SIN_SABER in _con_huecos(palabras[1:]).split("/")[0]
+            sin_saber = por_ruta or bool(re.search(r"(?:^|/)repos/[^/\s]*(?:/[^/\s]*)?[$`]", ruta))
         if repo and "$" in repo:  # `https://$H/yo/demo/pull/7`
             repo, sin_saber = None, True
+        hay_puertas = any((self.propia / "puertas").glob("*.json"))  # sin ninguna puesta, da igual a cuál vaya
         if sin_saber or servidor.endswith(_SIN_SABER):
-            puertas = (self.propia / "puertas").glob("*.json")  # sin ninguna puesta, da igual a cuál vaya
-            if any(puertas) and (fusiona or self._escribe_en_la_principal(palabras, opciones, orden)):
-                raise SinSaber("repo")
+            if hay_puertas and (fusiona or self._escribe_en_la_principal(palabras, opciones, orden)):
+                raise SinSaber("ruta" if por_ruta else "repo")
             return None
         if not repo and carpeta is None:
             if fusiona or self._escribe_en_la_principal(palabras, opciones, orden):
@@ -2253,6 +2308,8 @@ class Guardian:
             return None
         puerta = puerta_de_repo(self.propia, repo) if repo else puerta_de_carpeta(self.propia, carpeta)
         if puerta is None:
+            if en_graphql and not repo and hay_puertas and self._escribe_en_la_principal(palabras, opciones, orden):
+                raise SinSaber("mutacion")
             return None
         if fusiona:
             if carpeta is None and not palabras[2:3]:
@@ -2289,15 +2346,20 @@ class Guardian:
 
     @staticmethod
     def _escribe_en_la_principal(palabras, opciones, orden, principal=None):
-        """Si una llamada a la API fusiona o mueve la rama principal sin pasar por `gh pr merge`. Sin saber cuál es, cualquiera."""
+        """Si una llamada a la API fusiona o mueve la rama principal sin pasar por `gh pr merge`. Sin saber cuál es, cualquiera.
+        `SinSaber` si depende de un trozo de la ruta que no se sabe."""
         if palabras[1:2] == ["graphql"]:
             return bool(_MUTACIONES.search(orden.texto))
         metodo = (opciones.get("-X") or opciones.get("--method") or "").upper()
         con_datos = {"-f", "-F", "--field", "--raw-field", "--input"} & set(opciones)
         if metodo == "GET" or not metodo and not con_datos:
             return False
-        principal = re.escape(principal) if principal else ".+"
-        return bool(re.search(rf"/pulls/[^/]*/merge$|/merges$|/git/refs/heads/{principal}$|/contents/|/merge-upstream$", " ".join(palabras[1:2]).split("?")[0]))
+        ruta, escrita = "".join(palabras[1:2]), re.escape(principal) if principal else ".+"
+        if re.search(rf"/pulls/[^/]*/merge$|/merges$|/git/refs/heads/{escrita}$|/contents/|/merge-upstream$", ruta.removesuffix(_SIN_SABER).split("?")[0]):
+            return True
+        if _puede_ser_una_via(_con_huecos(palabras[1:]), metodo or "POST", principal or "main"):
+            raise SinSaber("ruta")
+        return False
 
     def _otra_via(self, puerta):
         return "deny", self._di("fusion", repo=puerta.repo, motivo=self._di("fusion_otra_via"))

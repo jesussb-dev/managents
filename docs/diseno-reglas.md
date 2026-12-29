@@ -106,6 +106,8 @@ Un guion nuevo, aparte de `gancho.py`, que es solo de apuntar y sale siempre con
     `--work-tree` no cambia de repo. Esas tres variables valen delante de la orden, delante del shell que la ejecuta o exportadas
     antes en la línea (`_Exportada`): se siguen `export`, `declare -x`, `unset` y `export -n`, y lo de un subshell no sale de él.
     No se sabe si puede no llegar a hacerse, o si algo más de la línea la nombra o puede cambiarla.
+  - En `gh api repos/{owner}/{repo}/…`, `gh` pone el dueño y el nombre de `GH_REPO`, pero no su servidor (visto en 2.103.3): se mira
+    la puerta de ese repo, y la de la carpeta solo sin `GH_REPO`.
   - Con `gh -R $R`, lo mismo si hay alguna puerta puesta en el equipo. También con `gh pr merge $N`, aunque lleve `-R`: si la variable
     trae la dirección de una PR, `gh` va a su repo y no mira ni la carpeta ni `-R` (visto en 2.103.3).
   - Se rechaza escribir o quitar, en una carpeta que no se sabe, algo que sería un control si fuera la suya.

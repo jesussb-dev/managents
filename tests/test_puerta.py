@@ -192,6 +192,30 @@ class AlFusionar(ConSkills):
             with self.subTest(orden):
                 self.assertEqual(self.bash(orden, cwd=str(libre)), (None, ""))
 
+    def test_la_api_va_al_repo_de_la_variable_y_no_al_de_la_carpeta(self):
+        """`gh` pone en `{owner}` y `{repo}` los de `GH_REPO`; el servidor no lo toma de ahí (visto en 2.103.3)."""
+        libre = self.raiz / "libre"
+        libre.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=libre, check=True)
+        fusiona = "gh api -X PUT repos/{owner}/{repo}/pulls/7/merge"
+        for orden, dicho in (
+            (f"GH_REPO=yo/demo {fusiona}", "Puerta de fusión de yo/demo"), (f"export GH_REPO=yo/demo; {fusiona}", "Puerta de fusión de yo/demo"), (f"GH_REPO=https://github.com/Yo/Demo {fusiona}", "Puerta de fusión de yo/demo"),
+            ("GH_REPO=yo/demo gh api --method=PUT 'repos/:owner/:repo/pulls/7/merge'", "Puerta de fusión de yo/demo"), ("GH_REPO=yo/otro gh api -X PUT 'repos/{owner}/demo/pulls/7/merge'", "Puerta de fusión de yo/demo"),
+            ("GH_REPO=otra/demo gh api -X PUT 'repos/yo/{repo}/pulls/7/merge'", "Puerta de fusión de yo/demo"), (f"GH_REPO=ghe.empresa.test/yo/demo {fusiona}", "Puerta de fusión de yo/demo"),
+            (f"R=yo/demo; GH_REPO=$R {fusiona}", "Puerta de fusión de yo/demo"), (f"cd $N; GH_REPO=yo/demo {fusiona}", "Puerta de fusión de yo/demo"), ("GH_REPO=yo/demo gh api 'repos/{owner}/{repo}/merges' -f base=main", "Puerta de fusión de yo/demo"),
+            (f"GH_REPO=$R {fusiona}", "No se sabe a qué repo"), (f"cd {self.repo}; export GH_REPO=$R; {fusiona}", "No se sabe a qué repo"), (f"cd {self.repo}; {fusiona}", "Puerta de fusión de yo/demo"),
+        ):
+            with self.subTest(orden):
+                decision, motivo = self.bash(orden, cwd=str(libre))
+                self.assertEqual(decision, "deny")
+                self.assertTrue(motivo.startswith(dicho), motivo)
+        for orden in (
+            f"cd {self.repo}; GH_REPO=yo/otro {fusiona}", f"cd $N; GH_REPO=yo/otro {fusiona}", f"R=yo/otro; GH_REPO=$R {fusiona}", fusiona, f"GH_REPO=yo/demo; {fusiona}",
+            "GH_REPO=yo/demo gh api -X PUT repos/yo/otro/pulls/7/merge", "GH_REPO=yo/demo gh api 'repos/{owner}/{repo}/pulls/7'", "GH_REPO=$R gh api 'repos/{owner}/{repo}/issues' -f title=x",
+        ):
+            with self.subTest(orden):
+                self.assertEqual(self.bash(orden, cwd=str(libre)), (None, ""))
+
     def test_la_de_un_enterprise_es_la_suya(self):
         """Con otra igual en github.com: cada orden, con la de su servidor."""
         self.contesta([])

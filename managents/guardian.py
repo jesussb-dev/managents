@@ -1576,6 +1576,16 @@ def para_gh(repo):
     return "/".join(servidor_y_repo(repo))
 
 
+def _con_su_repo(ruta, repo):
+    """La ruta de `gh api` con lo que pone `gh` en `{owner}` y `{repo}`: lo de `GH_REPO`, aquí `repo`. Sin él, salen de la
+    carpeta y se dejan. El servidor no lo toma de ahí."""
+    suyo = "$/$" if repo.endswith(_SIN_SABER) else repo_de(repo)
+    if not suyo:
+        return ruta
+    dueno, nombre = suyo.split("/")[-2:]
+    return re.sub(r"\{owner\}|:owner\b", dueno, re.sub(r"\{repo\}|:repo\b", nombre, ruta))
+
+
 class RemotoDesconocido(Exception):
     """No se ha podido saber si el proyecto está en GitHub. No es lo mismo que no estar."""
 
@@ -2190,9 +2200,10 @@ class Guardian:
             repo = repo_de(dicho.removesuffix(_SIN_SABER), servidor) if dicho else None
             sin_saber = not repo and dicho.endswith(_SIN_SABER)
         else:
-            en_ruta = re.search(r"(?:^|https?://([^/:\s]+)\S*/|/)repos/([\w.-]+/[\w.-]+)", " ".join(palabras[1:]))
+            ruta = _con_su_repo(" ".join(palabras[1:]), puestas.get("GH_REPO") or "")
+            en_ruta = re.search(r"(?:^|https?://([^/:\s]+)\S*/|/)repos/([\w.-]+/[\w.-]+)", ruta)
             repo = _con_su_servidor(en_ruta[1] or servidor, en_ruta[2]) if en_ruta else None
-            sin_saber = bool(re.search(r"(?:^|/)repos/[^/\s]*(?:/[^/\s]*)?[$`]", " ".join(palabras[1:])))
+            sin_saber = bool(re.search(r"(?:^|/)repos/[^/\s]*(?:/[^/\s]*)?[$`]", ruta))
         if repo and "$" in repo:  # `https://$H/yo/demo/pull/7`
             repo, sin_saber = None, True
         if sin_saber or servidor.endswith(_SIN_SABER):

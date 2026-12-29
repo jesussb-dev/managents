@@ -110,12 +110,13 @@ Un guion nuevo, aparte de `gancho.py`, que es solo de apuntar y sale siempre con
   - En `gh api repos/{owner}/{repo}/…`, `gh` pone el dueño y el nombre de `GH_REPO`, pero no su servidor (visto en 2.103.3): se mira
     la puerta de ese repo, y la de la carpeta solo sin `GH_REPO`.
   - **La ruta de `gh api` puede no saberse**, entera o un trozo: por una variable, por `$(…)` o por `{branch}`, donde `gh` pone la rama en la
-    que se esté (visto en 2.103.3). Se rechaza escribir si con algún valor sería una fusión o la rama principal (`_VIAS`,
-    `_puede_ser_una_via`), y se pide la ruta escrita. Lo que se ve basta para descartar: pasan `issues/$N`, `git/refs/tags/$T` y
-    `heads/rama-$N`. A cambio, en un repo con puerta también se rechaza borrar una rama con `…/git/refs/heads/$B`. Leer pasa siempre.
+    que se esté (visto en 2.103.3). Se rechaza escribir si con algún valor sería una fusión, la rama principal o lo que la protege
+    (`_VIAS`, `_puede_ser_una_via`), y se pide la ruta escrita. Lo que se ve basta para descartar: pasan `issues/$N`,
+    `git/refs/tags/$T` y `heads/rama-$N`. A cambio, en un repo con puerta también se rechaza borrar una rama con
+    `…/git/refs/heads/$B`. Leer pasa siempre.
   - **Una mutación de `gh api graphql` no va al repo de la carpeta**, sino al del identificador que lleva, que no se entiende sin
     preguntar a GitHub. Solo `createCommitOnBranch` puede nombrarlo, y entonces se mira ese (`_repo_de_la_mutacion`). Con las demás
-    que fusionan o mueven ramas se rechaza si la carpeta tiene puerta o hay alguna puesta en el equipo.
+    que fusionan, mueven ramas o cambian su protección se rechaza si la carpeta tiene puerta o hay alguna puesta en el equipo.
   - Con `gh -R $R`, lo mismo si hay alguna puerta puesta en el equipo. También con `gh pr merge $N`, aunque lleve `-R`: si la variable
     trae la dirección de una PR, `gh` va a su repo y no mira ni la carpeta ni `-R` (visto en 2.103.3).
   - Se rechaza escribir o quitar, en una carpeta que no se sabe, algo que sería un control si fuera la suya.
@@ -233,8 +234,11 @@ cualquiera de los dos, siempre del commit que se fusiona:
   agente puede lanzarlo; no puede cambiar la lista ni el apunte.
 
 **Dónde se decide.** Al fusionar, B: exige `--match-head-commit` con el commit entero, y rechaza las otras vías
-conocidas (`gh api` y las herramientas MCP de GitHub). Al subir, un gancho `pre-push` en la configuración de git
-(`hook.managents-puerta`), junto al que tenga el proyecto. Estrenar la rama principal en un remoto vacío sí se puede.
+conocidas (`gh api` y las herramientas MCP de GitHub). Tampoco deja cambiar con `gh api` lo que GitHub tenga puesto para proteger la
+rama principal: su protección y lo que cuelga de ella (`_DE_LA_PROTECCION`), y las reglas del repo (`rulesets`), también para añadirlas
+o apretarlas y sin mirar a qué ramas afectan. Eso lo hace la persona; leerlo, y la protección de otra rama, pasan. Al
+subir, un gancho `pre-push` en la configuración de git (`hook.managents-puerta`), junto al que tenga el proyecto. Estrenar la rama
+principal en un remoto vacío sí se puede.
 
 **De qué repo es.** Va por `dueño/repo`, con su servidor delante si no es github.com: en dos servidores puede haber uno igual. Si la
 orden no dice el servidor, o dice github.com, y ahí no hay puerta, vale la del repo de igual nombre en otro: sin servidor no se sabe a
@@ -242,9 +246,10 @@ cuál irá `gh`.
 
 **Sus excepciones:** `managents reglas permitir puerta-fusion` o `puerta-subida`.
 
-**Lo que no cubre:** la web y otros equipos; `git push --no-verify` desde la terminal de la persona (al agente se lo
-rechaza B); una fusión hecha a mano por la persona, que no pasa por B; y que la rama esté al día con la principal: las
-pruebas son del commit de la PR, no del resultado de fusionarlo. Tampoco vigila que un commit no cambie las propias
+**Lo que no cubre:** la web y otros equipos; la protección de un repo sin esta puerta, que es el caso de los que GitHub ya protege;
+cambiar cuál es la rama principal, su nombre o la visibilidad del repo; las reglas de una organización desde una carpeta sin puerta;
+`git push --no-verify` desde la terminal de la persona (al agente se lo rechaza B); una fusión hecha a mano por la
+persona, que no pasa por B; y que la rama esté al día con la principal: las pruebas son del commit de la PR, no del resultado de fusionarlo. Tampoco vigila que un commit no cambie las propias
 pruebas, igual que una CI cuyo flujo está en el repo.
 
 ## El panel

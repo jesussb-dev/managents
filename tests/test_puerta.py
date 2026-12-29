@@ -320,10 +320,66 @@ class AlFusionar(ConSkills):
 
     def test_la_api_con_muchas_variables_seguidas_no_tarda(self):
         """Con una expresión regular, doce eran unos 8 segundos, y cada una más lo multiplicaba."""
-        orden = "gh api -X PUT " + "".join(f"$V{i}" for i in range(12)) + "/zz"
+        muchas = "".join(f"$V{i}" for i in range(60))
         antes = time.monotonic()
-        self._pasan([orden], self._otra_carpeta())
+        self._pasan([f"gh api -X PUT {muchas}/zz", f"gh api -X DELETE repos/yo/demo/branches/{muchas}/zz"], self._otra_carpeta())
+        self._rechaza("No se sabe dónde escribe", [f"gh api -X DELETE repos/yo/demo/branches/{muchas}/protection/enforce_admins"], str(self.repo))
         self.assertLess(time.monotonic() - antes, 3)
+
+    def test_la_proteccion_de_la_principal_no_se_cambia_por_la_api(self):
+        """Quitarla o rebajarla abre lo mismo que exige la puerta. Rutas y métodos, de la descripción de la API REST de GitHub."""
+        de_la_rama = {
+            "": "PUT DELETE", "/enforce_admins": "POST DELETE", "/required_pull_request_reviews": "PATCH DELETE", "/required_signatures": "POST DELETE",
+            "/required_status_checks": "PATCH DELETE", "/required_status_checks/contexts": "POST PUT DELETE", "/restrictions": "DELETE",
+            "/restrictions/apps": "POST PUT DELETE", "/restrictions/teams": "POST PUT DELETE", "/restrictions/users": "POST PUT DELETE",
+        }
+        en = lambda rama: [f"gh api -X {metodo} repos/yo/demo/branches/{rama}/protection{resto}" for resto, metodos in de_la_rama.items() for metodo in metodos.split()]  # noqa: E731
+        reglas_nuevas = ("gh api -X DELETE repos/yo/demo/rulesets/12", "gh api -X PUT repos/yo/demo/rulesets/12 -f enforcement=disabled", "gh api -X DELETE repos/yo/demo/rulesets/$ID", "gh api repos/yo/demo/rulesets --input reglas.json")
+        libre, aqui = self._otra_carpeta(), str(self.repo)
+        for orden in (*en("main"), *reglas_nuevas):
+            with self.subTest(orden):
+                decision, motivo = self.bash(orden, cwd=libre)
+                self.assertEqual(decision, "deny")
+                self.assertIn("Puerta de fusión de yo/demo: la protección de «main» y las reglas del repo", motivo)
+        self._rechaza("Puerta de fusión de yo/demo: la protección", (
+            "gh api --method=delete 'repos/{owner}/{repo}/branches/main/protection'", "gh api -XPUT /repos/Yo/Demo/branches/main/protection --input p.json", "gh api repos/yo/demo/branches/main/protection/enforce_admins -f x=1",
+            "gh api -X DELETE https://api.github.com/repos/yo/demo/branches/main/protection?x=1", "gh api -X DELETE repos/yo/demo/branches/m%61in/protection", "gh api -X $M repos/yo/demo/branches/main/protection",
+        ), aqui)
+        self._rechaza("No se sabe dónde escribe", [
+            *en("$B"), "gh api -X DELETE 'repos/{owner}/{repo}/branches/{branch}/protection'", "gh api -X DELETE repos/yo/demo/branches/ma$B/protection", "gh api -X DELETE repos/yo/demo/branches/m%61$B/protection", "gh api -X DELETE repos/yo/demo/branches/main/$QUE", "gh api -X DELETE repos/yo/demo/branches/$B/$QUE/enforce_admins",
+            "gh api -X DELETE repos/yo/demo/branches/$RESTO", "gh api -X DELETE repos/yo/demo/$QUE/1234", "gh api repos/yo/demo/rule$QUE --input reglas.json",
+        ], aqui)
+        self._rechaza("No se sabe a qué repo va", ["gh api -X DELETE repos/$R/branches/main/protection", "gh api -X DELETE repos/yo/$R/rulesets/12"], libre)
+        self._rechaza("No se sabe dónde escribe", ["gh api -X DELETE $BASE/branches/main/protection", "gh api -X DELETE $BASE/rulesets/12"], libre)
+        self._pasan([
+            *en("rama"), *en("main-vieja"), *en("vieja/main"), *en("rama-$N"), *(orden.replace("yo/demo", "yo/otro") for orden in (*en("main"), *en("$B"), *reglas_nuevas)),
+            *(f"gh api repos/yo/demo/branches/{rama}/protection{resto}" for rama in ("main", "$B", "{branch}") for resto in de_la_rama), "gh api -X GET repos/yo/demo/branches/main/protection -f x=1",
+            "gh api repos/yo/demo/rulesets", "gh api repos/yo/demo/rulesets/12", "gh api repos/yo/demo/rulesets/$ID/history", "gh api repos/yo/demo/rules/branches/main",
+            "gh api -X DELETE repos/yo/demo/git/refs/heads/rulesets", "gh api -X DELETE repos/yo/demo/labels/rulesets", "gh api -X DELETE repos/yo/demo/issues/$QUE/1234",
+            "gh api -X POST repos/yo/demo/actions/runs/7/deployment_protection_rule -f state=approved", "gh api -X POST repos/yo/demo/branches/$B/rename -f new_name=x",
+        ], aqui)
+        self.puerta.guardar(principal="version/1")
+        self._rechaza("Puerta de fusión de yo/demo: la protección de «version/1»", [*en("version%2F1"), *en("version/1")], aqui)
+        self._rechaza("No se sabe dónde escribe", en("version%2F$N"), aqui)
+        self._pasan(en("main"), aqui)
+        self.puerta.fichero.unlink()  # sin ninguna puerta en el equipo, da igual de qué repo sea
+        self._pasan([*en("main"), *en("$B"), *reglas_nuevas, "gh api -X DELETE repos/$R/branches/main/protection"], libre)
+
+    def test_la_proteccion_tampoco_se_cambia_con_una_mutacion(self):
+        libre, aqui = self._otra_carpeta(), str(self.repo)
+        una = lambda cual: f"gh api graphql -f query='mutation{{{cual}(input:{{id:\"X_x\"}}){{clientMutationId}}}}'"  # noqa: E731
+        mutaciones = [una(que + cual) for que in ("create", "update", "delete") for cual in ("BranchProtectionRule", "RepositoryRuleset")]
+        self._rechaza("No se sabe a qué repo va", mutaciones, libre)
+        self._rechaza("Puerta de fusión de yo/demo: la protección de «main» y las reglas del repo", mutaciones, aqui)
+        self._rechaza("No se sabe a qué repo va", [  # el repo que nombra es el de la otra mutación
+            "gh api graphql -f query='mutation{a:createCommitOnBranch(input:{branch:{repositoryNameWithOwner:\"yo/otro\"}}){clientMutationId} b:deleteBranchProtectionRule(input:{branchProtectionRuleId:\"X_x\"}){clientMutationId}}'",
+        ], libre)
+        self._rechaza("Puerta de fusión de yo/demo: se fusiona", ["gh api graphql -f query='mutation{a:deleteBranchProtectionRule(input:{}){clientMutationId} b:mergePullRequest(input:{}){clientMutationId}}'"], aqui)
+        self._pasan([
+            "gh api graphql -f query='{repository(owner:\"yo\",name:\"demo\"){branchProtectionRules(first:9){nodes{pattern}} rulesets(first:9){nodes{name}}}}'", una("updateRepositoryCustomProperty"),
+        ], aqui)
+        self.puerta.fichero.unlink()
+        self._pasan(mutaciones, libre)
 
     def test_la_api_con_la_rama_en_la_que_se_este(self):
         """`gh` pone en `{branch}` y `:branch` la rama de la carpeta (visto en 2.103.3)."""

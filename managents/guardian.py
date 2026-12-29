@@ -49,6 +49,7 @@ MENSAJES = {
         "fusion_ci": "En GitHub, el flujo «{flujo}»: {estado}.",
         "fusion_local": "Aquí faltan {faltan} de {total} órdenes de prueba. Con ese commit puesto y sin cambios: managents reglas probar",
         "fusion_otra_via": "se fusiona y se sube con una PR y «gh pr merge», que es donde se miran las pruebas.",
+        "fusion_proteccion": "la protección de «{principal}» y las reglas del repo (rulesets) las cambia la persona, desde su terminal o en la web de GitHub, no el agente.",
         "ci_nada": "no ha corrido sobre ese commit",
         "ci_mal": "sin acabar o en rojo ({cuales})",
         "ci_saltada": "no ha llegado a probar nada",
@@ -57,7 +58,7 @@ MENSAJES = {
         "averia": "El guardián de ManAgents ha fallado y, por seguridad, rechaza la acción: {error}",
         "carpeta": "No se sabe en qué carpeta actúa «{orden}»: depende de una variable o de otra orden, o esa carpeta aún no existe. Repítela sola y con la ruta entera: «cd /ruta/entera && …» o «git -C /ruta/entera …».",
         "repo": "No se sabe a qué repo va «{orden}». Repítela con el repo escrito y la PR por su número: «gh -R dueño/repo …».",
-        "ruta": "No se sabe dónde escribe «{orden}»: la ruta de la API depende de una variable, de otra orden o de la rama en la que estés, y puede ser una fusión o la rama principal. Repítela con la ruta entera escrita, también la rama: «gh api … repos/dueño/repo/…».",
+        "ruta": "No se sabe dónde escribe «{orden}»: la ruta de la API depende de una variable, de otra orden o de la rama en la que estés, y puede ser una fusión, la rama principal o su protección. Repítela con la ruta entera escrita, también la rama: «gh api … repos/dueño/repo/…».",
         "mutacion": "No se sabe a qué repo va «{orden}»: esa mutación lo dice con un identificador, y puede ser uno con puerta de fusión. Fusiona con «gh pr merge N -R dueño/repo --match-head-commit …», y para lo demás usa la API con el repo escrito: «gh api … repos/dueño/repo/…».",
         "rota": "{ruta}: {error}",
     },
@@ -77,6 +78,7 @@ MENSAJES = {
         "fusion_ci": "On GitHub, the “{flujo}” workflow: {estado}.",
         "fusion_local": "Here, {faltan} of {total} test commands are missing. With that commit checked out and no changes: managents reglas probar",
         "fusion_otra_via": "merging and uploading go through a PR and “gh pr merge”, which is where the tests are checked.",
+        "fusion_proteccion": "the protection of “{principal}” and the repo's rulesets are changed by the person, from their terminal or on GitHub's website, not by the agent.",
         "ci_nada": "it has not run on that commit",
         "ci_mal": "unfinished or failed ({cuales})",
         "ci_saltada": "it did not get to test anything",
@@ -85,7 +87,7 @@ MENSAJES = {
         "averia": "The ManAgents guardian failed and, to be safe, rejects the action: {error}",
         "carpeta": "It is not known which folder “{orden}” acts on: it depends on a variable or on another command, or that folder does not exist yet. Repeat it on its own and with the full path: “cd /full/path && …” or “git -C /full/path …”.",
         "repo": "It is not known which repo “{orden}” goes to. Repeat it with the repo written out and the PR by its number: “gh -R owner/repo …”.",
-        "ruta": "It is not known where “{orden}” writes: the API path depends on a variable, on another command or on the branch you are on, and it may be a merge or the main branch. Repeat it with the full path written out, the branch too: “gh api … repos/owner/repo/…”.",
+        "ruta": "It is not known where “{orden}” writes: the API path depends on a variable, on another command or on the branch you are on, and it may be a merge, the main branch or its protection. Repeat it with the full path written out, the branch too: “gh api … repos/owner/repo/…”.",
         "mutacion": "It is not known which repo “{orden}” goes to: that mutation names it with an identifier, and it may be one with a merge gate. Merge with “gh pr merge N -R owner/repo --match-head-commit …”, and for anything else use the API with the repo written out: “gh api … repos/owner/repo/…”.",
         "rota": "{ruta}: {error}",
     },
@@ -1564,11 +1566,20 @@ _CON_VALOR = {
     "-X", "--method", "-f", "--raw-field", "--field", "-H", "--header", "--input", "-q", "--jq", "--template", "--cache", "--hostname", "-p", "--preview",
 }
 _SIN_SABER = "\0"  # detrás de una palabra de `gh` de la que no se sabe lo que vale
-_MUTACIONES = re.compile(r"mergePullRequest|mergeBranch|enablePullRequestAutoMerge|createCommitOnBranch|updateRefs?\b")
+_MUTACIONES = re.compile(r"mergePullRequest|mergeBranch|enablePullRequestAutoMerge|createCommitOnBranch|updateRefs?\b|(?:create|update|delete)(BranchProtectionRule|RepositoryRuleset)\b")
 # Un trozo de la ruta de `gh api` que pone una variable u otra orden. Si no se ve dónde acaba, llega hasta el final.
 _HUECO = re.compile(r"\$\((?:[^()]|\([^()]*\))*\)|\$\(.*|`[^`]*`?|\$(?:\{[^}]*\}|\w+|[^\w/?])?", re.S)
-# Lo que fusiona o mueve la rama principal por la API: con qué métodos, y un ejemplo de su ruta dentro del repo.
-_VIAS = (("PUT", "pulls/7/merge"), ("POST", "merges"), ("POST", "merge-upstream"), ("PUT DELETE", "contents/x"), ("PATCH DELETE", "git/refs/heads/{}"))
+# Lo que cuelga de la protección de una rama en la API de GitHub, y con qué métodos se cambia. Leerla es siempre GET.
+_DE_LA_PROTECCION = (
+    ("PUT DELETE", ""), ("POST DELETE", "/enforce_admins"), ("PATCH DELETE", "/required_pull_request_reviews"), ("POST DELETE", "/required_signatures"),
+    ("PATCH DELETE", "/required_status_checks"), ("POST PUT DELETE", "/required_status_checks/contexts"), ("DELETE", "/restrictions"),
+    *(("POST PUT DELETE", f"/restrictions/{quienes}") for quienes in ("apps", "teams", "users")),
+)
+# Lo que por la API fusiona, mueve la rama principal o cambia lo que la protege: con qué métodos, y un ejemplo de su ruta dentro del repo.
+_VIAS = (
+    ("PUT", "pulls/7/merge"), ("POST", "merges"), ("POST", "merge-upstream"), ("PUT DELETE", "contents/x"), ("PATCH DELETE", "git/refs/heads/{principal}"),
+    ("POST", "rulesets"), ("PUT DELETE", "rulesets/{numero}"), *((metodos, f"branches/{{principal}}/protection{resto}") for metodos, resto in _DE_LA_PROTECCION),
+)
 _DE_GITHUB = re.compile(r"(?i)^mcp__.*github.*__(merge_pull_request|enable_pr_auto_merge|push_files|create_or_update_file|delete_file)$")
 
 
@@ -1664,7 +1675,9 @@ def _puede_ser_una_via(ruta, metodo, principal):
     if _SIN_SABER not in ruta:
         return False
     trozos = re.sub(r"\bpulls/\d+", "pulls/7", ruta).split(_SIN_SABER)
-    return any((metodo in suyos.split() or "$" in metodo) and _encaja(trozos, f"repos/yo/x/{via.format(principal)}") for suyos, via in _VIAS)
+    numero = re.search(r"/(\d+)$", ruta)  # `$COSA/12`: el que se ve, que `_encaja` compara el final
+    ejemplos = [(suyos.split(), via.format(principal=principal, numero=numero[1] if numero else 7)) for suyos, via in _VIAS]
+    return any((metodo in suyos or "$" in metodo) and _encaja(trozos, f"repos/yo/x/{ejemplo}") for suyos, ejemplo in ejemplos)
 
 
 def _repo_de_la_mutacion(texto):
@@ -2329,7 +2342,8 @@ class Guardian:
                 raise SinSaber("carpeta")
             motivo = self._no_se_fusiona(puerta, palabras[2:3], opciones, orden, carpeta)
             return motivo and f"{self._di('fusion', repo=puerta.repo, motivo=motivo)}\n{self._di('excepcion', id='puerta-fusion')}"
-        return self._otra_via(puerta)[1] if self._escribe_en_la_principal(palabras, opciones, orden, puerta.principal) else None
+        motivo = self._escribe_en_la_principal(palabras, opciones, orden, puerta.principal)
+        return motivo and self._otra_via(puerta, motivo)[1]
 
     def _no_se_fusiona(self, puerta, pr, opciones, orden, carpeta):
         """Por qué no se puede fusionar esa PR, o None si las pruebas de su commit constan en verde."""
@@ -2359,23 +2373,35 @@ class Guardian:
 
     @staticmethod
     def _escribe_en_la_principal(palabras, opciones, orden, principal=None):
-        """Si una llamada a la API fusiona o mueve la rama principal sin pasar por `gh pr merge`. Sin saber cuál es, cualquiera.
+        """La clave de por qué no puede ir una llamada a la API: fusiona o mueve la rama principal sin pasar por `gh pr merge`, o
+        cambia lo que la protege. None si no hace nada de eso. Sin saber cuál es la principal, cualquiera.
         `SinSaber` si depende de un trozo de la ruta que no se sabe."""
         if palabras[1:2] == ["graphql"]:
-            return bool(_MUTACIONES.search(orden.texto))
+            mutaciones = _MUTACIONES.findall(orden.texto)  # de cada una, lo que cambia de la protección, o vacío
+            if not mutaciones:
+                return None
+            return "fusion_proteccion" if all(mutaciones) else "fusion_otra_via"
         metodo = (opciones.get("-X") or opciones.get("--method") or "").upper()
         con_datos = {"-f", "-F", "--field", "--raw-field", "--input"} & set(opciones)
         if metodo == "GET" or not metodo and not con_datos:
-            return False
+            return None
         ruta, escrita = "".join(palabras[1:2]), re.escape(principal) if principal else ".+"
         if re.search(rf"/pulls/[^/]*/merge$|/merges$|/git/refs/heads/{escrita}$|/contents/|/merge-upstream$", ruta.removesuffix(_SIN_SABER).split("?")[0]):
-            return True
-        if _puede_ser_una_via(_con_huecos(palabras[1:]), metodo or "POST", principal or "main"):
-            raise SinSaber("ruta")
-        return False
+            return "fusion_otra_via"
+        ruta = _con_huecos(palabras[1:])
+        if "%" in ruta:  # `branches/version%2F1/protection`: una rama con barra se escribe así
+            from urllib.parse import unquote  # aquí, porque tarda en cargar y el guardián arranca con cada orden
 
-    def _otra_via(self, puerta):
-        return "deny", self._di("fusion", repo=puerta.repo, motivo=self._di("fusion_otra_via"))
+            ruta = unquote(ruta)
+        # De unas reglas no se ve a qué ramas afectan. Y solo colgando del repo: `heads/rulesets` es una rama.
+        if re.match(rf"(?:[^/]*/){{1,3}}(?:branches/{escrita}/protection(?:/|$)|rulesets(?:/[^/]*)?$)", ruta):
+            return "fusion_proteccion"
+        if _puede_ser_una_via(ruta, metodo or "POST", principal or "main"):
+            raise SinSaber("ruta")
+        return None
+
+    def _otra_via(self, puerta, motivo="fusion_otra_via"):
+        return "deny", self._di("fusion", repo=puerta.repo, motivo=self._di(motivo, principal=puerta.principal))
 
     def _mirar_herramienta_de_github(self, entrada, herramienta):
         """Un servidor MCP de GitHub fusiona y sube sin pasar por la terminal."""

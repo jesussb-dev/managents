@@ -207,6 +207,14 @@ node herramientas/navegador/cambio-de-proyecto.mjs $T        # captura en $T
 node herramientas/navegador/cambio-de-proyecto.mjs $T tareas # solo las tareas
 ```
 
+Los demás botones del anterior (servicios, agentes, sesiones, registros e informes), pulsados mientras llega el elegido, van
+en otro guion: falla si una orden sale para otro proyecto o si lo que contesta el servidor se pinta en el que no es. Con la
+demostración y cualquier Chrome; los servicios, los agentes y las respuestas los pone él, así que no arranca ni borra nada:
+
+```bash
+node herramientas/navegador/botones-del-anterior.mjs $T
+```
+
 ## Las tarjetas de cifras
 
 Igual, en cualquiera de los dos idiomas (en inglés las palabras son más largas). Recorre todos los proyectos a

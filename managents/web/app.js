@@ -26,6 +26,9 @@ const estado = {
   cuotas: [], costes: {}, // la cuota de cada herramienta y el coste acumulado por proyecto (libro)
   borrando: null, borrandoAgente: null, // la conversación o el agente que pide confirmar su borrado
 };
+// Mientras se lee el elegido sigue a la vista el de antes. De este son los botones, los servicios y los agentes de `estado`:
+// lo que se pulsa va a él, y lo que contesta el servidor solo se pinta si lo pidió él.
+const proyectoALaVista = () => estado.detalle?.nombre ?? null;
 
 const barraProyectos = document.getElementById('proyectos');
 const principal = document.getElementById('principal');
@@ -576,7 +579,7 @@ function botonDeBorrar(sesion, abiertas) {
 }
 
 async function borrarSesion(sesion) {
-  const proyecto = estado.elegido;
+  const proyecto = proyectoALaVista();
   try {
     await api('/api/borrar', { proyecto, sesion: sesion.id });
     avisar(t('Conversación borrada. Su coste sigue en el libro.'));
@@ -584,8 +587,9 @@ async function borrarSesion(sesion) {
   } catch (error) {
     fallo(error);
   } finally {
-    estado.borrando = null;
+    if (estado.borrando === sesion.id) estado.borrando = null; // puede ser ya la de otro proyecto
     if (estado.elegido === proyecto) await cargar().catch(fallo);
+    else if (proyectoALaVista() === proyecto) pintarSesiones();
   }
 }
 
@@ -743,7 +747,7 @@ function contenedores(servicio) {
 }
 
 function filaDeServicio(servicio) {
-  const ocupado = estado.ocupados.has(`${estado.elegido}/${servicio.id}`);
+  const ocupado = estado.ocupados.has(`${proyectoALaVista()}/${servicio.id}`);
   // Mientras la orden está en camino (levantar contenedores puede tardar), se dice.
   const aspecto = ocupado
     ? { ...ESTADOS.arrancando, nombre: t('Enviando la orden…') }
@@ -780,7 +784,7 @@ function filaDeServicio(servicio) {
             pie: servicio.tipo === 'compose'
               ? t('Las últimas líneas de cada contenedor. Se actualiza solo.')
               : t('Las últimas líneas de su diario en systemd. Se actualiza solo.'),
-            url: `/api/registro?nombre=${encodeURIComponent(estado.elegido)}&servicio=${encodeURIComponent(servicio.id)}`,
+            url: `/api/registro?nombre=${encodeURIComponent(proyectoALaVista())}&servicio=${encodeURIComponent(servicio.id)}`,
           }),
         },
       }, icono(DOCUMENTO, 13), t('Registro'))));
@@ -858,20 +862,20 @@ async function vigilar() {
 }
 
 async function accionar(servicio, accion) {
-  const proyecto = estado.elegido;
+  const proyecto = proyectoALaVista();
   const clave = `${proyecto}/${servicio.id}`;
   estado.ocupados.add(clave);
   pintarServicios();
   try {
     const datos = await api('/api/servicio', { proyecto, servicio: servicio.id, accion });
-    if (estado.elegido === proyecto) estado.servicios = datos.servicios;
+    if (proyectoALaVista() === proyecto) estado.servicios = datos.servicios;
     if (datos.pendiente) avisar(t('«{servicio}» tarda: la orden sigue en segundo plano.', { servicio: servicio.nombre }));
     else avisar(accion === 'arrancar' ? t('«{servicio}» está arrancando.', { servicio: servicio.nombre }) : t('«{servicio}» se está parando.', { servicio: servicio.nombre }));
   } catch (error) {
     fallo(error);
   } finally {
     estado.ocupados.delete(clave);
-    if (estado.elegido === proyecto) pintarServicios();
+    if (proyectoALaVista() === proyecto) pintarServicios();
     vigilar();
   }
 }
@@ -1063,7 +1067,7 @@ function botonesDeAdjuntar(agente, ocupado) {
 
 function filaDeAgente(agente) {
   const aspecto = TRABAJOS[agente.estado] || TRABAJOS.desconocido;
-  const ocupado = estado.ocupados.has(`${estado.elegido}/agente/${agente.id}`);
+  const ocupado = estado.ocupados.has(`${proyectoALaVista()}/agente/${agente.id}`);
   // Todos los botones del mismo ancho, de dos en dos: primero la sesión (adjuntarla, su registro,
   // pararla) y después su informe (abrirlo, conservarlo). La papelera va aparte, en la esquina.
   const ANCHO = `${BOTON} justify-center`;
@@ -1080,7 +1084,7 @@ function filaDeAgente(agente) {
         click: () => abrirRegistro({
           titulo: agente.tarea || t('Sesión en segundo plano'),
           pie: t('Lo que se le encargó, lo que ha ido diciendo y las herramientas que ha usado. Se actualiza solo.'),
-          url: `/api/agente?nombre=${encodeURIComponent(estado.elegido)}&id=${agente.id}`,
+          url: `/api/agente?nombre=${encodeURIComponent(proyectoALaVista())}&id=${agente.id}`,
           agente: true,
         }),
       },
@@ -1091,7 +1095,7 @@ function filaDeAgente(agente) {
       title: t('Lo que mide ManAgents de su trabajo y lo que afirma el agente, con la marca de su prueba'),
       on: {
         click: () => abrirInforme(agente.tarea || t('Sesión en segundo plano'),
-          `/api/informe?nombre=${encodeURIComponent(estado.elegido)}&id=${agente.id}`),
+          `/api/informe?nombre=${encodeURIComponent(proyectoALaVista())}&id=${agente.id}`),
       },
     }, icono(HECHO, 13), t('Informe')),
     agente.auto && agente.estado !== 'trabajando' && (agente.conservado
@@ -1239,7 +1243,7 @@ function filaDeGuardado(guardado) {
 }
 
 function verGuardado(guardado) {
-  const url = `/api/informe?nombre=${encodeURIComponent(estado.elegido)}&fichero=${encodeURIComponent(guardado.fichero)}`;
+  const url = `/api/informe?nombre=${encodeURIComponent(proyectoALaVista())}&fichero=${encodeURIComponent(guardado.fichero)}`;
   abrirInforme(guardado.tarea, url, guardado);
 }
 
@@ -1368,30 +1372,30 @@ function ponerAgentes(datos) {
 // La persona da por bueno ese commit. Lo que tarda (la CI) lo lleva el servidor, que avisa al acabar.
 async function aprobarTrabajo({ proyecto, id }, commit) {
   const datos = await api('/api/agente', { proyecto, accion: 'fusionar', id, commit });
-  if (estado.elegido === proyecto) ponerAgentes({ agentes: datos.agentes, tope: estado.tope });
+  if (proyectoALaVista() === proyecto) ponerAgentes({ agentes: datos.agentes, tope: estado.tope });
   avisar(t('Aprobado. Te aviso cuando se fusione, o si no se puede.'));
 }
 
 async function reintentarFusion(agente) {
-  const proyecto = estado.elegido;
+  const proyecto = proyectoALaVista();
   const clave = `${proyecto}/agente/${agente.id}`;
   if (estado.ocupados.has(clave)) return;
   estado.ocupados.add(clave);
   pintarAgentes();
   await aprobarTrabajo({ proyecto, id: agente.id }, agente.fusion.commit).catch(fallo);
   estado.ocupados.delete(clave);
-  if (estado.elegido === proyecto) pintarAgentes();
+  if (proyectoALaVista() === proyecto) pintarAgentes();
   vigilar();
 }
 
 async function accionarAgente(agente, accion) {
-  const proyecto = estado.elegido;
+  const proyecto = proyectoALaVista();
   const clave = `${proyecto}/agente/${agente.id}`;
   estado.ocupados.add(clave);
   pintarAgentes();
   try {
     const datos = await api('/api/agente', { proyecto, accion, id: agente.id });
-    if (estado.elegido === proyecto) ponerAgentes({ agentes: datos.agentes, tope: estado.tope });
+    if (proyectoALaVista() === proyecto) ponerAgentes({ agentes: datos.agentes, tope: estado.tope });
     avisar({
       parar: t('Sesión parada. Su conversación y su rama se conservan.'),
       conservar: t('Informe y registro conservados en {conservado}.', { conservado: datos.conservado }),
@@ -1404,7 +1408,7 @@ async function accionarAgente(agente, accion) {
     fallo(error);
   } finally {
     estado.ocupados.delete(clave);
-    if (estado.elegido === proyecto) pintarAgentes();
+    if (proyectoALaVista() === proyecto) pintarAgentes();
     vigilar();
   }
 }
@@ -1466,7 +1470,7 @@ function botonDeAgente(tarea) {
     const conQue = deOtraHerramienta(modelo) ? `${nombreDeHerramienta(modelo.herramienta)} (${modelo.nombre})` : modelo.id ? modelo.nombre : '';
     try {
       const datos = await api('/api/agente', cuerpo);
-      if (estado.elegido === proyecto) {
+      if (proyectoALaVista() === proyecto) {
         if (datos.agentes) ponerAgentes({ agentes: datos.agentes, tope: datos.tope });
         else estado.lanzadoSinVer = true; // hasta que se sepa cómo va, no se ofrece otro
       }
@@ -1918,7 +1922,7 @@ function pintarCarga(cargando) {
 async function abrirDentro(boton, ruta, extra = {}) {
   boton.disabled = true;
   const espera = ++esperaDeCarga;
-  const cuerpo = { proyecto: estado.elegido, ...extra }; // el proyecto del clic, aunque se elija otro mientras carga
+  const cuerpo = { proyecto: proyectoALaVista(), ...extra }; // el proyecto del clic, aunque se elija otro mientras carga
   try {
     let datos = await api(ruta, cuerpo);
     while (datos.cargando && espera === esperaDeCarga) {
@@ -1972,6 +1976,15 @@ async function cargar() {
     // Tampoco se pinta una carga más vieja que la que ya se ve.
     if (estado.elegido !== elegido || turno < turnoPintado) return;
     turnoPintado = turno;
+    // Aquí deja de verse el de antes: con él se van sus servicios, sus agentes y la ventana de sus registros e informes.
+    if (proyectoALaVista() !== detalle.nombre) {
+      estado.servicios = null;
+      estado.agentes = null;
+      estado.agentesSinContestar = null;
+      estado.lanzadoSinVer = false;
+      estado.anteriores = false;
+      if (dialogo.open) dialogo.close();
+    }
     estado.detalle = detalle;
     estado.costes = costes.proyectos;
     // La elegida puede haber dejado paso a otra con un `/clear`: se sigue en su hilo.
@@ -2080,12 +2093,6 @@ async function elegir(nombre) {
   if (nombre === estado.elegido) return;
   estado.elegido = nombre;
   estado.sesion = null;
-  estado.servicios = null;
-  estado.agentes = null;
-  estado.agentesSinContestar = null;
-  estado.lanzadoSinVer = false;
-  estado.anteriores = false;
-  if (dialogo.open) dialogo.close();
   guardado('managents-proyecto', nombre);
   if (escena) escena.despedir();
   try {
@@ -2107,7 +2114,7 @@ async function elegir(nombre) {
 async function lanzar(boton, ruta, extra, hecho) {
   boton.disabled = true;
   try {
-    await api(ruta, { proyecto: estado.elegido, ...extra });
+    await api(ruta, { proyecto: proyectoALaVista(), ...extra });
     avisar(hecho);
   } catch (error) {
     fallo(error);
@@ -2260,10 +2267,10 @@ const nombrarSesion = (datos) => pedirNombre(datos.titulo, async (nombre) => {
 });
 
 function nombrarAgente(agente) {
-  const proyecto = estado.elegido;
+  const proyecto = proyectoALaVista();
   pedirNombre(agente.nombre || agente.tarea, async (nombre) => {
     const datos = await api('/api/agente', { proyecto, accion: 'nombrar', id: agente.id, nombre });
-    if (estado.elegido === proyecto) ponerAgentes({ agentes: datos.agentes, tope: estado.tope });
+    if (proyectoALaVista() === proyecto) ponerAgentes({ agentes: datos.agentes, tope: estado.tope });
   });
 }
 
@@ -2612,7 +2619,7 @@ else {
     alQuedarVacio: () => { if (estado.modo === 'sesion') cambiarModo('cabina'); },
     alPerderLlave: () => fallo(new SinLlave()),
     alVolver: () => cambiarModo('cabina'),
-    nueva: (boton) => abrirDentro(boton, '/api/sesion'),
+    nueva: (boton) => abrirDentro(boton, '/api/sesion', { proyecto: estado.elegido }), // el «+» es siempre del elegido
     nombrar: nombrarSesion,
     tareas: { nodo: tareasDeSesion },
     alVerTareas: () => cargar().catch(fallo),

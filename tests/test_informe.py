@@ -696,6 +696,14 @@ class Componer(unittest.TestCase):
         otro = self.datos(bitacora=str(bitacora), guardado="2026-12-20-1100-auto-x.md")
         self.assertIn("Bitácora: ninguna entrada apunta a este informe.", informe.componer(otro))
         self.assertIn("Bitácora: no consta que la escribiera.", informe.componer(self.datos(transcripcion=None)))
+        bitacora.unlink()
+        self.assertIn("Bitácora: ninguna entrada apunta a este informe.", informe.componer(datos))
+        bitacora.mkdir()  # no se puede leer, tampoco si las pruebas las pasa root
+        for falta in ("", informe.ROTO):  # aunque lo demás no tenga arreglo, esto puede tenerlo: se rehace
+            datos.falta = falta
+            cabecera, cuerpo = boveda.leer_cabecera(informe.componer(datos))
+            self.assertIn(f"Bitácora: no se sabe si tiene una entrada que apunte a este informe. No se puede leer {bitacora}", cuerpo)
+            self.assertEqual(cabecera["falta"], informe.SIN_LEER)
 
     def test_de_un_trozo_se_ensena_la_orden_entera_que_lo_contenia(self):
         t = informe.de_claude_code(orden("a", "cd x && make test | tail -1", salida="todo bien"))

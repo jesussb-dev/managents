@@ -96,10 +96,10 @@ class OpenCode:
     def listar_agentes(self, proyecto):
         return self.encargado.listar(proyecto)
 
-    def lanzar_agente(self, proyecto, configuracion, tarea, modelo=None):
+    def lanzar_agente(self, proyecto, configuracion, tarea, modelo=None, **mas):
         if modelo is not None:
             raise FalloDeHerramienta(t("El agente de OpenCode usa el modelo que se detectó; no se elige otro."))
-        return self.encargado.lanzar(proyecto, configuracion, tarea, self.modelo)
+        return self.encargado.lanzar(proyecto, configuracion, tarea, self.modelo, **mas)
 
     def parar_agente(self, proyecto, identificador):
         return self.encargado.parar(proyecto, identificador)

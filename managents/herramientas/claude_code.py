@@ -60,8 +60,8 @@ class ClaudeCode:
     def listar_agentes(self, proyecto):
         return self.encargado.listar(proyecto)
 
-    def lanzar_agente(self, proyecto, configuracion, tarea, modelo=None):
-        return self.encargado.lanzar(proyecto, configuracion, tarea, modelo=modelo)
+    def lanzar_agente(self, proyecto, configuracion, tarea, modelo=None, **mas):
+        return self.encargado.lanzar(proyecto, configuracion, tarea, modelo=modelo, **mas)
 
     def parar_agente(self, proyecto, identificador):
         return self.encargado.parar(proyecto, identificador)

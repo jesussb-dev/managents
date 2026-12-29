@@ -197,12 +197,14 @@ node herramientas/navegador/leyenda.mjs $T 1366x768x16,400x850x24   # solo estos
 
 ## Pasar de un proyecto a otro
 
-Igual, con la demostración y un Chrome que use la gráfica. Retrasa, multiplica o corta las respuestas desde la página, y
-falla si se pinta un proyecto que no es el elegido, si el sistema de antes sigue girando, si los planetas tardan en salir
-o si no se pueden apuntar:
+Igual, con la demostración recién arrancada y un Chrome que use la gráfica. Retrasa, multiplica o corta las respuestas desde
+la página, y falla si se pinta un proyecto que no es el elegido, si el sistema de antes sigue girando, si los planetas tardan
+en salir o si no se pueden apuntar. También si marcar o archivar tareas, o lanzar un agente con una, justo antes o después de
+cambiar de proyecto toca o enseña las de otro. Con `tareas` solo mira esto último, y vale cualquier Chrome:
 
 ```bash
-node herramientas/navegador/cambio-de-proyecto.mjs $T # captura en $T
+node herramientas/navegador/cambio-de-proyecto.mjs $T        # captura en $T
+node herramientas/navegador/cambio-de-proyecto.mjs $T tareas # solo las tareas
 ```
 
 ## Las tarjetas de cifras

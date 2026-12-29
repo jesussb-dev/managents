@@ -1422,7 +1422,8 @@ function repasarBotonesDeAgente() {
 function botonDeAgente(tarea) {
   const caja = h('div', { clase: 'flex flex-wrap items-center gap-1.5', 'data-lanzador': tarea.rama });
   const foco = `agente-${tarea.linea}`;
-  const clave = `${estado.detalle.nombre}/tarea/${tarea.rama}`;
+  const proyecto = estado.detalle.nombre; // el de la tarea: el elegido puede ser ya otro, que aún se está leyendo
+  const clave = `${proyecto}/tarea/${tarea.rama}`;
   let reloj;
   let eligiendo = false;
 
@@ -1457,7 +1458,6 @@ function botonDeAgente(tarea) {
 
   const lanzar = async (modelo) => {
     if (estado.ocupados.has(clave)) return;
-    const proyecto = estado.elegido;
     estado.ocupados.add(clave);
     reposo(false);
     const cuerpo = { proyecto, accion: 'lanzar', linea: tarea.linea, texto: tarea.texto };
@@ -1566,7 +1566,7 @@ function vistaTareas(d) {
       h('ul', { clase: 'filas' }, tareas.map((tarea) => {
         const texto = sinEtiquetas(tarea.texto);
         const casilla = h('input', { clase: 'casilla', type: 'checkbox', checked: tarea.hecha, 'data-linea': tarea.linea });
-        casilla.addEventListener('change', () => marcar(tarea, casilla));
+        casilla.addEventListener('change', () => marcar(d, tarea, casilla));
         return h('li', { clase: 'tarea' },
           h('label', { clase: 'grid cursor-pointer grid-cols-[1.25rem_1.15rem_minmax(0,1fr)] items-start gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-niebla/6' },
             turno.has(tarea.linea) ? numero(turno.get(tarea.linea)) : h('span'),
@@ -1583,8 +1583,8 @@ function vistaTareas(d) {
               title: tarea.informe ? t('El informe conservado de su agente') : t('El informe que dejó el agente al acabar, aún sin conservar'),
               on: {
                 click: () => abrirInforme(texto.split(' → ')[0], tarea.informe
-                  ? `/api/informe?nombre=${encodeURIComponent(estado.elegido)}&fichero=${encodeURIComponent(tarea.informe)}`
-                  : `/api/informe?nombre=${encodeURIComponent(estado.elegido)}&id=${encodeURIComponent(tarea.borrador)}`),
+                  ? `/api/informe?nombre=${encodeURIComponent(d.nombre)}&fichero=${encodeURIComponent(tarea.informe)}`
+                  : `/api/informe?nombre=${encodeURIComponent(d.nombre)}&id=${encodeURIComponent(tarea.borrador)}`),
               },
             }, icono(HECHO, 13), t('Ver el informe'))));
       }))));
@@ -1597,7 +1597,7 @@ function vistaTareas(d) {
 // Archivar las hechas y volver a ver las ya archivadas, que si no desaparecerían del panel.
 function pieDeTareas(d, hechas) {
   return h('div', { clase: 'mt-5 flex flex-wrap items-center gap-2 px-2' },
-    hechas > 0 && h('button', { clase: `${BOTON} archivar`, type: 'button', on: { click: archivarHechas } },
+    hechas > 0 && h('button', { clase: `${BOTON} archivar`, type: 'button', on: { click: () => archivarHechas(d) } },
       icono(HECHO, 14), hechas === 1 ? t('Archivar la tarea hecha') : t('Archivar las {hechas} tareas hechas', { hechas })),
     d.archivadas > 0 && h('button', {
       clase: BOTON, type: 'button', 'data-foco': 'archivadas', title: t('Las tareas hechas que ya se archivaron, con su fecha'),
@@ -1940,7 +1940,13 @@ async function abrirDentro(boton, ruta, extra = {}) {
 
 // ---------- Acciones ----------
 
+let turnoDeCarga = 0; // la última carga pedida
+let turnoPintado = 0; // la última que se ha pintado
+let cargaEnCurso = 0; // la última pedida, mientras no acabe
+
 async function cargar() {
+  const turno = ++turnoDeCarga;
+  cargaEnCurso = turno;
   botonActualizar.firstElementChild.classList.add('animate-spin');
   try {
     const datos = await api('/api/proyectos');
@@ -1961,7 +1967,9 @@ async function cargar() {
     const detalle = await api(`/api/proyecto?nombre=${encodeURIComponent(elegido)}`);
     const costes = await api('/api/coste').catch((error) => { if (error instanceof SinLlave) throw error; return { proyectos: {} }; });
     // Mientras llegaba se ha pasado a otro proyecto: lo pinta su propia carga. Pintar este taparía el elegido.
-    if (estado.elegido !== elegido) return;
+    // Tampoco se pinta una carga más vieja que la que ya se ve.
+    if (estado.elegido !== elegido || turno < turnoPintado) return;
+    turnoPintado = turno;
     estado.detalle = detalle;
     estado.costes = costes.proyectos;
     // La elegida puede haber dejado paso a otra con un `/clear`: se sigue en su hilo.
@@ -1970,6 +1978,7 @@ async function cargar() {
     pintarTodo();
     vigilar();
   } finally {
+    if (cargaEnCurso === turno) cargaEnCurso = 0;
     botonActualizar.firstElementChild.classList.remove('animate-spin');
   }
 }
@@ -2105,28 +2114,32 @@ async function lanzar(boton, ruta, extra, hecho) {
   }
 }
 
-async function repintarTareas(tareas, lineaConFoco) {
-  estado.detalle.tareas = tareas;
-  pintarLateral(true);
-  pintarTareasDeSesion();
-  pintarIdentidad();
-  if (lineaConFoco != null) {
-    const donde = estado.modo === 'sesion' ? tareasDeSesion : lateral;
-    const casilla = donde.querySelector(`input[data-linea="${lineaConFoco}"]`);
-    if (casilla) casilla.focus();
+// `d` es el proyecto en el que se pulsó, y suyas son las tareas: cuando contesta el servidor puede verse otro.
+async function repintarTareas(d, tareas, foco) {
+  d.tareas = tareas;
+  if (estado.detalle === d) {
+    pintarLateral(true);
+    pintarTareasDeSesion();
+    pintarIdentidad();
+    (estado.modo === 'sesion' ? tareasDeSesion : lateral).querySelector(foco)?.focus();
+  }
+  // Se ha vuelto a leer entretanto, o se está leyendo: pudo ser antes de este cambio.
+  if (estado.elegido === d.nombre && (estado.detalle !== d || cargaEnCurso)) {
+    await cargar();
+    return;
   }
   const datos = await api('/api/proyectos');
   estado.proyectos = datos.proyectos;
   pintarBarra();
 }
 
-async function marcar(tarea, casilla) {
+async function marcar(d, tarea, casilla) {
   casilla.disabled = true;
   try {
     const datos = await api('/api/tarea', {
-      proyecto: estado.elegido, linea: tarea.linea, texto: tarea.texto, hecha: casilla.checked,
+      proyecto: d.nombre, linea: tarea.linea, texto: tarea.texto, hecha: casilla.checked,
     });
-    await repintarTareas(datos.tareas, tarea.linea);
+    await repintarTareas(d, datos.tareas, `input[data-linea="${tarea.linea}"]`);
   } catch (error) {
     fallo(error);
     if (!(error instanceof SinLlave)) cargar().catch(fallo);
@@ -2475,14 +2488,13 @@ async function activarReglas(nombre, boton) {
   ventanaReglas.querySelector('[data-foco="cerrar-reglas"]').focus();
 }
 
-async function archivarHechas() {
+async function archivarHechas(d) {
   try {
-    const datos = await api('/api/archivar', { proyecto: estado.elegido });
-    estado.detalle.archivadas = datos.archivadas;
-    await repintarTareas(datos.tareas);
-    // El botón pulsado ya no está: el foco pasa al que enseña dónde han ido.
-    (estado.modo === 'sesion' ? tareasDeSesion : lateral).querySelector('[data-foco="archivadas"]')?.focus();
+    const datos = await api('/api/archivar', { proyecto: d.nombre });
+    d.archivadas = datos.archivadas;
     avisar(datos.movidas === 1 ? t('Tarea archivada en Tareas-hechas.md.') : t('{movidas} tareas archivadas en Tareas-hechas.md.', { movidas: datos.movidas }));
+    // El botón pulsado ya no está: el foco pasa al que enseña dónde han ido.
+    await repintarTareas(d, datos.tareas, '[data-foco="archivadas"]');
   } catch (error) {
     fallo(error);
   }

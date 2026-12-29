@@ -21,6 +21,7 @@ const estado = {
   // Las herramientas que no contestan por sus agentes aunque otra sí: { herramienta, motivo, veces, sabido }. Con `sabido`
   // contestó antes, y en `agentes` siguen los suyos de entonces.
   herramientasSinContestar: [],
+  sinConfirmar: new Set(), // los agentes que se ha mandado conservar o borrar y ManAgents no ha contestado aún, o ya no contestará
   lanzadoSinVer: false, // se ha lanzado un agente y aún no se ha podido leer cómo queda la lista
   modelos: null, herramientaDe: {}, // la herramienta elegida para «Nueva sesión», por proyecto
   motivoDe: {}, // la herramienta que no se puede usar cuyo motivo se está enseñando, por proyecto
@@ -155,6 +156,7 @@ function leerLlave() {
 }
 
 class SinLlave extends Error {}
+class SinRespuesta extends Error {} // no contesta: si era una orden, puede haberla cumplido
 
 // Con `tope` (ms), lo que no llegue entero a tiempo cuenta como que ManAgents no responde. `corte` la deja antes.
 async function api(ruta, cuerpo, tope, corte) {
@@ -165,7 +167,7 @@ async function api(ruta, cuerpo, tope, corte) {
     opciones.body = JSON.stringify(cuerpo);
   }
   if (tope) opciones.signal = corte ? AbortSignal.any([AbortSignal.timeout(tope), corte]) : AbortSignal.timeout(tope);
-  const noResponde = () => new Error(t('ManAgents no responde. Comprueba que sigue en marcha en su terminal.'));
+  const noResponde = () => new SinRespuesta(t('ManAgents no responde. Comprueba que sigue en marcha en su terminal.'));
   let respuesta;
   try {
     respuesta = await fetch(ruta, opciones);
@@ -200,6 +202,12 @@ function fallo(error) {
       t('Cada vez que arranca, ManAgents crea una llave nueva y la pone en el enlace que imprime.'),
       h('span', {}, enTrozos('Ejecuta {orden} en una terminal y abre ese enlace.', { orden: h('code', {}, 'managents') })));
   } else avisar(error.message, true);
+}
+
+// Que no conteste a una orden no dice que no la haya cumplido: no se da por fallida.
+function falloDeOrden(error, nombre) {
+  if (!(error instanceof SinRespuesta)) return fallo(error);
+  avisar(t('ManAgents no ha contestado a la orden sobre «{nombre}», y puede haberla cumplido. Mira cómo está antes de repetirla. Si sigue sin contestar, comprueba que está en marcha en su terminal.', { nombre }), true);
 }
 
 // ---------- Formatos ----------
@@ -858,6 +866,12 @@ const FALLOS_SEGUIDOS = 3;
 // contesta es él. Por los agentes puede preguntar a varias herramientas y leer sus informes.
 const TOPE_DE_SERVICIOS = 20000;
 const TOPE_DE_AGENTES = 60000;
+// Y a una orden, más de lo que el servidor puede tardar en cumplirla. En arrancar o parar un servicio, 45 segundos: 8 para ver
+// cómo está, 8 para olvidar su fallo, 20 para la orden y 8 para ver cómo queda. En un agente son más pasos de 8 (listar,
+// pararlo, quitar su worktree, su informe) y puede hacer falta arrancar el servicio de Claude Code: lo mismo que la aplicación.
+const TOPE_DE_ORDEN_A_SERVICIO = 60000;
+const TOPE_DE_ORDEN_A_AGENTE = 180000;
+const TOPE_DE_NOTAS = 20000; // solo se leen ficheros
 const agentesPorSaber = () => estado.agentes === null || estado.lanzadoSinVer || estado.herramientasSinContestar.some((una) => !una.sabido);
 const vecesSinContestar = () => Math.max(estado.agentesSinContestar?.veces || 0, ...estado.herramientasSinContestar.map((una) => una.veces));
 
@@ -910,12 +924,12 @@ async function accionar(servicio, accion) {
   estado.ocupados.add(clave);
   pintarServicios();
   try {
-    const datos = await api('/api/servicio', { proyecto, servicio: servicio.id, accion });
+    const datos = await api('/api/servicio', { proyecto, servicio: servicio.id, accion }, TOPE_DE_ORDEN_A_SERVICIO);
     if (proyectoALaVista() === proyecto) estado.servicios = datos.servicios;
     if (datos.pendiente) avisar(t('«{servicio}» tarda: la orden sigue en segundo plano.', { servicio: servicio.nombre }));
     else avisar(accion === 'arrancar' ? t('«{servicio}» está arrancando.', { servicio: servicio.nombre }) : t('«{servicio}» se está parando.', { servicio: servicio.nombre }));
   } catch (error) {
-    fallo(error);
+    falloDeOrden(error, servicio.nombre);
   } finally {
     estado.ocupados.delete(clave);
     if (proyectoALaVista() === proyecto) pintarServicios();
@@ -925,9 +939,11 @@ async function accionar(servicio, accion) {
 
 // Lo que se lee en la ventana. La consulta de lo que hubiera antes se corta: su respuesta ya no vale, y colgada le quitaría
 // sitio a las demás, que el navegador solo deja unas pocas a la vez.
+let corteDeLaVentana = new AbortController();
 function ponerRegistro(registro) {
-  estado.registro?.corte.abort();
-  estado.registro = registro && { ...registro, corte: new AbortController(), leyendo: false, fallos: null };
+  corteDeLaVentana.abort();
+  corteDeLaVentana = new AbortController();
+  estado.registro = registro && { ...registro, corte: corteDeLaVentana, leyendo: false, fallos: null };
   faltaRegistro.hidden = true;
 }
 
@@ -1472,7 +1488,13 @@ function ponerAgentes(datos) {
   // Al fusionarse un trabajo se marca su tarea y se conserva su informe.
   const fusiono = (antes || []).some((previo) => fusionEnCurso(previo.fusion)
     && agentes.some((agente) => agente.id === previo.id && agente.fusion?.paso === 'fusionada'));
-  if (acabo || fusiono || sinSuInforme) cargar().catch(fallo);
+  // Se ha hecho lo que se mandó, aunque no haya llegado la respuesta.
+  const confirmados = [...estado.sinConfirmar].filter((id) => {
+    const [previo, ahora] = [antes, agentes].map((lista) => (lista || []).find((agente) => agente.id === id));
+    return !ahora || ahora.conservado !== previo?.conservado;
+  });
+  for (const id of confirmados) estado.sinConfirmar.delete(id);
+  if (acabo || fusiono || sinSuInforme || confirmados.length) cargar().catch(fallo);
 }
 
 // La persona da por bueno ese commit. Lo que tarda (la CI) lo lleva el servidor, que avisa al acabar.
@@ -1498,9 +1520,13 @@ async function accionarAgente(agente, accion) {
   const proyecto = proyectoALaVista();
   const clave = `${proyecto}/agente/${agente.id}`;
   estado.ocupados.add(clave);
+  // Conservar y borrar cambian los informes guardados y el informe que abre cada tarea: hay que volver a leer el proyecto.
+  const cambiaSusNotas = ['conservar', 'borrar'].includes(accion);
+  if (cambiaSusNotas) estado.sinConfirmar.add(agente.id);
   pintarAgentes();
   try {
-    const datos = await api('/api/agente', { proyecto, accion, id: agente.id });
+    const datos = await api('/api/agente', { proyecto, accion, id: agente.id }, TOPE_DE_ORDEN_A_AGENTE);
+    estado.sinConfirmar.delete(agente.id);
     if (proyectoALaVista() === proyecto) ponerAgentes({ agentes: datos.agentes, tope: estado.tope });
     avisar({
       parar: t('Sesión parada. Su conversación y su rama se conservan.'),
@@ -1508,10 +1534,10 @@ async function accionarAgente(agente, accion) {
       borrar: t('Agente borrado: su sesión, su worktree y su conversación.'),
       dejar: t('ManAgents deja de fusionarlo. Su rama y su PR, si la tiene, se quedan.'),
     }[accion]);
-    // Conservar y borrar cambian los informes guardados y el informe que abre cada tarea.
-    if (['conservar', 'borrar'].includes(accion) && estado.elegido === proyecto) cargar().catch(fallo);
+    if (cambiaSusNotas && estado.elegido === proyecto) cargar().catch(fallo);
   } catch (error) {
-    fallo(error);
+    falloDeOrden(error, agente.nombre || agente.tarea || t('Sin nombre'));
+    if (error instanceof SinRespuesta) turnosSinAgentes = TURNOS_SIN_AGENTES; // que se pregunte ya cómo está
   } finally {
     estado.ocupados.delete(clave);
     if (proyectoALaVista() === proyecto) pintarAgentes();
@@ -1718,24 +1744,25 @@ function pieDeTareas(d, hechas) {
 
 async function abrirArchivadas() {
   const { nombre } = estado.detalle;
-  const leyendo = h('p', { clase: 'text-sm text-tinta-3' }, t('Leyendo…'));
   ponerRegistro(null);
+  const { signal } = corteDeLaVentana; // se corta al cerrarla o al abrir otra cosa en ella
   tituloRegistro.textContent = t('Tareas archivadas');
   pieRegistro.textContent = t('Las de {proyecto}, en Tareas-hechas.md de su carpeta de la bóveda. Llegan con «Archivar» o con /bitacora.', { proyecto: nombre });
   navRegistro.hidden = true;
   textoRegistro.hidden = true;
   cuerpoInforme.hidden = false;
   delete cuerpoInforme.dataset.texto;
-  cuerpoInforme.replaceChildren(leyendo);
+  cuerpoInforme.replaceChildren(h('p', { clase: 'text-sm text-tinta-3' }, t('Leyendo…')));
   if (!dialogo.open) dialogo.showModal();
   let archivadas;
   try {
-    ({ archivadas } = await api(`/api/archivadas?nombre=${encodeURIComponent(nombre)}`));
+    ({ archivadas } = await api(`/api/archivadas?nombre=${encodeURIComponent(nombre)}`, undefined, TOPE_DE_NOTAS, signal));
   } catch (error) {
-    if (leyendo.isConnected) dialogo.close();
+    if (signal.aborted) return;
+    dialogo.close();
     throw error;
   }
-  if (!leyendo.isConnected) return; // la ventana ya enseña otra cosa
+  if (signal.aborted) return;
   const dias = new Map();
   for (const hecha of archivadas) {
     if (!dias.has(hecha.fecha)) dias.set(hecha.fecha, []);
@@ -2090,6 +2117,7 @@ async function cargar() {
       estado.serviciosSinContestar = null;
       estado.herramientasSinContestar = [];
       estado.lanzadoSinVer = false;
+      estado.sinConfirmar.clear();
       estado.anteriores = false;
       if (dialogo.open) dialogo.close();
     }

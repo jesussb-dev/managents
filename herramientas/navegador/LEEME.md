@@ -1,6 +1,7 @@
 # Comprobar la interfaz con un navegador sin ventana
 
-De la web solo tienen pruebas automáticas los textos y el registro de un servicio que no contesta (`tests/test_pagina.py`).
+De la web solo tienen pruebas automáticas los textos y lo que no contesta: el registro de un servicio, las órdenes a servicios y
+agentes y las tareas archivadas (`tests/test_pagina.py`).
 Estos guiones arrancan el ManAgents de verdad con una bóveda
 desechable sobre este repo, lo manejan con Chrome por el protocolo de depuración y dejan
 capturas. No tocan `~/Boveda` ni `~/.config/managents`.
@@ -225,6 +226,20 @@ con la ventana del registro de un servicio, que además no puede parar la vigila
 
 ```bash
 node herramientas/navegador/servicios-sin-respuesta.mjs $T   # capturas en $T
+```
+
+## Las órdenes que no contestan
+
+Con otro ManAgents, al que el guion deja colgado de verdad (`SIGSTOP`) y luego suelta: por eso hay que darle su pid, que no
+puede ser el del tuyo. Falla si los botones de un servicio o de un agente no vuelven, si el aviso da la orden por fallida, si
+«Tareas archivadas» se queda en «Leyendo…» o pisa lo que se abra después, o si al recuperarse no se ve lo que se cumplió. También
+repite las órdenes. Arranca y para una unidad de systemd que no hace nada (`managents-ManAgents-prueba-sin-respuesta`). Con
+`IDIOMA=en` en `lanzar.py`, en inglés. `$T/repo` es un repo de juguete; tarda unos dos minutos:
+
+```bash
+AGENTE_DE_MENTIRA=1 SERVICIO_DE_PRUEBA=1 RUTA_DEL_PROYECTO=$T/repo \
+  python3 herramientas/navegador/lanzar.py falso 8791 $T/datos-falso > $T/managents-falso.log 2>&1 & PID=$!
+node herramientas/navegador/ordenes-sin-respuesta.mjs $T $PID   # capturas en $T
 ```
 
 ## Las tarjetas de cifras

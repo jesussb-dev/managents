@@ -123,16 +123,38 @@ esperar(() => { console.error('la prueba no acaba'); process.exit(1); }, 20000);
 // Lo que contesta el registro de cada servicio: un texto, `COLGADO`, un `Error` o lo que devuelva una función.
 const COLGADO = Symbol('no contesta');
 const registros = {};
-const cuantas = { servicios: 0, registro: 0, aMedias: 0, aMediasALaVez: 0 };
+const cuantas = { servicios: 0, registro: 0, aMedias: 0, aMediasALaVez: 0, agentes: 0, proyecto: 0, ordenes: 0, archivadas: 0 };
+// Lo mismo para una orden o para las archivadas: `COLGADO`, un `Error`, los datos o una función. Y lo que hay en el servidor.
+let alPreguntarPorAgentes = ''; // el aviso que se veía en la última consulta
+const montaje = { orden: {}, archivadas: { archivadas: [] }, estado: 'en_marcha', agentes: [] };
+const segun = async (como, signal) => {
+  const dicho = typeof como === 'function' ? await como(signal) : como;
+  if (dicho === COLGADO) return colgada(signal);
+  return dicho instanceof Error ? contesta({ error: dicho.message }, 500) : contesta(dicho);
+};
 const contesta = (datos, status = 200) => new Response(JSON.stringify(datos), { status });
 const colgada = (signal) => new Promise((_, rechazar) => signal?.addEventListener('abort', () => rechazar(signal.reason)));
-const servicio = (de, id) => ({ id, nombre: `${id} de ${de}`, tipo: 'compose', puerto: null, contenedores: [], detalle: `vuelta ${cuantas.servicios}`, estado: 'en_marcha' });
+const servicio = (de, id) => ({ id, nombre: `${id} de ${de}`, tipo: 'compose', puerto: null, contenedores: [], detalle: `vuelta ${cuantas.servicios}`, estado: montaje.estado });
 
-globalThis.fetch = async (ruta, { signal } = {}) => {
+globalThis.fetch = async (ruta, { signal, body } = {}) => {
   const { pathname, searchParams } = new URL(ruta, 'http://localhost');
   const nombre = searchParams.get('nombre');
   if (pathname === '/api/proyectos') return contesta({ proyectos: ['Uno', 'Dos'].map((uno) => ({ nombre: uno, tiene_ficha: true, etiquetas: [] })), aviso_contexto: 150000, carpeta: '/' });
-  if (pathname === '/api/proyecto') return contesta({ nombre, ruta: `/${nombre}`, existe: false, tiene_ficha: true, estado: '', resumen: '', ficha: '', servicios: 2, tareas: [], sesiones: [], planetas: [], bitacora: [], informes: [], herramientas: [], aviso_sesiones: [], archivadas: 0 });
+  if (body) {
+    cuantas.ordenes += 1;
+    return segun(montaje.orden, signal);
+  }
+  if (pathname === '/api/archivadas') {
+    cuantas.archivadas += 1;
+    return segun(montaje.archivadas, signal);
+  }
+  if (pathname === '/api/agentes') {
+    cuantas.agentes += 1;
+    alPreguntarPorAgentes = aviso();
+    return contesta({ agentes: montaje.agentes, fallos: [], tope: 30, modelos: [] });
+  }
+  if (pathname === '/api/proyecto') cuantas.proyecto += 1;
+  if (pathname === '/api/proyecto') return contesta({ nombre, ruta: `/${nombre}`, existe: true, tiene_ficha: true, estado: '', resumen: '', ficha: '', servicios: 2, tareas: [], sesiones: [], planetas: [], bitacora: [], informes: [], herramientas: [], aviso_sesiones: [], archivadas: 1 });
   if (pathname === '/api/coste') return contesta({ proyectos: {} });
   if (pathname === '/api/servicios') {
     cuantas.servicios += 1;
@@ -156,11 +178,13 @@ globalThis.fetch = async (ruta, { signal } = {}) => {
 
 const ventana = () => document.body.hijos.find((uno) => uno.atributos['aria-labelledby'] === 'titulo-registro');
 const leido = () => (ventana().open ? ventana().visible : '');
+const elBoton = (foco) => document.body.querySelector(`[data-foco="${foco}"]`);
 const pulsar = (foco) => {
-  const boton = document.body.querySelector(`[data-foco="${foco}"]`);
-  assert.ok(boton, `no está el botón «${foco}»`);
-  boton.click();
+  assert.ok(elBoton(foco), `no está el botón «${foco}»`);
+  elBoton(foco).click();
 };
+const desactivado = (foco) => 'disabled' in elBoton(foco).atributos;
+const aviso = () => { const caja = document.getElementById('aviso'); return caja.hidden ? '' : caja.textContent; };
 const hasta = async (que, cumple, plazo = 3000) => {
   for (const fin = Date.now() + plazo; !cumple(); await new Promise((seguir) => esperar(seguir, 5))) {
     assert.ok(Date.now() < fin, `no llega: ${que}. Ventana: «${leido()}». Aviso: «${document.getElementById("aviso").textContent}». Consultas: ${JSON.stringify(cuantas)}`);
@@ -174,7 +198,156 @@ const NO_RESPONDE = /ManAgents no responde/;
 
 const sinTopes = () => { AbortSignal.timeout = () => new AbortController().signal; }; // que no sea el tope quien lo arregle
 
+// Ni dice que ha fallado ni que se ha hecho: no se sabe.
+const NO_SE_SABE = (nombre) => new RegExp(`no ha contestado a la orden sobre «${nombre}».*puede haberla cumplido`);
+const agente = (mas) => ({
+  id: 'a1', nombre: 'el agente', tarea: 'la tarea', auto: true, vivo: false, estado: 'terminado', sesion: 'x', herramienta: 'claude-code', adjuntable: true,
+  conservado: false, desde: '', rama: 'r', rama_de_su_tarea: null, fusion: null, ...mas,
+});
+const conAgente = async (mas) => {
+  montaje.agentes = [agente(mas)];
+  await hasta('el agente', () => elBoton(`registro-${montaje.agentes[0].id}`));
+};
+const abrirArchivadas = async () => {
+  const antes = cuantas.archivadas;
+  pulsar('archivadas');
+  await hasta('la consulta de las archivadas', () => cuantas.archivadas > antes);
+  assert.match(leido(), /Leyendo/);
+};
+const unRato = () => new Promise((seguir) => { esperar(seguir, 60); });
+
 const PRUEBAS = {
+  async 'orden a un servicio'() {
+    montaje.orden = COLGADO;
+    pulsar('parar-web');
+    assert.ok(desactivado('parar-web'));
+    montaje.estado = 'parado'; // el servidor la ha cumplido, aunque no conteste
+    await hasta('que lo diga', () => NO_SE_SABE('web de Uno').test(aviso()));
+    await hasta('el estado de ahora', () => elBoton('arrancar-web'));
+    assert.ok(!desactivado('arrancar-web'));
+    assert.equal(cuantas.ordenes, 1, 'se repite sola');
+  },
+  async 'orden a un agente'() {
+    const casos = [
+      ['parar', { vivo: true, estado: 'trabajando' }, { estado: 'parado' }],
+      ['dejar', { fusion: { paso: 'pruebas', commit: 'abc', esperando: [] } }, { fusion: { paso: 'fallida', commit: 'abc', motivo: 'dejado' } }],
+      ['conservar', {}, { conservado: true }],
+      ['borrar', { conservado: true }, null],
+    ];
+    for (const [accion, antes, despues] of casos) {
+      document.getElementById('aviso').hidden = true;
+      await conAgente(antes);
+      await hasta(`el botón «${accion}»`, () => elBoton(accion === 'borrar' ? 'pedir-borrar-a1' : `${accion}-a1`));
+      montaje.orden = COLGADO;
+      if (accion === 'borrar') pulsar('pedir-borrar-a1');
+      pulsar(`${accion}-a1`);
+      assert.ok(desactivado('adjuntar-a1'));
+      await hasta('que lo diga', () => NO_SE_SABE('el agente').test(aviso()), 6000);
+      assert.ok(!desactivado('adjuntar-a1'), `«${accion}» deja los botones desactivados`);
+      // Sin ningún agente en marcha solo se pregunta de vez en cuando: ahora se pregunta ya.
+      assert.match(alPreguntarPorAgentes, NO_SE_SABE('el agente'), `tras «${accion}» no se pregunta cómo está`);
+      const deProyecto = cuantas.proyecto;
+      // El servidor acaba después: conservar y borrar cambian también las notas del proyecto, y se vuelven a leer.
+      await masVueltas(1);
+      montaje.agentes = despues ? [agente({ ...antes, vivo: false, ...despues })] : [];
+      if (['conservar', 'borrar'].includes(accion)) await hasta('que se vuelva a leer el proyecto', () => cuantas.proyecto > deProyecto);
+      else await hasta('cómo queda', () => !elBoton(`${accion}-a1`));
+    }
+    assert.equal(cuantas.ordenes, casos.length, 'se repite alguna sola');
+  },
+  async 'conservar se nota sin respuesta'() {
+    sinTopes();
+    await conAgente({});
+    montaje.orden = COLGADO;
+    pulsar('conservar-a1');
+    const antes = cuantas.proyecto;
+    montaje.agentes = [agente({ conservado: true })];
+    await hasta('que se vuelva a leer el proyecto', () => cuantas.proyecto > antes);
+    await masVueltas(6);
+    assert.equal(cuantas.proyecto, antes + 1, 'se lee más de una vez');
+    // Y con respuesta, también una sola.
+    await conAgente({ id: 'a2' });
+    const luego = cuantas.proyecto;
+    montaje.agentes = [agente({ id: 'a2', conservado: true })];
+    montaje.orden = { agentes: montaje.agentes, conservado: 'Informes/x.md' };
+    pulsar('conservar-a2');
+    await hasta('que se conserve', () => /Informe y registro conservados/.test(aviso()));
+    await masVueltas(6);
+    assert.equal(cuantas.proyecto, luego + 1, 'con respuesta se lee más de una vez');
+  },
+  // Lo que puede llevarle al servidor cuando todo contesta justo antes de su tope: `servicios.py` y `agentes.py`.
+  async 'una orden lenta'() {
+    const alCabo = (segundos, datos) => (signal) => new Promise((seguir, rechazar) => {
+      signal?.addEventListener('abort', () => rechazar(signal.reason));
+      esperar(() => seguir(datos), (segundos * 1000) / DEPRISA);
+    });
+    montaje.orden = alCabo(46, { servicios: [servicio('Uno', 'web')], pendiente: false });
+    pulsar('parar-web');
+    await hasta('la respuesta', () => aviso());
+    assert.match(aviso(), /se está parando/);
+    document.getElementById('aviso').hidden = true;
+    await conAgente({ vivo: true, estado: 'esperando' });
+    montaje.orden = alCabo(150, { agentes: [agente({ estado: 'parado' })] });
+    pulsar('parar-a1');
+    await hasta('la respuesta', () => aviso(), 6000);
+    assert.match(aviso(), /Sesión parada/);
+  },
+  async 'una orden que falla'() {
+    montaje.orden = new Error('No se pudo parar «web»: lo dice docker');
+    pulsar('parar-web');
+    await hasta('el motivo del servidor', () => aviso());
+    assert.equal(aviso(), 'No se pudo parar «web»: lo dice docker');
+  },
+  async 'archivadas sin respuesta'() {
+    montaje.archivadas = COLGADO;
+    await abrirArchivadas();
+    await hasta('que lo diga', () => NO_RESPONDE.test(aviso()));
+    assert.ok(!ventana().open, 'se queda abierta en «Leyendo…»');
+    montaje.archivadas = { archivadas: [{ texto: 'la de ayer', fecha: '2026-01-01', debajo: '' }] };
+    pulsar('archivadas');
+    await hasta('las archivadas', () => /la de ayer/.test(leido()));
+  },
+  async 'archivadas que llegan tarde'() {
+    sinTopes();
+    registros['Uno/base'] = 'lo de base';
+    const TARDE = { archivadas: [{ texto: 'lo archivado, tarde', fecha: '2026-01-01', debajo: '' }] };
+    // Lo que hay cuando llega: nada, el registro de un servicio o las archivadas otra vez.
+    const luego = {
+      nada: async () => {},
+      registro: async () => { pulsar('registro-base'); await hasta('el registro', () => /lo de base/.test(leido())); },
+      archivadas: async () => { montaje.archivadas = { archivadas: [{ texto: 'las de ahora', fecha: '2026-01-02', debajo: '' }] }; pulsar('archivadas'); await hasta('las de ahora', () => /las de ahora/.test(leido())); },
+    };
+    for (const cerrando of [true, false]) {
+      for (const [que, abrir] of Object.entries(luego)) {
+        if (!cerrando && que === 'nada') continue;
+        for (const como of [TARDE, new Error('un fallo tardío')]) {
+          let soltar;
+          montaje.archivadas = () => new Promise((seguir) => { soltar = () => seguir(como); }); // no hace caso al corte
+          await abrirArchivadas();
+          if (cerrando) { ventana().close(); await unRato(); }
+          await abrir();
+          const antes = [ventana().open, que === 'registro' ? /lo de base/.test(leido()) : leido()];
+          soltar();
+          await unRato();
+          assert.deepEqual([ventana().open, que === 'registro' ? /lo de base/.test(leido()) : leido()], antes, `${que}, cerrando: ${cerrando}`);
+          assert.doesNotMatch(ventana().textContent, /tarde/);
+          assert.equal(aviso(), '', 'avisa de lo que ya no se mira');
+          ventana().close();
+          await unRato();
+        }
+      }
+    }
+  },
+  async 'cerrar corta las archivadas'() {
+    sinTopes();
+    let cortada = false;
+    montaje.archivadas = (signal) => { signal?.addEventListener('abort', () => { cortada = true; }); return COLGADO; };
+    await abrirArchivadas();
+    ventana().close();
+    await hasta('que se corte', () => cortada);
+    await unRato();
+    assert.equal(aviso(), '');
+  },
   async 'colgado no para la vigilancia'() {
     sinTopes();
     registros['Uno/web'] = COLGADO;

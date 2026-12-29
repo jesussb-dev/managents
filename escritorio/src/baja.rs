@@ -1,6 +1,7 @@
 //! «Borrar proyecto…». Dos confirmaciones: ver qué se borra y seguir; después, escribir el nombre. El servidor lo comprueba
 //! todo otra vez (`baja.py`): la ventana solo dice qué proyecto y qué nombre se ha escrito.
 
+use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -39,7 +40,7 @@ fn lista(titulo: String, clase: &str, textos: &[String]) -> gtk::Box {
 
 /// `hecho` recibe el nombre del que se ha borrado, o el fallo si ya no se habla con ManAgents.
 pub fn abrir(padre: &impl IsA<gtk::Widget>, cliente: Arc<Cliente>, datos: Baja, hecho: impl Fn(Result<String, Fallo>) + 'static) {
-    let dialogo = Dialogo::nuevo(&t_con("Borrar «{proyecto}»", &[("proyecto", &datos.proyecto)]), 560);
+    let dialogo = Rc::new(Dialogo::nuevo(&t_con("Borrar «{proyecto}»", &[("proyecto", &datos.proyecto)]), 560));
     let cuerpo = &dialogo.cuerpo;
     cuerpo.append(&parrafo(&t("Va a la papelera del sistema, de donde se puede restaurar:"), &["texto"]));
     for (que, ruta) in [(t("La carpeta"), &datos.carpeta), (t("Las notas"), &datos.notas)] {
@@ -66,11 +67,16 @@ pub fn abrir(padre: &impl IsA<gtk::Widget>, cliente: Arc<Cliente>, datos: Baja, 
     if impedido {
         dialogo.botones(&[&cerrar]);
     } else {
-        let (suyo, hecho) = (dialogo.clone(), Rc::new(hecho));
+        let (suyo, hecho) = (Rc::downgrade(&dialogo), Rc::new(hecho));
         let seguir = boton(None, &t("Continuar"), &["boton", "de-peligro"], move || {
-            pedir_el_nombre(&suyo, cliente.clone(), datos.proyecto.clone(), hecho.clone());
+            if let Some(dialogo) = suyo.upgrade() {
+                pedir_el_nombre(&dialogo, cliente.clone(), datos.proyecto.clone(), hecho.clone());
+            }
         });
         dialogo.botones(&[&cerrar, &seguir]);
+        // El botón no la guarda, que va dentro de ella: es de su ventana, y se va al cerrarla.
+        let duena = RefCell::new(Some(dialogo.clone()));
+        dialogo.nodo.connect_closed(move |_| drop(duena.take()));
     }
     dialogo.nodo.set_focus(Some(&cerrar));
     dialogo.nodo.present(Some(padre));
@@ -124,7 +130,37 @@ fn pedir_el_nombre(
 
 #[cfg(test)]
 mod pruebas {
-    use super::igual;
+    use super::*;
+    use crate::dialogo::pruebas::{escribir, lo_que_queda, no_queda_nada, pulsar, Cierre};
+
+    fn faro(impedimentos: &[&str]) -> Baja {
+        Baja {
+            proyecto: "Faro".into(),
+            carpeta: Some("/x/Faro".into()),
+            notas: None,
+            impedimentos: impedimentos.iter().map(|uno| uno.to_string()).collect(),
+            avisos: vec!["Tiene cambios.".into()],
+        }
+    }
+
+    /// Necesita pantalla: `cargo test -- --ignored`, dentro de una sesión gráfica.
+    #[gtk::test]
+    #[ignore]
+    fn al_cerrarla_se_suelta_entera() {
+        no_queda_nada(
+            |ventana, cliente, testigo| abrir(ventana, cliente, faro(&[]), move |_| testigo.set(testigo.get() + 1)),
+            |dialogo| {
+                pulsar(dialogo, &["Continuar"]);
+                escribir(dialogo, &["Faro"]);
+            },
+        );
+        let impedida = lo_que_queda(
+            Cierre::Cancelar,
+            |ventana, cliente, _| abrir(ventana, cliente, faro(&["Tiene un agente."]), |_| {}),
+            |_| {},
+        );
+        assert!(impedida.is_empty(), "si no se puede borrar, sigue vivo: {impedida:?}");
+    }
 
     #[test]
     fn el_nombre_vale_con_la_tilde_junta_o_suelta_pero_no_a_medias() {

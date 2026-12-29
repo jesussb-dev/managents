@@ -10,11 +10,13 @@ configuración local de su git. Ninguno de los dos se sube al repo.
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -57,6 +59,20 @@ def instalar(configuracion):
     datos = {"skills": str(skills(configuracion)), "idioma": idioma.actual(), "ganchos": ganchos(configuracion)}
     boveda._escribir(donde / "ajustes.json", json.dumps(datos, ensure_ascii=False))
     boveda._escribir(donde / "guardian.py", GUION.read_text(encoding="utf-8"))
+    _poner_al_dia_los_activados(configuracion)
+
+
+def _poner_al_dia_los_activados(configuracion):
+    """Apunta los proyectos que ya tenían las reglas, también los de una versión que no apuntaba nada, y quita los que ya no."""
+    activados = guardian.Activados(carpeta(configuracion))
+    # Lo que falle en uno se queda en él: desde su propia carpeta, el guardián no necesita el apunte.
+    fallos = contextlib.suppress(OSError, subprocess.SubprocessError)
+    with fallos:
+        activados.limpiar()
+    for proyecto in config.descubrir(configuracion):
+        with fallos:
+            if proyecto.existe and guardian.activado(_guion(configuracion), proyecto.ruta):
+                activados.anadir(proyecto.ruta, puerta.repos_sin_preguntar(proyecto.ruta))
 
 
 def refrescar(configuracion):
@@ -199,7 +215,18 @@ class Controles:
             self._git("config", "--local", "--replace-all", f"{guardian.PUERTA}.event", "pre-push")
         elif ahora.caso != puerta.NO_SE_SABE:
             self._quitar_puerta()
+        self._apuntar_activado(ahora)
         return ahora
+
+    def _apuntar_activado(self, ahora):
+        """Con puerta o sin ella: la protección que tenga en GitHub no la cambia el agente."""
+        activados = guardian.Activados(carpeta(self.configuracion))
+        if ahora.caso == puerta.SIN_GITHUB:
+            activados.quitar(self.ruta)
+        elif ahora.caso == puerta.NO_SE_SABE:
+            activados.anadir(self.ruta, puerta.repos_sin_preguntar(self.ruta, self.ejecutar))
+        else:
+            activados.apuntar(self.ruta, [ahora.repo], ahora.principal)
 
     def _quitar_puerta(self):
         puesta = self._git("config", "--local", "--get", f"{guardian.PUERTA}.command", bien=(0, 1)).salida.split()
@@ -259,6 +286,7 @@ class Controles:
         else:
             self.ajustes.unlink(missing_ok=True)
         self._quitar_puerta()
+        guardian.Activados(carpeta(self.configuracion)).quitar(self.ruta)
         exclude = self._exclude()
         texto = _leer_exclude(exclude)
         if _APUNTE in texto:

@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest import mock
 
-from managents import guardian, puerta, reglas, servicios
+from managents import config, guardian, puerta, reglas, servicios
 from tests.test_guardian import ConSkills
 from tests.test_reglas import Base
 
@@ -320,10 +320,66 @@ class AlFusionar(ConSkills):
 
     def test_la_api_con_muchas_variables_seguidas_no_tarda(self):
         """Con una expresión regular, doce eran unos 8 segundos, y cada una más lo multiplicaba."""
-        orden = "gh api -X PUT " + "".join(f"$V{i}" for i in range(12)) + "/zz"
+        muchas = "".join(f"$V{i}" for i in range(60))
         antes = time.monotonic()
-        self._pasan([orden], self._otra_carpeta())
+        self._pasan([f"gh api -X PUT {muchas}/zz", f"gh api -X DELETE repos/yo/demo/branches/{muchas}/zz"], self._otra_carpeta())
+        self._rechaza("No se sabe dónde escribe", [f"gh api -X DELETE repos/yo/demo/branches/{muchas}/protection/enforce_admins"], str(self.repo))
         self.assertLess(time.monotonic() - antes, 3)
+
+    def test_la_proteccion_de_la_principal_no_se_cambia_por_la_api(self):
+        """Quitarla o rebajarla abre lo mismo que exige la puerta. Rutas y métodos, de la descripción de la API REST de GitHub."""
+        de_la_rama = {
+            "": "PUT DELETE", "/enforce_admins": "POST DELETE", "/required_pull_request_reviews": "PATCH DELETE", "/required_signatures": "POST DELETE",
+            "/required_status_checks": "PATCH DELETE", "/required_status_checks/contexts": "POST PUT DELETE", "/restrictions": "DELETE",
+            "/restrictions/apps": "POST PUT DELETE", "/restrictions/teams": "POST PUT DELETE", "/restrictions/users": "POST PUT DELETE",
+        }
+        en = lambda rama: [f"gh api -X {metodo} repos/yo/demo/branches/{rama}/protection{resto}" for resto, metodos in de_la_rama.items() for metodo in metodos.split()]  # noqa: E731
+        reglas_nuevas = ("gh api -X DELETE repos/yo/demo/rulesets/12", "gh api -X PUT repos/yo/demo/rulesets/12 -f enforcement=disabled", "gh api -X DELETE repos/yo/demo/rulesets/$ID", "gh api repos/yo/demo/rulesets --input reglas.json")
+        libre, aqui = self._otra_carpeta(), str(self.repo)
+        for orden in (*en("main"), *reglas_nuevas):
+            with self.subTest(orden):
+                decision, motivo = self.bash(orden, cwd=libre)
+                self.assertEqual(decision, "deny")
+                self.assertIn("Puerta de fusión de yo/demo: la protección de «main» y las reglas del repo", motivo)
+        self._rechaza("Puerta de fusión de yo/demo: la protección", (
+            "gh api --method=delete 'repos/{owner}/{repo}/branches/main/protection'", "gh api -XPUT /repos/Yo/Demo/branches/main/protection --input p.json", "gh api repos/yo/demo/branches/main/protection/enforce_admins -f x=1",
+            "gh api -X DELETE https://api.github.com/repos/yo/demo/branches/main/protection?x=1", "gh api -X DELETE repos/yo/demo/branches/m%61in/protection", "gh api -X $M repos/yo/demo/branches/main/protection",
+        ), aqui)
+        self._rechaza("No se sabe dónde escribe", [
+            *en("$B"), "gh api -X DELETE 'repos/{owner}/{repo}/branches/{branch}/protection'", "gh api -X DELETE repos/yo/demo/branches/ma$B/protection", "gh api -X DELETE repos/yo/demo/branches/m%61$B/protection", "gh api -X DELETE repos/yo/demo/branches/main/$QUE", "gh api -X DELETE repos/yo/demo/branches/$B/$QUE/enforce_admins",
+            "gh api -X DELETE repos/yo/demo/branches/$RESTO", "gh api -X DELETE repos/yo/demo/$QUE/1234", "gh api repos/yo/demo/rule$QUE --input reglas.json",
+        ], aqui)
+        self._rechaza("No se sabe a qué repo va", ["gh api -X DELETE repos/$R/branches/main/protection", "gh api -X DELETE repos/yo/$R/rulesets/12"], libre)
+        self._rechaza("No se sabe dónde escribe", ["gh api -X DELETE $BASE/branches/main/protection", "gh api -X DELETE $BASE/rulesets/12"], libre)
+        self._pasan([
+            *en("rama"), *en("main-vieja"), *en("vieja/main"), *en("rama-$N"), *(orden.replace("yo/demo", "yo/otro") for orden in (*en("main"), *en("$B"), *reglas_nuevas)),
+            *(f"gh api repos/yo/demo/branches/{rama}/protection{resto}" for rama in ("main", "$B", "{branch}") for resto in de_la_rama), "gh api -X GET repos/yo/demo/branches/main/protection -f x=1",
+            "gh api repos/yo/demo/rulesets", "gh api repos/yo/demo/rulesets/12", "gh api repos/yo/demo/rulesets/$ID/history", "gh api repos/yo/demo/rules/branches/main",
+            "gh api -X DELETE repos/yo/demo/git/refs/heads/rulesets", "gh api -X DELETE repos/yo/demo/labels/rulesets", "gh api -X DELETE repos/yo/demo/issues/$QUE/1234",
+            "gh api -X POST repos/yo/demo/actions/runs/7/deployment_protection_rule -f state=approved", "gh api -X POST repos/yo/demo/branches/$B/rename -f new_name=x",
+        ], aqui)
+        self.puerta.guardar(principal="version/1")
+        self._rechaza("Puerta de fusión de yo/demo: la protección de «version/1»", [*en("version%2F1"), *en("version/1")], aqui)
+        self._rechaza("No se sabe dónde escribe", en("version%2F$N"), aqui)
+        self._pasan(en("main"), aqui)
+        self.puerta.fichero.unlink()  # sin ninguna puerta en el equipo, da igual de qué repo sea
+        self._pasan([*en("main"), *en("$B"), *reglas_nuevas, "gh api -X DELETE repos/$R/branches/main/protection"], libre)
+
+    def test_la_proteccion_tampoco_se_cambia_con_una_mutacion(self):
+        libre, aqui = self._otra_carpeta(), str(self.repo)
+        una = lambda cual: f"gh api graphql -f query='mutation{{{cual}(input:{{id:\"X_x\"}}){{clientMutationId}}}}'"  # noqa: E731
+        mutaciones = [una(que + cual) for que in ("create", "update", "delete") for cual in ("BranchProtectionRule", "RepositoryRuleset")]
+        self._rechaza("No se sabe a qué repo va", mutaciones, libre)
+        self._rechaza("Puerta de fusión de yo/demo: la protección de «main» y las reglas del repo", mutaciones, aqui)
+        self._rechaza("No se sabe a qué repo va", [  # el repo que nombra es el de la otra mutación
+            "gh api graphql -f query='mutation{a:createCommitOnBranch(input:{branch:{repositoryNameWithOwner:\"yo/otro\"}}){clientMutationId} b:deleteBranchProtectionRule(input:{branchProtectionRuleId:\"X_x\"}){clientMutationId}}'",
+        ], libre)
+        self._rechaza("Puerta de fusión de yo/demo: se fusiona", ["gh api graphql -f query='mutation{a:deleteBranchProtectionRule(input:{}){clientMutationId} b:mergePullRequest(input:{}){clientMutationId}}'"], aqui)
+        self._pasan([
+            "gh api graphql -f query='{repository(owner:\"yo\",name:\"demo\"){branchProtectionRules(first:9){nodes{pattern}} rulesets(first:9){nodes{name}}}}'", una("updateRepositoryCustomProperty"),
+        ], aqui)
+        self.puerta.fichero.unlink()
+        self._pasan(mutaciones, libre)
 
     def test_la_api_con_la_rama_en_la_que_se_este(self):
         """`gh` pone en `{branch}` y `:branch` la rama de la carpeta (visto en 2.103.3)."""
@@ -421,6 +477,138 @@ class AlFusionar(ConSkills):
         self.assertEqual(self.bash(r'gh pr create --title "La ayuda de \`managents reglas probar\` dice"'), (None, ""))
         self.assertEqual(self.bash("managents reglas pruebas --orden true")[0], "deny")
         self.assertEqual(self.bash(f"echo x >> {self.puerta.pases}")[0], "ask")
+
+
+class SinPuertaYConReglas(ConSkills):
+    """El repo que ya protege GitHub: no tiene puerta, y solo se mira que nadie cambie esa protección."""
+
+    PROTECCION = (
+        "gh api -X DELETE repos/yo/demo/branches/main/protection", "gh api -X PUT repos/yo/demo/branches/main/protection --input p.json", "gh api -X DELETE repos/yo/demo/branches/main/protection/enforce_admins",
+        "gh api -X PATCH repos/Yo/Demo/branches/main/protection/required_status_checks -F strict=false", "gh api repos/yo/demo/rulesets --input reglas.json", "gh api -X PUT repos/yo/demo/rulesets/12 -f enforcement=disabled",
+        "GH_REPO=yo/demo gh api -X DELETE 'repos/{owner}/{repo}/branches/main/protection'",
+    )
+    MUTACION = "gh api graphql -f query='mutation{deleteBranchProtectionRule(input:{branchProtectionRuleId:\"X_x\"}){clientMutationId}}'"
+    OTRAS = (  # lo que en un repo con puerta se rechaza, y aquí decide GitHub
+        "gh pr merge 7", "gh pr merge $N", "gh pr merge", "gh pr merge 7 -R yo/demo", "gh api -X PUT repos/yo/demo/pulls/7/merge", "gh api -X PUT repos/yo/demo/pulls/$N/merge", "gh api -X PUT repos/yo/demo/pulls/7/$QUE",
+        "gh api repos/yo/demo/merges -f base=main", "gh api repos/yo/demo/merge-upstream -f branch=main", "gh api -X PUT repos/yo/demo/contents/a -f message=x", "gh api -X PUT repos/yo/demo/contents/$F -f message=x", "gh api -X PUT repos/yo/demo/contents/$D/protection -f message=x",
+        "gh api -X PUT repos/yo/demo/contents/branches/$D/protection -f message=x", "gh api -X PATCH repos/yo/demo/git/refs/heads/main -f sha=x", "gh api -X PATCH repos/yo/demo/git/refs/heads/$B -f sha=x", "gh api -X DELETE 'repos/{owner}/{repo}/git/refs/heads/{branch}'",
+        "gh api -X DELETE repos/yo/demo/git/$REF", "gh api -X DELETE repos/yo/demo/git/refs/heads/$B/protection", "gh api -X PUT repos/yo/demo/$RESTO", "gh api -X DELETE repos/yo/demo/$QUE/1234", "gh api -X PUT $RUTA", "gh api -X $M $RUTA", "gh api -X PUT repos/$R/pulls/$N/merge", "gh api -X PUT $BASE/pulls/$N/merge",
+        "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"PR_x\"}){clientMutationId}}'", "gh api graphql -f query='mutation{updateRef(input:{refId:\"REF_x\",oid:\"x\"}){clientMutationId}}'",
+        "gh api -X POST repos/yo/demo/branches/$B/rename -f new_name=x", "gh api -X DELETE repos/yo/demo/git/refs/heads/rulesets",
+    )
+
+    def setUp(self):
+        super().setUp()
+        self.skill("git-github", reglas=[])
+        self.activar(self.repo)
+        self.activados = guardian.Activados(self.propia)
+        self.activados.apuntar(self.repo, [REPO], "main")
+        self.libre = self.carpeta("libre")
+
+    def carpeta(self, nombre):
+        nueva = self.raiz / nombre
+        nueva.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=nueva, check=True)
+        return nueva
+
+    def activar(self, repo):
+        subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+        subprocess.run(["git", "config", "hook.managents.command", f"python3 {self.propia}/guardian.py git"], cwd=repo, check=True)
+
+    def rechaza(self, dicho, ordenes, carpeta):
+        for orden in ordenes:
+            with self.subTest(orden):
+                decision, motivo = self.bash(orden, cwd=str(carpeta))
+                self.assertEqual(decision, "deny")
+                self.assertTrue(motivo.startswith(dicho), motivo)
+                self.assertNotIn("\0", motivo)
+                self.assertNotIn("permitir", motivo, "por la API no hay excepción que dar")
+
+    def pasan(self, ordenes, carpeta):
+        for orden in ordenes:
+            with self.subTest(orden):
+                self.assertEqual(self.bash(orden, cwd=str(carpeta)), (None, ""))
+
+    def test_no_se_cambia_su_proteccion_desde_ninguna_carpeta(self):
+        dicho = "En yo/demo están puestas las reglas de ManAgents: la protección de «main» y las reglas del repo (rulesets) las cambia la persona"
+        self.rechaza(dicho, self.PROTECCION, self.libre)
+        subprocess.run(["git", "-c", "user.name=p", "-c", "user.email=p@example.invalid", "commit", "-q", "--allow-empty", "-m", "x"], cwd=self.repo, check=True)
+        subprocess.run(["git", "worktree", "add", "-q", "../wt"], cwd=self.repo, check=True)
+        for aqui in (self.repo, self.raiz / "wt"):
+            self.rechaza(dicho, (*self.PROTECCION, "gh api -X DELETE 'repos/{owner}/{repo}/branches/main/protection'", self.MUTACION), aqui)
+        self.assertIn("The ManAgents rules are on in yo/demo: the protection of “main”", self.en_ingles(self.PROTECCION[0]))
+
+    def en_ingles(self, orden):
+        ajustes = self.propia / "ajustes.json"
+        ajustes.write_text(json.dumps({**json.loads(ajustes.read_text()), "idioma": "en"}))
+        return self.bash(orden, cwd=str(self.libre))[1]
+
+    def test_si_no_se_sabe_a_que_repo_o_a_que_rama_va_se_pide_escrita(self):
+        dudosas = (
+            "gh api -X DELETE repos/$R/branches/main/protection", "gh api -X DELETE repos/$R/rulesets/12", "gh api -X DELETE $BASE/branches/main/protection", "gh api -X DELETE $BASE/branches/$B/protection", "gh api -X DELETE repos/yo/demo/branches/main/protection --hostname $H",
+            "cd $N; gh api -X DELETE 'repos/{owner}/{repo}/branches/rama/protection'", "cd $N; gh api -X DELETE 'repos/{owner}/{repo}/rulesets/12'", self.MUTACION,
+        )
+        self.rechaza("No se sabe", dudosas, self.libre)
+        self.rechaza("No se sabe a qué repo o a qué rama va", (*dudosas[:5], self.MUTACION), self.libre)
+        de_la_rama = ("gh api -X DELETE repos/yo/demo/branches/$B/protection", "gh api -X DELETE 'repos/yo/demo/branches/{branch}/protection'", "gh api -X DELETE repos/yo/demo/branches/$RESTO", "gh api -X DELETE repos/yo/demo/branches/main/$QUE", "gh api -X DELETE repos/yo/demo/$QUE/main/protection")
+        self.rechaza("No se sabe a qué repo o a qué rama va", de_la_rama, self.libre)
+        self.assertIn("It is not known which repo or which branch", self.en_ingles(self.MUTACION))
+        self.activados.quitar(self.repo)  # ya no hay ningún otro en el equipo
+        self.pasan((*dudosas[:5], self.MUTACION, *de_la_rama, *self.PROTECCION), self.libre)
+
+    def test_lo_demas_sigue_igual_que_sin_reglas(self):
+        for aqui in (self.repo, self.libre):
+            self.pasan((
+                *self.OTRAS, "gh api repos/yo/demo/branches/main/protection", "gh api repos/yo/demo/branches/$B/protection", "gh api -X GET repos/$R/rulesets", "gh api repos/yo/demo/rulesets/12", "gh api -X DELETE repos/yo/demo/branches/rama/protection",
+                *(orden.replace("yo/demo", "yo/otro").replace("Yo/Demo", "yo/otro") for orden in self.PROTECCION), "gh api -X DELETE repos/yo/otro/branches/$B/protection",
+            ), aqui)
+
+    def test_sin_saber_cual_es_la_principal_vale_cualquiera(self):
+        self.activados.apuntar(self.repo, [REPO], "")
+        dicho = "En yo/demo están puestas las reglas de ManAgents: la protección de sus ramas"
+        self.rechaza(dicho, (*self.PROTECCION, "gh api -X DELETE repos/yo/demo/branches/rama/protection", "gh api -X DELETE repos/yo/demo/branches/rama-$N/protection"), self.libre)
+        self.rechaza("No se sabe a qué repo o a qué rama va", ["gh api -X DELETE repos/yo/demo/branches/rama/$QUE"], self.libre)
+        self.assertIn("managents reglas activar", self.bash(self.PROTECCION[0])[1])
+        self.pasan(self.OTRAS, self.libre)
+
+    def test_dos_copias_del_repo_que_no_dicen_la_misma_rama(self):
+        otra = self.carpeta("otra")
+        self.activados.apuntar(otra, [REPO], "trunk")
+        self.rechaza("En yo/demo están puestas", [self.PROTECCION[0], self.PROTECCION[0].replace("main", "trunk")], self.libre)
+        self.activados.quitar(otra)  # la otra sigue apuntada
+        self.rechaza("En yo/demo están puestas", [self.PROTECCION[0]], self.libre)
+        self.pasan([self.PROTECCION[0].replace("main", "trunk")], self.libre)
+
+    def test_en_su_carpeta_basta_con_que_lo_diga_git(self):
+        """Activada con una versión que no apuntaba nada y sin arrancar ManAgents desde entonces."""
+        self.activados.quitar(self.repo)
+        self.rechaza("En repo están puestas las reglas de ManAgents: la protección de sus ramas", ["gh api -X DELETE 'repos/{owner}/{repo}/branches/main/protection'", self.MUTACION], self.repo)
+        self.pasan(self.OTRAS, self.repo)
+
+    def test_el_de_un_enterprise_es_el_suyo(self):
+        self.activados.apuntar(self.repo, ["ghe.empresa.test/yo/demo"], "main")
+        self.rechaza("En ghe.empresa.test/yo/demo", [f"{self.PROTECCION[0]} --hostname ghe.empresa.test"], self.libre)
+        self.rechaza("En ghe.empresa.test/yo/demo", [self.PROTECCION[0]], self.libre)  # sin servidor no se sabe a cuál va `gh`
+        self.pasan([f"{self.PROTECCION[0]} --hostname otro.test"], self.libre)
+
+    def test_si_ademas_hay_puerta_manda_ella(self):
+        guardian.Puerta(self.propia, REPO).guardar(activa=True, principal="main", ci=["CI"], ordenes=[])
+        self.activados.apuntar(self.repo, [REPO], "")  # sin saber la rama, que la puerta sí sabe
+        self.rechaza("Puerta de fusión de yo/demo: la protección", [self.PROTECCION[0]], self.libre)
+        self.pasan(["gh api -X DELETE repos/yo/demo/branches/rama/protection"], self.libre)
+
+    def test_el_agente_no_toca_lo_apuntado(self):
+        (apunte,) = (self.propia / "activados").glob("*.json")
+        for modo, decision in (("claude", "ask"), ("agente", "deny")):
+            for orden in (f"rm {apunte}", f"echo x > {apunte}", f"rm -rf {apunte.parent}"):
+                with self.subTest(orden, modo=modo):
+                    self.assertEqual(self.aviso("PreToolUse", "Bash", command=orden, modo=modo)[0], decision)
+            self.assertEqual(self.aviso("PreToolUse", "Write", file_path=str(apunte), content="{}", modo=modo)[0], decision)
+
+    def test_con_un_apunte_roto_no_pasa(self):
+        next((self.propia / "activados").glob("*.json")).write_text("{")
+        self.assertEqual(self.bash(self.PROTECCION[0])[0], "deny")
+        self.pasan(self.OTRAS, self.repo)
 
 
 class LoQueDiceUnServidor(unittest.TestCase):
@@ -748,6 +936,140 @@ class LaSituacion(ConGitHub):
         self.assertEqual((self.repo / ".git" / "config").read_text(), antes)
         self.assertFalse(self.controles.puerta(REPO).activa)
         self.assertEqual(self.activar().ordenes, ["true"])
+
+
+class LoApuntadoAlActivar(ConGitHub):
+    """A qué repo va cada proyecto con las reglas puestas, para que nadie le cambie la protección desde otra carpeta."""
+
+    def apuntado(self):
+        return [(uno["repos"], uno["principal"]) for uno in guardian.Activados(reglas.carpeta(self.conf)).todos()]
+
+    def como_antes(self):
+        """Lo que dejaba una versión que no apuntaba nada."""
+        self.activar()
+        for fichero in (reglas.carpeta(self.conf) / "activados").glob("*.json"):
+            fichero.unlink()
+        self.pedido.clear()
+
+    def test_se_apunta_tenga_puerta_o_no_y_desactivar_lo_quita(self):
+        for self.rama, con_puerta in ((SIN_PROTEGER, True), (PROTEGIDA, False)):
+            with self.subTest(con_puerta=con_puerta):
+                self.activar()
+                self.assertEqual(self.controles.con_puerta(REPO), con_puerta)
+                self.assertEqual(self.apuntado(), [([REPO], "main")])
+                self.controles.desactivar()
+                self.assertEqual(self.apuntado(), [])
+
+    def test_no_es_una_puerta(self):
+        self.rama = PROTEGIDA
+        self.activar()
+        propia = reglas.carpeta(self.conf)
+        self.assertIsNone(guardian.puerta_de_repo(propia, REPO))
+        self.assertIsNone(guardian.puerta_de_carpeta(propia, self.repo))
+        self.assertFalse((propia / "puertas").exists())
+        dicho = reglas.revisar(self.controles)
+        self.assertEqual((dicho["falta"], dicho["controles"][-1]["detalle"]), (False, "GitHub exige las pruebas en «main»"))
+
+    def test_si_git_falla_en_uno_se_apuntan_los_demas(self):
+        self.como_antes()
+        otro = self.raiz / "Projects" / "Averiado"
+        otro.mkdir()
+        de_verdad = guardian.activado
+
+        def activado(guion, carpeta):
+            if Path(carpeta) == otro:
+                raise subprocess.TimeoutExpired("git", 15)
+            return de_verdad(guion, carpeta)
+
+        with mock.patch.object(guardian, "activado", activado):
+            reglas.refrescar(self.conf)
+        self.assertEqual(self.apuntado(), [([REPO], "")])
+        with mock.patch.object(guardian, "activado", side_effect=FileNotFoundError(2, "No such file or directory", "git")):
+            reglas.refrescar(self.conf)
+        self.assertEqual(self.apuntado(), [([REPO], "")], "sin saberlo no se quita")
+
+    def test_uno_que_no_esta_en_github_no_se_apunta(self):
+        self.git("remote", "set-url", "origin", "https://gitlab.com/yo/demo.git")
+        self.activar()
+        self.assertEqual(self.apuntado(), [])
+
+    def test_si_al_activar_github_no_contesta_se_apunta_sin_la_rama_y_no_se_olvida_la_sabida(self):
+        self.rama = (1, "", "HTTP 401")
+        self.activar()
+        self.assertEqual(self.apuntado(), [([REPO], "")])
+        self.rama = PROTEGIDA
+        self.activar()
+        self.rama = (1, "", "HTTP 401")
+        self.activar()
+        self.assertEqual(self.apuntado(), [([REPO], "main")])
+
+    def test_los_activados_antes_se_apuntan_al_arrancar_sin_preguntar_a_github(self):
+        self.rama = PROTEGIDA
+        self.como_antes()
+        (self.raiz / "Projects" / "SinReglas").mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=self.raiz / "Projects" / "SinReglas", check=True)
+        reglas.refrescar(self.conf)
+        self.assertEqual(self.apuntado(), [([REPO], "")])
+        self.assertEqual((self.pedido, self.preguntados), ([], []))
+        self.activar()
+        self.assertEqual(self.apuntado(), [([REPO], "main")])
+        reglas.refrescar(self.conf)
+        self.assertEqual(self.apuntado(), [([REPO], "main")], "arrancar no olvida la rama")
+
+    def test_tambien_al_activar_otro(self):
+        self.como_antes()
+        otro = self.raiz / "Projects" / "Otro"
+        otro.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=otro, check=True)
+        reglas.Controles(config.Proyecto("Otro", otro, self.raiz / "notas", {}, True), self.conf, claude=str(self.claude)).activar()
+        self.assertEqual(self.apuntado(), [([REPO], "")])
+
+    def test_si_no_se_sabe_cual_es_su_repo_valen_los_de_todos_sus_remotos(self):
+        self.como_antes()
+        self.git("remote", "remove", "origin")
+        self.git("remote", "add", "uno", "https://github.com/yo/demo.git")
+        self.git("remote", "add", "dos", "git@github.com:otra/demo.git")
+        reglas.refrescar(self.conf)
+        self.assertEqual(self.apuntado(), [(["otra/demo", REPO], "")])
+
+    def test_al_arrancar_no_se_pregunta_a_un_servidor_desconocido(self):
+        self.como_antes()
+        self.git("remote", "set-url", "origin", "https://git.casa.test/yo/demo.git")
+        reglas.refrescar(self.conf)
+        self.assertEqual((self.preguntados, self.apuntado()), ([], [(["git.casa.test/yo/demo"], "")]))
+
+    def test_cambiar_el_remoto_no_quita_el_que_habia(self):
+        self.activar()
+        self.git("remote", "set-url", "origin", "https://github.com/yo/nuevo.git")
+        reglas.refrescar(self.conf)
+        self.assertEqual(self.apuntado(), [([REPO, "yo/nuevo"], "")])
+
+    def test_al_arrancar_se_quita_el_que_ya_no_tiene_reglas(self):
+        self.activar()
+        self.git("config", "--remove-section", "hook.managents")
+        reglas.refrescar(self.conf)
+        self.assertEqual(self.apuntado(), [])
+        self.activar()
+        self.repo.rename(self.raiz / "Projects" / "Mudado")
+        reglas.refrescar(self.conf)
+        self.assertEqual(self.apuntado(), [([REPO], "")], "queda el de la carpeta nueva")
+
+    def test_un_apunte_roto_se_rehace_al_arrancar(self):
+        self.activar()
+        next((reglas.carpeta(self.conf) / "activados").glob("*.json")).write_text("{")
+        reglas.refrescar(self.conf)
+        self.assertEqual(self.apuntado(), [([REPO], "")])
+
+    def test_el_gancho_instalado_lo_rechaza_desde_otra_carpeta(self):
+        self.rama = PROTEGIDA
+        self.como_antes()
+        reglas.refrescar(self.conf)
+        gancho = json.loads(self.local.read_text())["hooks"]["PreToolUse"][-1]["hooks"][0]["command"]
+        for orden, decision in (("gh api -X DELETE repos/yo/demo/branches/main/protection", "deny"), ("gh api -X PUT repos/yo/demo/pulls/7/merge", None), ("gh api repos/yo/demo/branches/main/protection", None)):
+            with self.subTest(orden):
+                aviso = {"hook_event_name": "PreToolUse", "session_id": "s", "cwd": str(self.raiz), "tool_name": "Bash", "tool_input": {"command": orden}}
+                hecho = subprocess.run(gancho, shell=True, cwd=self.raiz, input=json.dumps(aviso), capture_output=True, text=True)
+                self.assertEqual(json.loads(hecho.stdout)["hookSpecificOutput"]["permissionDecision"] if hecho.stdout else None, decision, hecho.stdout)
 
 
 class AlSubir(ConGitHub):

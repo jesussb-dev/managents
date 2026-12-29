@@ -324,8 +324,16 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
 - **Su apunte** (`agentes/<id>.json`, en los datos). Lo escriben el lanzamiento, la parada desde el panel y la entrada de la
   bitácora, en cualquier orden y quizá desde dos ManAgents: cada uno añade lo suyo sobre lo que haya en el disco, con
   `boveda.cambiar_json`, como los nombres de las sesiones. La parada, también la de antes de
-  borrarlo, se apunta antes de parar y se deshace si no se pudo: en cuanto está parado, cualquier consulta puede hacer el
+  borrarlo, se apunta antes de parar y se deshace si no se paró: en cuanto está parado, cualquier consulta puede hacer el
   borrador de su informe, que ya no se rehace.
+- **Si la orden de parar falla o no contesta a tiempo**, manda cómo está el agente, que se mira durante 5 segundos. Si se
+  ha parado, vale como cualquier parada. Si sigue en marcha, se deshace el apunte, se le sigue vigilando y se dice que no se
+  pudo. Si no se puede saber, se dice así: el apunte se queda, porque es verdad que se pidió, y se le sigue, para que el aviso
+  saque de dudas.
+- **Si no se puede leer** su apunte o lo que dejó el agente, hay informe igual: dice qué fichero es, qué le falta y, si se
+  paró, que no consta quién lo hizo. Lo apunta en su cabecera (`falta`) y se rehace en la siguiente consulta, con la entrada de la
+  bitácora, hasta que esté entero; mientras tanto no se puede conservar. Un apunte roto no se arregla solo: ese informe se queda
+  como está y sí se conserva.
 - **Tope de tiempo.** 30 minutos por defecto (`tope_agente`). Lo vigila systemd, así que se cumple
   aunque el panel esté cerrado. Si no se puede poner el tope, aunque sea porque systemd falta o no contesta, el agente se
   para; y si no se deja, el error dice que sigue trabajando y con qué orden pararlo.
@@ -549,7 +557,7 @@ Para dejar trabajando a los agentes y las sesiones sin volver a mirar cada rato.
 
 | Cuándo | De dónde sale |
 |---|---|
-| Un agente lanzado por ManAgents termina, espera respuesta o se para sin acabar | `VigiaDeAgentes`: al arrancar da una vuelta por todos los proyectos, sin avisar; después pregunta cada 6 s solo por los que tienen alguno sin acabar (30 s si todos esperan) |
+| Un agente lanzado por ManAgents termina, espera respuesta o se para sin acabar | `VigiaDeAgentes`: al arrancar da una vuelta por todos los proyectos, sin avisar; después pregunta cada 6 s solo por los que tienen alguno sin acabar (30 s si todos esperan). Al proyecto que no contesta en la primera vuelta se le vuelve a preguntar a los 6 s, a los 12… y como mucho cada 5 minutos, hasta que conteste; del agente que ya ha acabado para entonces no se avisa, porque no se sabe si fue antes de arrancar |
 | Una sesión pide permiso o hace una pregunta con opciones | El gancho `Notification`, que Claude Code lanza si nadie contesta en unos 6 s. En OpenCode los cuenta el plugin de «En vivo» |
 | Una sesión acaba un turno de más de un minuto | `Seguimiento`, desde lo último que hizo la persona: contestar a una pregunta vuelve a empezar la cuenta |
 | Un turno se corta por un error o por el límite de uso, dure lo que dure | El gancho `StopFailure`, que Claude Code lanza en vez de `Stop`. El de un subagente (trae `agent_id`) no cuenta: la conversación sigue |

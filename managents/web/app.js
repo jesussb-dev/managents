@@ -18,6 +18,9 @@ const estado = {
   servicios: null, ocupados: new Set(), registro: null, agentes: null, tope: null, anteriores: false,
   agentesSinContestar: null, // las consultas de agentes que han fallado seguidas: { veces, motivo }
   serviciosSinContestar: null, // y las de servicios
+  // Las herramientas que no contestan por sus agentes aunque otra sí: { herramienta, motivo, veces, sabido }. Con `sabido`
+  // contestó antes, y en `agentes` siguen los suyos de entonces.
+  herramientasSinContestar: [],
   lanzadoSinVer: false, // se ha lanzado un agente y aún no se ha podido leer cómo queda la lista
   modelos: null, herramientaDe: {}, // la herramienta elegida para «Nueva sesión», por proyecto
   motivoDe: {}, // la herramienta que no se puede usar cuyo motivo se está enseñando, por proyecto
@@ -845,6 +848,7 @@ function ponerServicios(lista) {
 let relojServicios;
 let turnoServicios = 0;
 let turnosSinAgentes = 0;
+const TURNOS_SIN_AGENTES = 4;
 
 // Con estos fallos seguidos ya no es uno suelto: se dice, y si aún no se sabe qué agentes hay se pregunta menos. En un
 // equipo sin `claude` fallan todas.
@@ -853,7 +857,8 @@ const FALLOS_SEGUIDOS = 3;
 // contesta es él. Por los agentes puede preguntar a varias herramientas y leer sus informes.
 const TOPE_DE_SERVICIOS = 20000;
 const TOPE_DE_AGENTES = 60000;
-const agentesPorSaber = () => estado.agentes === null || estado.lanzadoSinVer;
+const agentesPorSaber = () => estado.agentes === null || estado.lanzadoSinVer || estado.herramientasSinContestar.some((una) => !una.sabido);
+const vecesSinContestar = () => Math.max(estado.agentesSinContestar?.veces || 0, ...estado.herramientasSinContestar.map((una) => una.veces));
 
 async function vigilar() {
   clearTimeout(relojServicios);
@@ -861,16 +866,16 @@ async function vigilar() {
   const d = estado.detalle;
   if (!d || document.hidden) return;
   const nombre = encodeURIComponent(d.nombre);
-  const tocaAgentes = d.existe && (dialogo.open || turnosSinAgentes >= 4
-    || (agentesPorSaber() && !(estado.agentesSinContestar?.veces >= FALLOS_SEGUIDOS))
+  const tocaAgentes = d.existe && (dialogo.open || turnosSinAgentes >= TURNOS_SIN_AGENTES
+    || (agentesPorSaber() && vecesSinContestar() < FALLOS_SEGUIDOS)
     || (estado.agentes || []).some((agente) => agente.vivo || fusionEnCurso(agente.fusion)));
   turnosSinAgentes = tocaAgentes ? 0 : turnosSinAgentes + 1;
   // Cada consulta se pinta al llegar: que una falle o tarde no cambia lo que se sabía ni retiene lo que conteste la otra.
   // Lo que llega cuando ya se ve otro proyecto no se pinta en él.
-  const preguntar = async (ruta, tope, poner, apuntarFallo) => {
+  const preguntar = async (ruta, tope, poner, apuntarFallo, mas = '') => {
     let hacer;
     try {
-      const datos = await api(`${ruta}?nombre=${nombre}`, undefined, tope);
+      const datos = await api(`${ruta}?nombre=${nombre}${mas}`, undefined, tope);
       hacer = () => poner(datos);
     } catch (error) {
       if (error instanceof SinLlave) throw error;
@@ -881,7 +886,7 @@ async function vigilar() {
   try {
     await Promise.all([
       d.servicios ? preguntar('/api/servicios', TOPE_DE_SERVICIOS, (datos) => ponerServicios(datos.servicios), apuntarFalloDeServicios) : null,
-      tocaAgentes ? preguntar('/api/agentes', TOPE_DE_AGENTES, ponerAgentes, apuntarFalloDeAgentes) : null,
+      tocaAgentes ? preguntar('/api/agentes', TOPE_DE_AGENTES, ponerAgentes, apuntarFalloDeAgentes, '&parcial=1') : null,
     ]);
     if (turno !== turnoServicios) return;
     if (dialogo.open) await leerRegistro();
@@ -1338,7 +1343,17 @@ function sinNoticiasDe(lista, fallos) {
   if (lista !== null && !(veces >= FALLOS_SEGUIDOS)) return undefined;
   return lista?.length ? `${t('Esto es lo último que se supo.')} ${motivo}` : motivo;
 }
-const sinNoticias = () => sinNoticiasDe(estado.agentes, estado.agentesSinContestar);
+
+// De los agentes, además, puede fallar solo una herramienta.
+function sinNoticias() {
+  if (estado.agentes === null || estado.agentesSinContestar?.veces >= FALLOS_SEGUIDOS) return sinNoticiasDe(estado.agentes, estado.agentesSinContestar);
+  return estado.herramientasSinContestar.filter((una) => !una.sabido || una.veces >= FALLOS_SEGUIDOS).map((una) => {
+    const herramienta = nombreDeHerramienta(una.herramienta);
+    const dicho = t('No se pudo preguntar a {herramienta} por sus agentes: {motivo}', { herramienta, motivo: una.motivo });
+    return estado.agentes.some((agente) => agente.herramienta === una.herramienta)
+      ? `${t('De {herramienta} se ve lo último que se supo.', { herramienta })} ${dicho}` : dicho;
+  }).join(' ') || undefined;
+}
 
 function pintarAgentes() {
   const lista = estado.agentes || [];
@@ -1382,30 +1397,43 @@ function apuntarFalloDeAgentes(motivo) {
 }
 
 function ponerAgentes(datos) {
-  if (!datos.agentes) return; // lo pedido se ha hecho, pero no se ha podido leer cómo quedan: se vuelve a preguntar
-  const antes = estado.agentes;
-  const faltaba = sinNoticias() || estado.lanzadoSinVer;
-  estado.agentesSinContestar = null;
-  estado.lanzadoSinVer = false;
-  estado.tope = datos.tope;
-  if (datos.modelos) estado.modelos = datos.modelos;
-  if (JSON.stringify(datos.agentes) === JSON.stringify(antes)) {
-    if (faltaba) repasarAgentes();
+  if (!datos.agentes) { // lo pedido se ha hecho, pero no se ha podido leer cómo quedan: se pregunta en el turno siguiente
+    turnosSinAgentes = TURNOS_SIN_AGENTES;
     return;
   }
-  estado.agentes = datos.agentes;
+  const antes = estado.agentes;
+  const loDicho = () => JSON.stringify([sinNoticias(), agentesPorSaber()]);
+  const seDecia = loDicho();
+  const fallaban = estado.herramientasSinContestar;
+  estado.herramientasSinContestar = (datos.fallos || []).map(({ herramienta, motivo }) => {
+    const previa = fallaban.find((una) => una.herramienta === herramienta);
+    return { herramienta, motivo, veces: (previa?.veces || 0) + 1, sabido: antes !== null && (previa ? previa.sabido : true) };
+  });
+  const falla = (herramienta) => estado.herramientasSinContestar.some((una) => una.herramienta === herramienta);
+  // De la que no contesta se queda lo que se sabía.
+  const agentes = [...datos.agentes, ...(antes || []).filter((agente) => falla(agente.herramienta))]
+    .sort((uno, otro) => (uno.desde < otro.desde) - (uno.desde > otro.desde));
+  estado.agentesSinContestar = null;
+  if (!estado.herramientasSinContestar.length) estado.lanzadoSinVer = false; // el lanzado puede ser de la que falla
+  estado.tope = datos.tope;
+  if (datos.modelos) estado.modelos = datos.modelos;
+  if (JSON.stringify(agentes) === JSON.stringify(antes)) {
+    if (loDicho() !== seDecia) repasarAgentes();
+    return;
+  }
+  estado.agentes = agentes;
   repasarAgentes();
   // Un agente que acaba deja escritas la bitácora y la tarea: se vuelve a leer la bóveda.
   const acabo = (antes || []).some((previo) => SIN_ACABAR.includes(previo.estado)
-    && datos.agentes.some((agente) => agente.id === previo.id && agente.estado !== previo.estado && agente.estado !== 'trabajando'));
-  // Un agente que acabó con el panel cerrado deja su borrador en esta primera consulta, después de
-  // leer el proyecto: la tarea que lo abre se vuelve a leer una vez.
-  const sinSuInforme = antes === null
+    && agentes.some((agente) => agente.id === previo.id && agente.estado !== previo.estado && agente.estado !== 'trabajando'));
+  // Un agente que acabó con el panel cerrado deja su borrador en la primera consulta que contesta su herramienta,
+  // después de leer el proyecto: la tarea que lo abre se vuelve a leer una vez.
+  const sinSuInforme = (antes === null || fallaban.some((una) => !una.sabido && !falla(una.herramienta)))
     && (estado.detalle?.tareas || []).some((tarea) => tarea.revisar && !tarea.informe && !tarea.borrador)
-    && datos.agentes.some((agente) => agente.auto && agente.estado !== 'trabajando');
+    && agentes.some((agente) => agente.auto && agente.estado !== 'trabajando');
   // Al fusionarse un trabajo se marca su tarea y se conserva su informe.
   const fusiono = (antes || []).some((previo) => fusionEnCurso(previo.fusion)
-    && datos.agentes.some((agente) => agente.id === previo.id && agente.fusion?.paso === 'fusionada'));
+    && agentes.some((agente) => agente.id === previo.id && agente.fusion?.paso === 'fusionada'));
   if (acabo || fusiono || sinSuInforme) cargar().catch(fallo);
 }
 
@@ -1488,7 +1516,7 @@ function botonDeAgente(tarea) {
     const boton = h('button', {
       clase: `${BOTON} disabled:cursor-wait disabled:opacity-50`, type: 'button', 'data-foco': foco,
       disabled: lanzando || agentesPorSaber(), // sin saber aún si ya tiene uno, no se ofrece
-      title: (agentesPorSaber() && estado.agentesSinContestar?.motivo) || t('Abre un agente en segundo plano, en su propio worktree, para esta tarea'),
+      title: (agentesPorSaber() && (sinNoticias() || estado.agentesSinContestar?.motivo)) || t('Abre un agente en segundo plano, en su propio worktree, para esta tarea'),
       on: { click: elegir },
     }, icono(AGENTE, 13), lanzando ? t('Lanzando…') : t('Lanzar agente'));
     caja.replaceChildren(boton);
@@ -2022,6 +2050,7 @@ async function cargar() {
       estado.agentes = null;
       estado.agentesSinContestar = null;
       estado.serviciosSinContestar = null;
+      estado.herramientasSinContestar = [];
       estado.lanzadoSinVer = false;
       estado.anteriores = false;
       if (dialogo.open) dialogo.close();

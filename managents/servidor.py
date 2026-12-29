@@ -161,7 +161,7 @@ class Panel:
         self.avisos = avisos.Avisos(configuracion.datos)  # sin escritorio hasta `empezar_a_avisar`
         self.vigia_de_agentes = avisos.VigiaDeAgentes(
             lambda: [proyecto.nombre for proyecto in config.descubrir(configuracion)],
-            lambda nombre: self._agentes(self._buscar(nombre)),
+            lambda nombre: self._los_que_contestan(self._buscar(nombre)),
             lambda nombre, agente: self.avisos.de_agente(nombre, agente, (self._pestana_de(agente) or {}).get("id")),
         )
         self.adjuntados = adjuntados.Adjuntados(lambda id: any(una["id"] == id and una["viva"] for una in self.abiertas.lista()))
@@ -1026,14 +1026,29 @@ class Panel:
         raise Fallo(400, t("Esa herramienta no lanza agentes en este equipo."))
 
     def _agentes(self, proyecto):
+        """Todos sus agentes. Si alguna herramienta no contesta es un fallo: con los que faltan no se puede decidir nada."""
+        lista, fallos = self._los_que_contestan(proyecto)
+        if fallos:
+            raise self._no_contestan(fallos)
+        return lista
+
+    @staticmethod
+    def _no_contestan(fallos):
+        motivos = "; ".join(fallo["motivo"] for fallo in fallos)
+        return Fallo(500, t("No se pudo preguntar por las sesiones en segundo plano: {fallo}", fallo=motivos))
+
+    def _los_que_contestan(self, proyecto):
+        """(agentes, fallos): los de las herramientas que contestan y, de cada una que no, su nombre y el motivo. Con algún
+        fallo la lista está a medias: que un agente no salga en ella no quiere decir que no lo haya."""
         if not proyecto.existe:
-            return []
-        lista = []
+            return [], []
+        lista, fallos = [], []
         for herramienta in self._con_agentes():
             try:
                 suyos = herramienta.listar_agentes(proyecto)
             except FalloDeHerramienta as fallo:
-                raise Fallo(500, t("No se pudo preguntar por las sesiones en segundo plano: {fallo}", fallo=fallo)) from fallo
+                fallos.append({"herramienta": herramienta.nombre, "motivo": str(fallo)})
+                continue
             for agente in suyos:
                 agente["herramienta"] = herramienta.nombre
                 agente.setdefault("adjuntable", True)
@@ -1065,7 +1080,7 @@ class Panel:
                 transcripcion = self._transcripcion(agente)
                 if transcripcion and transcripcion.turno_acabado:
                     agente["estado"] = "esperando"
-        return lista
+        return lista, fallos
 
     def _reconocer(self, proyecto, agente):
         """Si lo lanzó ManAgents, para qué tarea y en qué rama, de lo que apuntó al lanzarlo: el nombre de su sesión, del que
@@ -1127,14 +1142,26 @@ class Panel:
 
     def _agente(self, proyecto, identificador):
         """Una sesión en segundo plano de este proyecto; las de otros no se tocan desde aquí."""
-        for agente in self._agentes(proyecto):
-            if agente["id"] == identificador:
-                return agente
-        raise Fallo(404, t("«{proyecto}» no tiene esa sesión en segundo plano.", proyecto=proyecto.nombre))
+        agente = self._si_esta(proyecto, identificador)
+        if agente is None:
+            raise Fallo(404, t("«{proyecto}» no tiene esa sesión en segundo plano.", proyecto=proyecto.nombre))
+        return agente
 
-    def agentes(self, nombre):
+    def _si_esta(self, proyecto, identificador):
+        """El agente, o None si no lo hay. Si no sale y alguna herramienta no contesta, no se sabe: es un fallo."""
+        lista, fallos = self._los_que_contestan(proyecto)
+        agente = next((uno for uno in lista if uno["id"] == identificador), None)
+        if agente is None and fallos:
+            raise self._no_contestan(fallos)
+        return agente
+
+    def agentes(self, nombre, parcial=False):
+        """`parcial`: si una herramienta no contesta, vale con los agentes de las demás. Tiene que pedirlo quien sepa leer
+        `fallos`: una aplicación de antes daría por borrados los que faltan."""
         proyecto = self._buscar(nombre)
-        lista = self._agentes(proyecto)
+        lista, fallos = self._los_que_contestan(proyecto)
+        if fallos and not (parcial and len(fallos) < len(self._con_agentes())):
+            raise self._no_contestan(fallos)
         for agente in lista:
             agente["conservado"] = self._conservado(proyecto, agente) if agente["auto"] else False
             agente["fusion"] = self.fusiones.para_la_pagina(agente["id"])
@@ -1150,7 +1177,7 @@ class Panel:
                         self._informes[agente["id"]] = clave
                 except OSError as error:  # que no se pueda guardar no tumba la lista
                     print(t("managents: no se pudo guardar el informe del agente {id}: {error}", id=agente['id'], error=error), file=sys.stderr)
-        return {"agentes": lista, "tope": self.configuracion.tope_agente, "modelos": self._opciones_de_agente()}
+        return {"agentes": lista, "fallos": fallos, "tope": self.configuracion.tope_agente, "modelos": self._opciones_de_agente()}
 
     def _opciones_de_agente(self):
         """Con qué se puede lanzar: los modelos de cada herramienta, cada uno con la suya. Por defecto,
@@ -1664,8 +1691,8 @@ class Panel:
         proyecto = self._buscar(nombre)
         try:
             agente = self._agente(proyecto, identificador)
-        except Fallo:
-            return self._informe_sin_agente(proyecto, identificador)
+        except Fallo as no_sale:
+            return self._informe_sin_agente(proyecto, identificador, no_sale)
         if not agente["auto"]:
             raise Fallo(409, t("Solo tienen informe los agentes que lanza ManAgents."))
         texto, estado = self._su_informe(proyecto, agente)
@@ -1687,13 +1714,14 @@ class Panel:
             "guardado": self._en_la_boveda(proyecto, ruta) if ruta else None,
         }
 
-    def _informe_sin_agente(self, proyecto, identificador):
-        texto, estado = self._texto_sin_agente(proyecto, identificador)
+    def _informe_sin_agente(self, proyecto, identificador, no_sale):
+        texto, estado = self._texto_sin_agente(proyecto, identificador, no_sale)
         return self._respuesta_de_informe(proyecto, {"id": identificador, "estado": "desconocido"}, texto, estado)
 
-    def _texto_sin_agente(self, proyecto, identificador):
+    def _texto_sin_agente(self, proyecto, identificador, no_sale):
         """(informe, estado) de un agente que ya no está en la lista (se borró con `claude rm`): su borrador o el
-        conservado, si ManAgents lo lanzó para este proyecto."""
+        conservado, si ManAgents lo lanzó para este proyecto. `no_sale`: el fallo al buscarlo; si es que su herramienta no
+        contesta, sin informe se dice eso, y no que no lo haya."""
         datos = self.configuracion.datos
         apunte, fallo = informe.lo_apuntado(datos, identificador) if agentes._ID.fullmatch(identificador) else ({}, None)
         if fallo:  # de qué proyecto es lo dicen también sus informes
@@ -1703,13 +1731,13 @@ class Panel:
                 raise Fallo(500, str(fallo))
             apunte = {"proyecto": proyecto.nombre if conservado else de_quien, "informe": conservado}
         if apunte.get("proyecto") != proyecto.nombre:
-            raise Fallo(404, t("«{proyecto}» no tiene esa sesión en segundo plano.", proyecto=proyecto.nombre))
+            raise no_sale
         conservado = boveda.leer(Path(apunte["informe"])) if apunte.get("informe") else ""
         if informe.conservado(conservado):
             return conservado, "conservado"
         borrador = boveda.leer(informe.borrador(datos, identificador))
         if not borrador:
-            raise Fallo(404, t("Ese agente no dejó informe."))
+            raise Fallo(404, t("Ese agente no dejó informe.")) if no_sale.estado == 404 else no_sale
         return borrador, "borrador"
 
     # ---- Aprobar y fusionar su rama ----
@@ -1798,7 +1826,7 @@ class Panel:
 
     def _para_aprobar(self, proyecto, identificador, rama):
         """Lo que necesita el botón de «Cambios»: si se puede, por qué no, y qué va a pasar."""
-        agente = next((uno for uno in self._agentes(proyecto) if uno["id"] == identificador), None)
+        agente = self._si_esta(proyecto, identificador)
         if agente is None:
             return None
         motivo = self._por_que_no_se_aprueba(agente, rama)
@@ -1889,8 +1917,8 @@ class Panel:
         else:
             try:
                 agente = self._agente(proyecto, identificador)
-            except Fallo:
-                texto = self._texto_sin_agente(proyecto, identificador)[0]
+            except Fallo as no_sale:
+                texto = self._texto_sin_agente(proyecto, identificador, no_sale)[0]
             else:
                 if not agente["auto"]:
                     raise Fallo(409, t("Solo tienen informe los agentes que lanza ManAgents."))
@@ -1906,7 +1934,8 @@ class Panel:
         cabecera = boveda.leer_cabecera(texto)[0]
         apuntados = informe.commits_de(cabecera)
         if agente is None and not apuntados:  # de un informe de antes: quizá su agente siga en la lista
-            agente = next((uno for uno in self._agentes(proyecto) if uno["auto"] and uno["id"] == cabecera.get("agente")), None)
+            agente = self._si_esta(proyecto, cabecera.get("agente"))
+            agente = agente if agente and agente["auto"] else None
         rama = informe.Rama(cabecera.get("rama") or None)
         transcripcion = self._transcripcion(agente) if agente else None
         if transcripcion is not None:
@@ -2083,7 +2112,7 @@ class Manejador(BaseHTTPRequestHandler):
             if partes.path == "/api/registro":
                 return panel.registro(_campo(consulta, "nombre", str), _campo(consulta, "servicio", str))
             if partes.path == "/api/agentes":
-                return panel.agentes(_campo(consulta, "nombre", str))
+                return panel.agentes(_campo(consulta, "nombre", str), parcial=consulta.get("parcial") == "1")
             if partes.path == "/api/agente":
                 return panel.registro_de_agente(_campo(consulta, "nombre", str), _campo(consulta, "id", str))
             if partes.path == "/api/informe":

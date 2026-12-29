@@ -338,12 +338,13 @@ class Avisos:
 class VigiaDeAgentes:
     """Pregunta por los agentes sin acabar y dice cuándo cambia alguno de forma que interese a la persona.
 
-    `proyectos()` da los nombres, `agentes(nombre)` los de uno (como `Panel._agentes`) y `avisar(nombre, agente)`
-    recibe el que acaba, espera respuesta o se para. Al empezar da una vuelta por todos los proyectos, sin
+    `proyectos()` da los nombres, `agentes(nombre)` los de uno y las herramientas que no contestan (como
+    `Panel._los_que_contestan`) y `avisar(nombre, agente)` recibe el que acaba, espera respuesta o se para. Al empezar da una vuelta por todos los proyectos, sin
     avisar; después solo pregunta por los que tienen alguno sin acabar. `paso` es una vuelta del hilo.
 
-    El proyecto que no contesta en la primera queda pendiente, y se le vuelve a preguntar cada vez más tarde. De su
-    primera respuesta tampoco se avisa: un agente ya acabado pudo hacerlo antes de arrancar, y la lista no dice cuándo.
+    El proyecto que no contesta en la primera, o que contesta a medias, queda pendiente, y se le vuelve a preguntar cada vez
+    más tarde. De su primera respuesta tampoco se avisa: un agente ya acabado pudo hacerlo antes de arrancar, y la lista no
+    dice cuándo.
     """
 
     SIN_ACABAR = ("trabajando", "esperando")
@@ -398,8 +399,7 @@ class VigiaDeAgentes:
         self._pendientes = [proyecto for proyecto in hay if self._pendientes is None or proyecto in self._pendientes]
 
     def _empezar_a_seguir(self, proyecto, lista):
-        """Con la primera respuesta de un pendiente. Del que se lanzó desde aquí ya se sabe más: se deja como está."""
-        self._pendientes.remove(proyecto)
+        """Con lo que contesta un pendiente. Del que se lanzó desde aquí, o ya se sigue, se sabe más: se deja como está."""
         with self._cerrojo:
             for agente in lista:
                 if agente["auto"] and agente["estado"] in self.SIN_ACABAR:
@@ -407,7 +407,7 @@ class VigiaDeAgentes:
                     donde[agente["id"]] = donde.get(agente["id"]) or (proyecto, agente["estado"])
 
     def _preguntar(self, proyecto):
-        """Sus agentes, o None si ahora no se sabe: se vuelve a preguntar en la siguiente vuelta."""
+        """Sus agentes y quién no contesta, o None si ahora no se sabe: se vuelve a preguntar en la siguiente vuelta."""
         try:
             return self._agentes(proyecto)
         except Exception:
@@ -422,14 +422,17 @@ class VigiaDeAgentes:
             self._repasar_pendientes()
             proyectos += self._pendientes or ()
         for proyecto in dict.fromkeys(proyectos):
-            lista = self._preguntar(proyecto)
-            if lista is None:
+            contestado = self._preguntar(proyecto)
+            if contestado is None:
                 continue
+            lista, fallos = contestado
             if proyecto in (self._pendientes or ()):
                 self._empezar_a_seguir(proyecto, lista)
+                if not fallos:
+                    self._pendientes.remove(proyecto)
             ahora = {agente["id"]: agente for agente in lista}
             for id, (de, estado) in antes.items():
-                if de == proyecto:
+                if de == proyecto and (id in ahora or not fallos):  # el que falta en una lista a medias no ha desaparecido
                     self._comparar(id, proyecto, estado, ahora.get(id))
         if toca:  # desde que acaba: con muchos que no contestan, la vuelta puede durar más que la espera
             self._espera = min(self._espera * 2, ESPERA_MAXIMA) or CADA_AGENTES

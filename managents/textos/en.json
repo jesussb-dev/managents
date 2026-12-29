@@ -966,5 +966,7 @@
   "Ponerle nombre": "Give it a name",
   "Si lo dejas vacío, vuelve el automático.": "Leave it empty to go back to the automatic one.",
   "Guardar": "Save",
-  "Esto es lo último que se supo.": "This is the last that was known."
+  "Esto es lo último que se supo.": "This is the last that was known.",
+  "De {herramienta} se ve lo último que se supo.": "What you see from {herramienta} is the last that was known.",
+  "No se pudo preguntar a {herramienta} por sus agentes: {motivo}": "Could not ask {herramienta} about its agents: {motivo}"
 }

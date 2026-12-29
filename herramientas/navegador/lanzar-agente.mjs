@@ -3,7 +3,8 @@ import { conectar } from './cdp.mjs';
 
 // Lanzar un agente una sola vez: «Lanzando…», su estado en la tarea, que repintar la lista no devuelva el botón, el
 // segundo lanzamiento rechazado, y el botón otra vez al borrarlo. Y lo mismo cuando falla la consulta de agentes: ni
-// desaparecen ni se ofrece otro, y lo que cambie mientras tanto se nota después. Con el agente simulado de la demostración:
+// desaparecen ni se ofrece otro, y lo que cambie mientras tanto se nota después; también si, de dos herramientas, solo falla
+// una (el agente de OpenCode se lo inventa el guion). Con el agente simulado de la demostración:
 //   LC_ALL=es_ES.UTF-8 MANAGENTS_DEMO_PASO=<carpeta>/paso python3 demo-con-agente.py > <carpeta>/demo.log
 // El agente no avanza hasta que este guion se lo dice en `paso`: así da igual lo que tarden las capturas.
 // Uso: node lanzar-agente.mjs <carpeta> [puerto de Chrome]
@@ -44,7 +45,15 @@ await c.enviar('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
     const es = (cual) => String(ruta).startsWith(cual);
     if (es('/api/agentes?')) {
       __turnos.push('agentes');
-      if (__falla.agentes) return falla();
+      if (__falla.agentes || (__falla.una && !ruta.includes('&parcial=1'))) return falla();
+      if (__falla.con_opencode) {
+        const datos = await (await pedir(ruta, mas)).json();
+        const suyo = { id: '0a1b2c3d', herramienta: 'opencode', tarea: 'Un encargo de OpenCode', nombre: '', auto: true, estado: 'terminado', vivo: false,
+          desde: '2026-01-01T00:00:00', rama: null, rama_de_su_tarea: null, sesion: null, adjuntable: false, conservado: false, fusion: null };
+        datos.agentes = [...datos.agentes, suyo].filter((agente) => agente.herramienta !== __falla.una);
+        datos.fallos = __falla.una ? [{ herramienta: __falla.una, motivo: '${NO_CONTESTA}' }] : [];
+        return contesta(datos);
+      }
     }
     if (es('/api/servicios?') && __falla.servicios) return falla();
     if (es('/api/agente') && mas?.method === 'POST') {
@@ -128,6 +137,38 @@ await poner({}, false);
 await c.hasta(`!${bloque}.includes('${NO_CONTESTA}')`, 10000, 'el aviso se va al contestar');
 comprobar(await c.evaluar(sigueAhi), 'y al contestar otra vez, solo se va el aviso');
 
+// Con dos herramientas, falla una: se ven los de la otra, y de la que falla lo que se sabía, si se sabía
+const NOMBRES = { 'claude-code': 'Claude Code', opencode: 'OpenCode' };
+const otroBoton = `${OTRA}.querySelector('[data-foco^="agente-"]')`;
+const DE_OPENCODE = 'Un encargo de OpenCode';
+await poner({ con_opencode: true }, true);
+await c.hasta(`${bloque}.includes('${DE_OPENCODE}')`, 10000, 'el agente de OpenCode');
+for (const una of Object.keys(NOMBRES)) {
+  const porQue = `No se pudo preguntar a ${NOMBRES[una]} por sus agentes: ${NO_CONTESTA}`;
+  await poner({ con_opencode: true, una }, false);
+  await c.hasta(`/agentes 2500/.test(__turnos.join(' '))`, 15000, 'una consulta a medias');
+  comprobar(await c.evaluar(`${sigueAhi} && ${bloque}.includes('${DE_OPENCODE}') && !${bloque}.includes('${NO_CONTESTA}')`), `${una} falla una vez: siguen los dos agentes, sin decir nada`);
+  await poner({ con_opencode: true, una }, true);
+  await consultas(4);
+  comprobar(await c.evaluar(`${sigueAhi} && ${bloque}.includes('${DE_OPENCODE}') && ${bloque}.includes('De ${NOMBRES[una]} se ve lo último que se supo. ${porQue}')`), 'si dura, siguen y dice de cuál es lo último que se supo y por qué');
+  await poner({ con_opencode: true }, true);
+  await c.hasta(`!${bloque}.includes('${NO_CONTESTA}')`, 10000, 'el aviso se va al contestar');
+  // Al volver a entrar en el proyecto no se sabe nada de antes.
+  await poner({ con_opencode: true, una }, true);
+  for (const nombre of ['Marea', 'Faro']) {
+    await c.evaluar(`[...document.querySelectorAll('#proyectos button')].find((uno) => uno.textContent.trim().startsWith('${nombre}')).click()`);
+    await c.hasta(`document.querySelector('h1').textContent === '${nombre}'`, 10000, nombre);
+  }
+  await c.hasta(`${bloque}.includes('${porQue}')`, 10000, 'por qué faltan los de la que no ha contestado nunca');
+  const seVen = await c.evaluar(`[!!${BLOQUE}.querySelector('[data-foco^="parar-"]'), ${bloque}.includes('${DE_OPENCODE}'), ${otroBoton}.disabled && ${otroBoton}.title.includes('${porQue}')]`);
+  comprobar(String(seVen) === String([una !== 'claude-code', una !== 'opencode', true]), `sin haber contestado nunca ${una}, se ven solo los de la otra, y no se ofrece lanzar: ${seVen}`);
+  await c.captura(`${SALIDA}/lanzar-2-sin-${una}.png`);
+  await poner({ con_opencode: true }, true);
+  await c.hasta(`!${otroBoton}.disabled && ${sigueAhi} && ${bloque}.includes('${DE_OPENCODE}')`, 10000, 'todo, al contestar las dos');
+}
+await poner({}, false);
+await c.hasta(`!${bloque}.includes('${DE_OPENCODE}')`, 10000, 'sin el agente inventado');
+
 // 3. Parado y borrado
 await c.clic('[data-foco^="parar-"]');
 await c.hasta(`${dice}.startsWith('Parado sin acabar')`, 15000, 'parado');
@@ -144,6 +185,10 @@ await lanzar();
 await c.hasta(`document.getElementById('aviso').textContent.startsWith('Agente lanzado')`, 15000, 'lanzado');
 await consultas(4);
 comprobar(await c.evaluar(`!!${boton} && ${boton}.disabled`), 'lanzado sin poder leer cómo queda, no se ofrece otro');
+await poner({ con_opencode: true, una: 'claude-code' }, true); // la lista contesta, pero sin los de la herramienta que lo ha lanzado
+await c.hasta(`${bloque}.includes('${DE_OPENCODE}')`, 10000, 'la lista a medias');
+await consultas(2);
+comprobar(await c.evaluar(`!!${boton} && ${boton}.disabled`), 'tampoco con la lista a medias: que no salga en ella no es que no esté');
 await poner({}, true);
 await c.hasta(`${dice} === 'Trabajando…'`, 15000, 'en marcha otra vez');
 await poner({ agentes: true }, true);

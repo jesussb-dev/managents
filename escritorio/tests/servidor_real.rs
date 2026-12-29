@@ -310,8 +310,9 @@ fn lo_que_esta_en_marcha_y_con_que_se_lanza_un_agente() {
     let marcha = Marcha { servicios: Some(servicios), ..Default::default() };
     assert!(!marcha.con_prisa(), "nada está cambiando");
 
-    let Agentes { agentes, tope, modelos } = cliente.pedir(&de_faro("/api/agentes")).unwrap();
-    assert!(agentes.is_empty() && tope > 0);
+    let todos = con_consulta("/api/agentes", &[("nombre", "Faro"), ("parcial", "1")]);
+    let Agentes { agentes, fallos, tope, modelos } = cliente.pedir(&todos).unwrap();
+    assert!(agentes.is_empty() && fallos.is_empty() && tope > 0);
     assert_eq!(modelos.iter().filter(|modelo| modelo.defecto).count(), 1, "{modelos:?}");
 
     // La demostración no lanza ninguno, y dice por qué; una tarea que ya no es esa ni se intenta.

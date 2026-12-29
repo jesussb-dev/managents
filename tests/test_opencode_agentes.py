@@ -147,6 +147,20 @@ class Lanzar(Base):
         self.assertEqual((apunte["nombre"], apunte["tarea"]), ("auto · Demo · Arreglar la cola", "Arreglar la cola"))
         self.assertIn("- nota de debajo\n", (self.carpeta / "0a1b2c3d" / "instrucciones.md").read_text(encoding="utf-8"))
 
+    def test_systemd_no_cambia_las_variables_de_lo_que_se_le_encarga(self):
+        """systemd pone en `${VAR}` y `$VAR` su valor, o nada, y lee `$$` como un `$`: cada `$` va doble, menos en
+        el guion, que ya cuenta con ello."""
+        orden = oa.orden_de_lanzamiento(
+            "0a1b2c3d", self.carpeta / "0a1b2c3d", "/w/$W", "/o/${O}", "m/$M", "$N", "usa ${HOME} y $$ al 5 %", 20, {}, {}, [],
+            self.raiz / "datos" / "agentes" / "a.jsonl",
+        )
+        self.assertEqual(
+            orden[orden.index("--") + 1 :],
+            ["/bin/sh", "-c", oa.CON_REINTENTO, "sh", "/o/$${O}", "run", "--auto", "--format", "json", "--title", "$$N",
+             "--dir", "/w/$$W", "-m", "m/$$M", "usa $${HOME} y $$$$ al 5 %"],
+        )
+        self.assertIn("--working-directory=/w/$W", orden)  # ahí systemd no cambia nada
+
     def arrancar(self, *intentos):
         """Ejecuta el guion de la unidad con un `opencode` que en cada intento hace lo que se le diga: (sucesos, error,
         código). Devuelve el código y cuántas veces lo intentó."""

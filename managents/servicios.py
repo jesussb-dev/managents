@@ -139,6 +139,14 @@ def carpeta(proyecto, servicio):
     return Path(proyecto.ruta) / servicio.directorio
 
 
+def tal_cual(argumentos):
+    """Argumentos de una unidad de systemd, para que le lleguen al programa como están escritos: systemd cambia
+    `${VAR}` y `$VAR` por su valor, o por nada, y `$$` es un `$`. `systemd-run --expand-environment=no` haría lo
+    mismo, pero solo existe desde systemd 254. No vale para el ejecutable: su ruta la busca `systemd-run` sin
+    cambiar nada."""
+    return [argumento.replace("$", "$$") for argumento in argumentos]
+
+
 def orden_de_arranque(proyecto, servicio, camino):
     if servicio.tipo == "compose":
         return ["docker", "compose", "up", "-d"]
@@ -160,7 +168,7 @@ def orden_de_arranque(proyecto, servicio, camino):
         *[f"--setenv={clave}={valor}" for clave, valor in entorno.items()],
         "--",
         ejecutable,
-        *argumentos,
+        *tal_cual(argumentos),
     ]
 
 

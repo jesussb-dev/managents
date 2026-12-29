@@ -282,7 +282,8 @@ Lo que un proyecto necesita para funcionar se define en la configuración, nunca
 
 `id` (minúsculas, cifras y guiones) y `tipo` son obligatorios. `directorio` es relativo a la raíz del
 proyecto. `orden` es una lista con el ejecutable y sus argumentos, sin intérprete de órdenes salvo que
-se pida `sh -c`. Un `proceso` admite también `entorno` y `puerto`.
+se pida `sh -c`. Sus argumentos llegan al programa como están escritos: un `${VAR}` no se cambia por su valor,
+salvo que lo haga el propio programa o el `sh -c`. Un `proceso` admite también `entorno` y `puerto`.
 
 **`compose`** usa `docker compose up -d`, `stop` y `ps`. Está en marcha si hay contenedores arriba y
 ninguno caído; uno que terminó bien su trabajo no cuenta como caído. Mientras alguno no esté sano sale

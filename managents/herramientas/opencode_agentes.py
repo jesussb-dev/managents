@@ -323,7 +323,7 @@ class AgentesDeOpenCode:
                     "antes de lanzar otro.", worktree=worktree)
             )
         identificador = self.nuevo_id()
-        while self._suya(identificador).exists() or informe.leer_apunte(configuracion.datos, identificador):
+        while self._suya(identificador).exists() or informe.hay_apunte(configuracion.datos, identificador):
             identificador = self.nuevo_id()
 
         base = self._git("rev-parse", "HEAD", donde=proyecto.ruta)

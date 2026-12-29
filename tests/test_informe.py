@@ -400,6 +400,13 @@ class LasAfirmaciones(unittest.TestCase):
         self.assertEqual(self.escribir({"otra": 1})[2], "El fichero de afirmaciones no trae la lista «afirmaciones».")
         self.assertIn("antes de que ManAgents pidiera", informe.leer_afirmaciones(None)[2])
 
+    def test_si_no_se_pueden_leer_no_pasa_por_que_no_las_dejara(self):
+        self.ruta.mkdir()
+        for leer in (informe.leer_afirmaciones, informe.leer_entrada):
+            with self.subTest(leer=leer.__name__), self.assertRaises(boveda.NotaIlegible):
+                leer(self.ruta)
+        self.assertEqual(informe.leer_entrada(self.ruta / "no"), (None, None))
+
     def test_no_se_cotejan_mas_de_las_que_caben(self):
         afirmaciones, _, problema = self.escribir([{"afirmacion": str(n)} for n in range(informe.MAS_AFIRMACIONES + 5)])
         self.assertEqual(len(afirmaciones), informe.MAS_AFIRMACIONES)
@@ -422,6 +429,9 @@ class ComoAcabo(unittest.TestCase):
         self.assertEqual(informe.como_acabo("parado", self.t(False, 1795), 30, False), "No terminó su turno: la paró el tope de 30 min.")
         self.assertEqual(informe.como_acabo("parado", self.t(False, 1795), 30, True), "No terminó su turno: la pararon desde el panel.")
         self.assertIn("ni llegara el tope", informe.como_acabo("parado", self.t(False, 600), 30, False))
+        # Sin saber su tope ni si se paró a mano no se le echa a nadie.
+        for duracion in (600, 1795):
+            self.assertIn("no consta si la pararon", informe.como_acabo("parado", self.t(False, duracion), 30, None))
 
     def test_terminado_trabajando_y_esperando(self):
         self.assertEqual(informe.como_acabo("terminado", self.t(True), 30, False), "Terminó su turno solo.")
@@ -879,6 +889,27 @@ class Guardar(unittest.TestCase):
                     anotar()
                 self.assertEqual(error.exception.errno, errno.EMFILE)
         self.assertEqual(informe.leer_apunte(datos, "cb35fa6e"), {"informe": "x.md"})
+
+    def test_un_apunte_que_no_esta_no_es_uno_que_no_se_lee_ni_uno_roto(self):
+        datos = Path(self.notas) / "datos"
+        informe.apuntar(datos, "cb35fa6e", {"informe": "x.md"})
+        (fichero,) = (datos / "agentes").iterdir()
+        self.assertEqual(informe.lo_apuntado(datos, "cb35fa6e"), ({"informe": "x.md"}, None))
+        self.assertEqual(informe.lo_apuntado(datos, "00000000"), ({}, None))
+        self.assertEqual([informe.hay_apunte(datos, uno) for uno in ("cb35fa6e", "00000000")], [True, False])
+        for roto in ('{"informe": "x.m', "[]", ""):
+            with self.subTest(roto=roto):
+                fichero.write_text(roto, encoding="utf-8")
+                with self.assertRaises(informe.ApunteRoto) as error:
+                    informe.leer_apunte(datos, "cb35fa6e")
+                self.assertIn(str(fichero), str(error.exception))
+        fichero.unlink()
+        fichero.mkdir()
+        with self.assertRaises(boveda.NotaIlegible) as error:
+            informe.leer_apunte(datos, "cb35fa6e")
+        self.assertNotIsInstance(error.exception, informe.ApunteRoto)
+        self.assertIn(str(fichero), str(error.exception))
+        self.assertTrue(informe.hay_apunte(datos, "cb35fa6e"))  # no se lanza otro agente con su identificador
 
     def test_un_apunte_roto_se_aparta_entero(self):
         datos = Path(self.notas) / "datos"

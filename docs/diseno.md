@@ -330,6 +330,10 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   ha parado, vale como cualquier parada. Si sigue en marcha, se deshace el apunte, se le sigue vigilando y se dice que no se
   pudo. Si no se puede saber, se dice así: el apunte se queda, porque es verdad que se pidió, y se le sigue, para que el aviso
   saque de dudas.
+- **Si no se puede leer** su apunte o lo que dejó el agente, hay informe igual: dice qué fichero es, qué le falta y, si se
+  paró, que no consta quién lo hizo. Lo apunta en su cabecera (`falta`) y se rehace en la siguiente consulta, con la entrada de la
+  bitácora, hasta que esté entero; mientras tanto no se puede conservar. Un apunte roto no se arregla solo: ese informe se queda
+  como está y sí se conserva.
 - **Tope de tiempo.** 30 minutos por defecto (`tope_agente`). Lo vigila systemd, así que se cumple
   aunque el panel esté cerrado. Si no se puede poner el tope, aunque sea porque systemd falta o no contesta, el agente se
   para; y si no se deja, el error dice que sigue trabajando y con qué orden pararlo.

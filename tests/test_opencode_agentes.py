@@ -298,7 +298,8 @@ class Lanzar(Base):
     def test_no_repite_el_identificador_de_otro_agente(self):
         informe.apuntar(self.configuracion.datos, "0a1b2c3d", {"proyecto": "Demo"})  # uno de Claude Code
         self.apuntado("11112222")
-        self.ids[:] = ["0a1b2c3d", "11112222", "33334444"]
+        (self.configuracion.datos / "agentes" / "22223333.json").write_text("{", encoding="utf-8")  # roto, pero es de otro
+        self.ids[:] = ["0a1b2c3d", "11112222", "22223333", "33334444"]
         self.assertEqual(self.lanzar()["id"], "33334444")
 
     def test_solo_toma_tareas_abiertas_marcadas_con_auto(self):

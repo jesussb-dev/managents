@@ -1045,7 +1045,7 @@ class Panel:
     def _nombre_propuesto(self, agente):
         """El que se ha puesto el propio agente (nombrar.py): está en su fichero, junto a sus afirmaciones, hasta que se
         borra. Los que no lanza ManAgents no tienen."""
-        apunte = informe.leer_apunte(self.configuracion.datos, agente["id"]) or {}
+        apunte, _ = informe.lo_apuntado(self.configuracion.datos, agente["id"])
         if not apunte.get("afirmaciones"):
             return ""
         try:
@@ -1091,8 +1091,9 @@ class Panel:
                 if self._informes.get(agente["id"]) == clave:
                     continue
                 try:
-                    self._informe(proyecto, agente)
-                    self._informes[agente["id"]] = clave
+                    texto, _ = self._informe(proyecto, agente)
+                    if not boveda.leer_cabecera(texto)[0].get("falta"):  # si le falta algo, se vuelve a mirar
+                        self._informes[agente["id"]] = clave
                 except OSError as error:  # que no se pueda guardar no tumba la lista
                     print(t("managents: no se pudo guardar el informe del agente {id}: {error}", id=agente['id'], error=error), file=sys.stderr)
         return {"agentes": lista, "tope": self.configuracion.tope_agente, "modelos": self._opciones_de_agente()}
@@ -1241,7 +1242,7 @@ class Panel:
 
     def _apuntar_parada_de_ahora(self, identificador):
         """Devuelve lo que había apuntado, por si hay que deshacerlo."""
-        antes = (informe.leer_apunte(self.configuracion.datos, identificador) or {}).get("parado_a_mano")
+        antes = informe.lo_apuntado(self.configuracion.datos, identificador)[0].get("parado_a_mano")
         self._apuntar_parada(identificador, datetime.now().astimezone().isoformat(timespec="seconds"))
         return antes
 
@@ -1339,7 +1340,9 @@ class Panel:
             self._quitar_agente(proyecto, agente, herramienta)
         except FalloDeHerramienta as fallo:
             raise Fallo(409, t("No se pudo borrar el agente: {fallo}", fallo=fallo)) from fallo
-        apunte = informe.leer_apunte(self.configuracion.datos, agente["id"]) or {}
+        apunte, fallo = informe.lo_apuntado(self.configuracion.datos, agente["id"])
+        if fallo:
+            print(t("managents: se borró el agente {id}, pero pueden quedar sus afirmaciones en los datos de ManAgents: {error}", id=agente["id"], error=fallo), file=sys.stderr)
         try:
             if agente.get("sesion"):
                 herramienta.borrar_sesion(proyecto, self.configuracion, agente["sesion"])
@@ -1372,11 +1375,15 @@ class Panel:
         return "parado" if agente.get("sesion_parada") else agente["estado"]
 
     def _ruta_del_informe(self, proyecto, agente, apunte):
-        """Dónde va al conservarlo: la que se le dio al lanzarlo o, si es de antes, una con su fecha de inicio."""
+        """Dónde está conservado o irá al conservarlo: la que se le dio al lanzarlo o, si no consta (es de antes, o no se
+        puede leer su apunte), la del que ya se conservó o una con su fecha de inicio."""
         if not proyecto.notas:
             return None
         if apunte.get("informe"):
             return Path(apunte["informe"])
+        ya_conservado = informe.conservado_de(proyecto.notas, agente["id"])
+        if ya_conservado:
+            return ya_conservado
         momento = informe.segundos_de(agente.get("desde"))
         nombre = (agente.get("rama") or "").removeprefix("worktree-") or agente["id"]
         cuando = datetime.fromtimestamp(momento) if momento is not None else datetime.now()
@@ -1384,7 +1391,7 @@ class Panel:
         return informe.rutas(proyecto.notas, self.configuracion.datos, proyecto.nombre, worktree, cuando)[1]
 
     def _conservado(self, proyecto, agente):
-        apunte = informe.leer_apunte(self.configuracion.datos, agente["id"]) or {}
+        apunte, _ = informe.lo_apuntado(self.configuracion.datos, agente["id"])
         ruta = self._ruta_del_informe(proyecto, agente, apunte)
         return bool(ruta) and informe.conservado(boveda.leer(ruta))
 
@@ -1403,9 +1410,10 @@ class Panel:
     def _informe(self, proyecto, agente):
         """(texto, estado): `conservado` (el de la bóveda, que ya no cambia), `trabajando` (calculado al
         vuelo), `borrador` (en los datos de ManAgents; no se rehace mientras ni su estado, ni su sesión,
-        ni el idioma cambien, y si su sesión ya no está se queda el que había) o `guardado` (uno que dejó en la bóveda
-        el ManAgents de antes, cuando ya no queda de dónde rehacerlo)."""
-        apunte = informe.leer_apunte(self.configuracion.datos, agente["id"]) or {}
+        ni el idioma cambien, y si su sesión ya no está se queda el que había; al que le falta algo que no se pudo leer,
+        sí: `informe.por_rehacer`) o `guardado` (uno que dejó en la bóveda el ManAgents de antes, cuando ya no queda de
+        dónde rehacerlo)."""
+        apunte, fallo = informe.lo_apuntado(self.configuracion.datos, agente["id"])
         definitivo = self._ruta_del_informe(proyecto, agente, apunte)
         en_la_boveda = boveda.leer(definitivo) if definitivo else ""
         if informe.conservado(en_la_boveda):
@@ -1418,7 +1426,8 @@ class Panel:
             previo = boveda.leer(borrador)
             cabecera = boveda.leer_cabecera(previo)[0]
             hecho_con = (cabecera.get("estado"), cabecera.get("fin"), cabecera.get("idioma", idioma.ORIGEN))
-            if previo and (transcripcion is None or hecho_con == (estado, transcripcion.fin or "", idioma.actual())):
+            vale = previo and not informe.por_rehacer(cabecera, transcripcion is not None, fallo)
+            if vale and (transcripcion is None or hecho_con == (estado, transcripcion.fin or "", idioma.actual())):
                 if transcripcion is not None and "punta" not in cabecera:  # de antes de que se apuntara
                     hechos_de_git = self._hechos_de_git(proyecto, agente, transcripcion)[0]
                     if hechos_de_git.punta:
@@ -1428,9 +1437,28 @@ class Panel:
             if transcripcion is None and en_la_boveda:
                 return en_la_boveda, "guardado"
         hechos_de_git, worktree, fin = self._hechos_de_git(proyecto, agente, transcripcion)
-        if not trabajando:
-            self._apuntar_en_bitacora(proyecto, agente, fin, hechos_de_git)
-        afirmaciones, pendientes, problema = informe.leer_afirmaciones(apunte.get("afirmaciones"))
+        ruta_de_afirmaciones = apunte.get("afirmaciones")
+        afirmaciones, pendientes, falta = [], [], ""
+        if fallo:
+            falta = informe.ROTO if isinstance(fallo, informe.ApunteRoto) else informe.SIN_LEER
+            problema = t(
+                "No se pudo leer lo que ManAgents apuntó de este agente: faltan sus afirmaciones, puede faltar su entrada en la "
+                "bitácora y no consta con qué tope se lanzó. {error}", error=fallo)
+            # Dónde se le pidió dejarlas no consta: si las escribió, no es escribir fuera de sitio.
+            suyas = [ruta for ruta in (transcripcion.escritos if transcripcion else []) if self._son_afirmaciones(ruta)]
+            ruta_de_afirmaciones = suyas[-1] if suyas else None
+        else:
+            try:
+                afirmaciones, pendientes, problema = informe.leer_afirmaciones(ruta_de_afirmaciones)
+            except boveda.NotaIlegible as error:
+                falta, problema = informe.SIN_LEER, t("Faltan sus afirmaciones y lo que dejó para la bitácora. {error}", error=error)
+            try:
+                if not trabajando:
+                    self._apuntar_en_bitacora(proyecto, agente, fin, hechos_de_git)
+            except boveda.NotaIlegible as error:
+                if not falta:
+                    sin_entrada = t("Su entrada en la bitácora no se pudo apuntar. {error}", error=error)
+                    falta, problema = informe.SIN_LEER, f"{problema} {sin_entrada}" if problema else sin_entrada
         de_la_tarea = [tarea for tarea in self._tareas(proyecto) if agentes.titulo(tarea.primera) == agente["tarea"]]
         # La bitácora nombra el informe por su nombre en la bóveda aunque aún no esté allí.
         nombrado = Path(apunte["informe"]).name if apunte.get("informe") else None
@@ -1450,20 +1478,25 @@ class Panel:
                 boveda=str(self.configuracion.boveda),
                 bitacora=str(proyecto.notas / "Bitacora.md") if proyecto.notas else "",
                 tarea_ahora=de_la_tarea[-1] if de_la_tarea else None,
-                a_mano=bool(apunte.get("parado_a_mano")),
-                guardado=nombrado or (definitivo.name if definitivo is not None and not trabajando else None),
+                a_mano=bool(apunte.get("parado_a_mano")) or (None if fallo else False),
+                guardado=nombrado or (definitivo.name if definitivo is not None and not trabajando and not fallo else None),
                 sesion=agente.get("sesion"),
                 generado=datetime.now().strftime("%Y-%m-%d %H:%M"),
-                ruta_de_afirmaciones=apunte.get("afirmaciones"),
+                ruta_de_afirmaciones=ruta_de_afirmaciones,
+                falta=falta,
             )
         )
         if borrador is not None:
             informe.guardar(borrador, texto)
         return texto, "trabajando" if trabajando else "borrador"
 
+    def _son_afirmaciones(self, ruta):
+        return Path(ruta).parent == self.configuracion.datos / "agentes" and ruta.endswith(".afirmaciones.json")
+
     def _apuntar_en_bitacora(self, proyecto, agente, fin, rama):
         """Escribe, una sola vez, la entrada de un agente que ya no trabaja, con lo que dejó para ella. La escribe
-        ManAgents y no el agente: varios a la vez leían el fichero y lo reescribían entero, y se perdían entradas."""
+        ManAgents y no el agente: varios a la vez leían el fichero y lo reescribían entero, y se perdían entradas.
+        Si no se puede leer lo que dejó o si ya está puesta, `NotaIlegible`: no se sabe si toca escribirla."""
         datos = self.configuracion.datos
         with self._bitacora:
             apunte = informe.leer_apunte(datos, agente["id"]) or {}
@@ -1495,9 +1528,13 @@ class Panel:
             raise Fallo(409, t("El agente sigue trabajando: su informe aún puede cambiar. Espera a que acabe."))
         try:
             texto, estado = self._informe(proyecto, agente)
-            apunte = informe.leer_apunte(self.configuracion.datos, agente["id"]) or {}
+            apunte, fallo = informe.lo_apuntado(self.configuracion.datos, agente["id"])
             ruta = self._ruta_del_informe(proyecto, agente, apunte)
             if estado != "conservado":
+                if fallo and not isinstance(fallo, informe.ApunteRoto):  # no se sabe con qué nombre: el que cita la bitácora
+                    raise fallo
+                if informe.por_rehacer(boveda.leer_cabecera(texto)[0], self._transcripcion(agente) is not None, fallo):
+                    raise Fallo(409, t("Al informe le falta algo que ahora no se puede leer, y una vez conservado ya no cambia. Ábrelo para ver qué es y vuelve a intentarlo."))
                 registro = self.registro_de_agente(proyecto.nombre, agente["id"], agente)["registro"]
                 informe.conservar(ruta, texto, registro or t("La conversación ya no estaba: no queda registro.\n"), datetime.now())
                 informe.borrador(self.configuracion.datos, agente["id"]).unlink(missing_ok=True)
@@ -1523,7 +1560,7 @@ class Panel:
             raise Fallo(500, t("No se pudo guardar el informe: {error}", error=error.strerror or error)) from error
 
     def _respuesta_de_informe(self, proyecto, agente, texto, estado):
-        apunte = informe.leer_apunte(self.configuracion.datos, agente["id"]) or {}
+        apunte, _ = informe.lo_apuntado(self.configuracion.datos, agente["id"])
         en_la_boveda = estado in ("conservado", "guardado")
         ruta = self._ruta_del_informe(proyecto, agente, apunte) if en_la_boveda else None
         return {
@@ -1539,13 +1576,20 @@ class Panel:
     def _texto_sin_agente(self, proyecto, identificador):
         """(informe, estado) de un agente que ya no está en la lista (se borró con `claude rm`): su borrador o el
         conservado, si ManAgents lo lanzó para este proyecto."""
-        apunte = informe.leer_apunte(self.configuracion.datos, identificador) if agentes._ID.fullmatch(identificador) else None
-        if not apunte or apunte.get("proyecto") != proyecto.nombre:
+        datos = self.configuracion.datos
+        apunte, fallo = informe.lo_apuntado(datos, identificador) if agentes._ID.fullmatch(identificador) else ({}, None)
+        if fallo:  # de qué proyecto es lo dicen también sus informes
+            conservado = informe.conservado_de(proyecto.notas, identificador)
+            de_quien = boveda.leer_cabecera(boveda.leer(informe.borrador(datos, identificador)))[0].get("proyecto")
+            if not conservado and not de_quien:
+                raise Fallo(500, str(fallo))
+            apunte = {"proyecto": proyecto.nombre if conservado else de_quien, "informe": conservado}
+        if apunte.get("proyecto") != proyecto.nombre:
             raise Fallo(404, t("«{proyecto}» no tiene esa sesión en segundo plano.", proyecto=proyecto.nombre))
         conservado = boveda.leer(Path(apunte["informe"])) if apunte.get("informe") else ""
         if informe.conservado(conservado):
             return conservado, "conservado"
-        borrador = boveda.leer(informe.borrador(self.configuracion.datos, identificador))
+        borrador = boveda.leer(informe.borrador(datos, identificador))
         if not borrador:
             raise Fallo(404, t("Ese agente no dejó informe."))
         return borrador, "borrador"
@@ -1605,7 +1649,7 @@ class Panel:
         return suya if suya.activa else None
 
     def _titulo_de_fusion(self, estado):
-        return (informe.leer_apunte(self.configuracion.datos, estado["agente"]) or {}).get("tarea") or estado["rama"]
+        return informe.lo_apuntado(self.configuracion.datos, estado["agente"])[0].get("tarea") or estado["rama"]
 
     def _al_acabar_de_fusionar(self, estado):
         """Avisa y, si ha entrado, deja hecho lo que la persona haría después: conservar el informe y marcar la tarea."""
@@ -1731,7 +1775,7 @@ class Panel:
                     raise Fallo(409, t("Solo tienen informe los agentes que lanza ManAgents."))
                 trabajando = agente["estado"] == "trabajando"
                 if trabajando:  # sin componerlo: se pregunta cada poco
-                    apunte = informe.leer_apunte(self.configuracion.datos, agente["id"]) or {}
+                    apunte, _ = informe.lo_apuntado(self.configuracion.datos, agente["id"])
                     definitivo = self._ruta_del_informe(proyecto, agente, apunte)
                     texto = boveda.leer(definitivo) if definitivo else ""
                     if not informe.conservado(texto):

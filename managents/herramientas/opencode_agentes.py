@@ -127,10 +127,11 @@ def orden_de_lanzamiento(
     escribe systemd lo que sale (sus sucesos y sus errores) y cómo acabó (`fin`). Todo el disco es de solo
     lectura menos `escribibles`: los permisos de OpenCode no ven las redirecciones ni lo que hace un guion."""
     variables = [f"--setenv={clave}={entorno[clave]}" for clave in ("PATH", *ENTORNO) if entorno.get(clave)]
-    # `$$` es un `$` para el shell: así la ruta del fichero viaja en una variable, sin comillas que escapar.
-    al_parar = "/bin/sh -c 'echo \"$$SERVICE_RESULT $$EXIT_CODE $$EXIT_STATUS\" > \"$$MANAGENTS_FIN\"'"
+    # Sin ningún `$`: escritos `$$`, systemd 255 los dobla al guardar la unidad, y tras un `daemon-reload` el shell leía su
+    # PID en vez de la variable y no apuntaba nada. El prefijo `:` lo evita ahí, pero en la 249 se pierde la orden entera.
+    al_parar = "/bin/sh -c 'echo `printenv SERVICE_RESULT EXIT_CODE EXIT_STATUS` > \"`printenv MANAGENTS_FIN`\"'"
     # systemd se salta el aislamiento sin avisar si no puede ponerlo: si la carpeta personal sigue siendo
-    # escribible, la unidad no arranca.
+    # escribible, la unidad no arranca. `$$` es un `$` para el shell.
     antes = "/bin/sh -c '! test -w \"$$MANAGENTS_CASA\"'"
     return [
         "systemd-run",
@@ -270,6 +271,21 @@ class AgentesDeOpenCode:
             return None, None
         return (texto.split() or [None])[0], cuando
 
+    def como_se_paro(self, identificador):
+        """(por qué, cuándo) se paró, de lo que apuntó systemd (`informe.TOPE`, `SOLO` u `OTRO`), o (None, None) si no consta."""
+        resultado, cuando = self._como_acabo(identificador)
+        if resultado is None:
+            return None, None
+        if resultado in ("signal", "success"):  # el SIGKILL de «Parar», o de otro
+            return informe.OTRO, cuando
+        if resultado != "timeout":
+            return informe.SOLO, cuando
+        # Al apagar el equipo también acaba en `timeout`, porque no se para con SIGTERM: del tope, solo si le dio tiempo.
+        apunte = self._leer(identificador) or {}
+        desde, tope = apunte.get("desde"), apunte.get("tope")
+        antes = informe._numero(desde) and informe._numero(tope) and cuando - desde < tope * 60
+        return (informe.OTRO if antes else informe.TOPE), cuando
+
     # ---------- Órdenes ----------
 
     def _correr(self, orden, directorio=None, espera=servicios.ESPERA_DE_CONSULTA):
@@ -308,7 +324,7 @@ class AgentesDeOpenCode:
 
     # ---------- Lo que pide el panel ----------
 
-    def lanzar(self, proyecto, configuracion, tarea, modelo):
+    def lanzar(self, proyecto, configuracion, tarea, modelo, apuntar=lambda lo_suyo: None):
         if tarea.hecha or not tarea.auto:
             raise Fallo(t("El agente solo toma tareas abiertas marcadas con #auto."))
         if not modelo:
@@ -377,19 +393,17 @@ class AgentesDeOpenCode:
                 ),
                 afirmaciones,
             )
+            lo_suyo = {
+                "tope": configuracion.tope_agente, "modelo": modelo, "afirmaciones": str(afirmaciones), "informe": str(guardado),
+            }
+            apuntar(lo_suyo)
             resultado = self._correr(orden, directorio=str(worktree), espera=ESPERA_DE_LANZAMIENTO)
             if resultado.codigo != 0:
                 raise Fallo(t("No se pudo arrancar su unidad de systemd: {motivo}", motivo=servicios.motivo(resultado)))
         except BaseException:
             self._deshacer(proyecto, identificador, suya, worktree, rama)
             raise
-        return {
-            "id": identificador,
-            "tope": configuracion.tope_agente,
-            "modelo": modelo,
-            "afirmaciones": str(afirmaciones),
-            "informe": str(guardado),
-        }
+        return {"id": identificador, **lo_suyo}
 
     def listar(self, proyecto):
         """Los agentes de OpenCode del proyecto, también los que ya acabaron; el más reciente, primero."""

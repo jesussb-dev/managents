@@ -1235,8 +1235,8 @@ impl Panel {
         let cuerpo = json!({ "proyecto": proyecto, "accion": "nombrar", "id": id });
         self.pedir_nombre(&actual, "/api/agente", cuerpo, move |panel, contestado| {
             let agentes = serde_json::from_value::<Option<Vec<datos::Agente>>>(contestado["agentes"].clone());
-            if let Some(agentes) = agentes.ok().flatten().filter(|_| panel.proyecto_que_se_ve().as_ref() == Some(&proyecto)) {
-                panel.poner_agentes(agentes);
+            if panel.proyecto_que_se_ve().as_ref() == Some(&proyecto) {
+                panel.poner_como_quedan(agentes.ok().flatten());
                 panel.pintar_proyecto();
             }
         });

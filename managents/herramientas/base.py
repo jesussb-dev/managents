@@ -15,13 +15,16 @@ llama a lo que está aquí, y `Capacidades` dice qué de todo esto ofrece de ver
     preparar_ganchos(conf)                (ajustes, avisos) de «En vivo»; solo si `en_vivo`. La de Claude Code admite `con_nombre`
     antes_de_reanudar(sesion)             (contexto, modelo, tocados) de una conversación ya empezada, para «En vivo»; solo si
                                           `en_vivo` y no tiene `carpeta_de_sesiones` con transcripciones de las que sacarlo
-    listar_agentes(proyecto), lanzar_agente(proyecto, conf, tarea, modelo=None),
+    listar_agentes(proyecto), lanzar_agente(proyecto, conf, tarea, modelo=None, apuntar=…),
     parar_agente(proyecto, id), registro_de_agente(conf, sesion), orden_de_adjuntar(id),
     opciones_de_modelo(conf)              solo si `agente`. `lanzar_agente` devuelve `id`, `tope`, `modelo` y las
                                           rutas `afirmaciones` (lo que se le pide escribir al acabar) e `informe`;
+                                          justo antes de ponerlo en marcha llama a `apuntar` con todo eso menos el
+                                          `id`, y si `apuntar` falla no lo lanza;
                                           cada agente de `listar_agentes` puede decir `adjuntable` (si no, se adjunta)
                                           y `quieto` (tiene proceso, pero no está haciendo nada)
-    poner_tope(id, minutos), renovar_tope(id)
+    como_se_paro(conf, id)                (`informe.TOPE`, `SOLO`, `OTRO` o None, cuándo): por qué paró, si le consta
+    poner_tope(id, minutos, datos), renovar_tope(id)
                                           solo si el agente sigue por su cuenta al cerrar la terminal en la que se
                                           adjuntó: su tope empieza de nuevo (el primero, lo crea si no lo tenía)
     transcripcion_de_agente(conf, sesion) `managents.informe.Transcripcion` de lo que hizo, o None si ya no está;

@@ -1576,6 +1576,18 @@ class Servicios(ConServidor):
         )
         self.assertEqual(datos["servicios"][0]["contenedores"], [{"servicio": "bd", "estado": "running", "salud": ""}])
 
+    def test_se_pregunta_por_todos_a_la_vez(self):
+        # Uno tras otro, con docker y systemd sin contestar la espera sería la suma, y la página se cansaría antes.
+        juntos = threading.Barrier(2)
+
+        def estado_de(_, servicio):
+            juntos.wait(5)
+            return {"id": servicio.id}
+
+        with mock.patch.object(self.panel.operador, "estado", side_effect=estado_de):
+            estado, datos = self.pedir("GET", "/api/servicios?nombre=Demo")
+        self.assertEqual((estado, datos), (200, {"servicios": [{"id": "infra"}, {"id": "api"}]}))
+
     def test_un_proyecto_sin_servicios_definidos_no_tiene_ninguno(self):
         estado, datos = self.pedir("GET", "/api/servicios?nombre=SinFicha")
         self.assertEqual((estado, datos), (200, {"servicios": []}))
@@ -2327,6 +2339,92 @@ class Agentes(ConServidor):
             self.assertEqual(datos[clave], apunte[clave])
         self.assertTrue(Path(apunte["afirmaciones"]).name.startswith("Demo-"))
 
+    # ---- Si algo falla mientras se lanza ----
+
+    class SeCae(BaseException):
+        """ManAgents se cierra en ese punto: no se ejecuta nada de lo que iba detrás, tampoco lo que deshace un `Exception`."""
+
+    def a_medias_de_lanzar(self):
+        return sorted(ruta.name for ruta in (self.configuracion.datos / "agentes").glob("*.lanzando.json"))
+
+    def se_cae_recien_lanzado(self):
+        self.hay()
+        with mock.patch.object(informe, "apuntar", side_effect=self.SeCae), self.assertRaises(self.SeCae):
+            self.panel.lanzar_agente("Demo", self.linea, self.AUTO)
+
+    def test_si_se_cae_con_el_agente_ya_lanzado_se_sabe_que_tarea_lleva_y_donde_deja_lo_suyo(self):
+        self.se_cae_recien_lanzado()
+        self.assertEqual(len(self.maquina.lanzadas(["claude", "--bg"])), 1)
+        self.assertFalse(self.ruta_del_apunte().exists())
+        self.hay(self.sesion())
+        (agente,) = self.listar()
+        self.assertEqual((agente["tarea"], agente["rama_de_su_tarea"]), ("Tercera, para el agente", self.RAMA))
+        apunte = self.apunte()
+        self.assertEqual((apunte["proyecto"], apunte["herramienta"], apunte["tope"]), ("Demo", "claude-code", 30))
+        (lanzada,) = self.maquina.lanzadas(["claude", "--bg"])
+        instrucciones = Path(lanzada["orden"][lanzada["orden"].index("--append-system-prompt-file") + 1])
+        self.assertIn(apunte["afirmaciones"], instrucciones.read_text(encoding="utf-8"))
+        self.assertEqual(self.a_medias_de_lanzar(), [])
+
+    def test_si_se_cae_antes_de_que_arranque_no_pasa_por_un_agente_y_se_puede_volver_a_lanzar(self):
+        def ejecutar(orden, **mas):
+            if orden[:2] == ["claude", "--bg"]:
+                raise self.SeCae
+            return self.maquina.ejecutar(orden, **mas)
+
+        self.hay()
+        with mock.patch.object(self.panel.herramienta.encargado, "ejecutar", ejecutar), self.assertRaises(self.SeCae):
+            self.panel.lanzar_agente("Demo", self.linea, self.AUTO)
+        self.assertEqual(len(self.a_medias_de_lanzar()), 1)
+        self.assertEqual(self.listar(), [])
+        self.hay(self.sesion())
+        self.assertEqual(self.lanzar(modelo="haiku")[0], 200)
+        self.assertEqual((self.apunte()["modelo"], self.a_medias_de_lanzar()), ("haiku", []))
+
+    def test_si_no_se_puede_apuntar_no_se_lanza(self):
+        with mock.patch.object(informe, "apuntar_lanzamiento", side_effect=OSError("disco lleno")):
+            estado, datos = self.lanzar()
+        self.assertEqual((estado, self.maquina.lanzadas(["claude", "--bg"])), (500, []))
+        self.assertIn("no se pudo apuntar qué tarea lleva. disco lleno", datos["error"])
+
+    def test_si_falla_la_escritura_con_el_agente_ya_lanzado_se_completa_al_poder(self):
+        with mock.patch.object(informe, "apuntar", side_effect=OSError("disco lleno")), mock.patch("sys.stderr", io.StringIO()) as dicho:
+            estado, datos = self.lanzar()
+        self.assertEqual((estado, [agente["tarea"] for agente in datos["agentes"]]), (200, ["Tercera, para el agente"]))
+        self.assertIn("disco lleno", dicho.getvalue())
+        self.assertFalse(self.ruta_del_apunte().exists())
+        self.listar()
+        self.assertEqual((self.apunte()["afirmaciones"], self.a_medias_de_lanzar()), (datos["afirmaciones"], []))
+
+    def test_un_lanzamiento_que_falla_no_deja_nada_apuntado(self):
+        self.hay()
+        for respuesta in (servicios.Resultado(1, "", "no"), servicios.Resultado(0, "otra cosa", ""), FileNotFoundError(2, "no está")):
+            with self.subTest(respuesta):
+                self.maquina.responder(["claude", "--bg"], respuesta)
+                self.assertEqual(self.lanzar()[0], 500)
+                self.assertEqual((self.a_medias_de_lanzar(), self.ruta_del_apunte().exists()), ([], False))
+
+    def test_si_el_lanzamiento_falla_pero_queda_un_agente_consta_cual_es(self):
+        """Sin tope se le para, pero sigue en la lista; y puede no dejarse parar."""
+        self.maquina.responder(["systemd-run"], servicios.Resultado(1, "", "no"))
+        self.assertEqual(self.lanzar()[0], 500)
+        self.assertEqual((self.apunte()["tarea"], self.a_medias_de_lanzar()), ("Tercera, para el agente", []))
+
+    def test_si_la_orden_de_lanzar_se_corta_y_el_agente_sale_despues_consta_cual_es(self):
+        self.hay()
+        self.maquina.responder(["claude", "--bg"], servicios.Resultado(None, "", ""))
+        self.assertEqual(self.lanzar()[0], 500)
+        self.hay(self.sesion())
+        self.listar()
+        self.assertEqual((self.apunte()["tarea"], self.a_medias_de_lanzar()), ("Tercera, para el agente", []))
+
+    def test_lo_que_quedo_a_medias_no_se_le_da_a_otro_agente(self):
+        self.se_cae_recien_lanzado()
+        self.hay(self.sesion(name="auto · Demo · Otra tarea", cwd=str(self.repo / ".claude" / "worktrees" / "auto-otra-tarea-123456")))
+        self.listar()
+        self.assertFalse(self.ruta_del_apunte().exists())
+        self.assertEqual(len(self.a_medias_de_lanzar()), 1)
+
     def test_se_avisa_del_lanzado_que_acaba_y_no_del_que_para_la_persona(self):
         escritorio = mock.Mock(disponible=True)
         self.panel.avisos = avisos.Avisos(self.configuracion.datos, escritorio, hoy=lambda: 1794520737 + 7 * 60, hilo=False)
@@ -2515,6 +2613,128 @@ class Agentes(ConServidor):
         self.assertIn("disco lleno", dicho.getvalue())
         self.assertNotIn("Traceback", dicho.getvalue())
 
+    # ---- Por qué paró: cuenta el último final ----
+
+    def despierta_al_adjuntar(self):
+        self.maquina.responder(["systemctl", "--user", "restart"], servicios.Resultado(5, "", "Unit not found.\n"))
+        self.assertEqual(self.adjuntar()[0], 200)
+        self.hay(self.sesion(sessionId=OTRO_ID))
+
+    def salta_el_tope(self, como_esta, codigo=0):
+        """Ejecuta de verdad lo que ejecutaría el último temporizador, con un `claude` que da así la sesión y sale con ese código al pararla."""
+        orden = self.maquina.lanzadas(["systemd-run"])[-1]["orden"]
+        orden = [parte.replace("$$", "$") for parte in orden[orden.index("--") + 1 :]]  # como lo deja systemd
+        with tempfile.TemporaryDirectory() as carpeta:
+            claude, paradas = Path(carpeta) / "claude", Path(carpeta) / "paradas"
+            (Path(carpeta) / "lista").write_text(json.dumps(como_esta) if isinstance(como_esta, list) else como_esta, encoding="utf-8")
+            claude.write_text(
+                f'#!/bin/sh\ncd "{carpeta}"\n[ "$1" = agents ] && exec cat lista\necho "$@" >> paradas\nexit {codigo}\n', encoding="utf-8")
+            claude.chmod(0o755)
+            subprocess.run(orden, env={**os.environ, "PATH": f"{carpeta}:{os.environ['PATH']}"}, timeout=20, check=False)
+            return paradas.read_text(encoding="utf-8").splitlines()
+
+    def como_acabo(self):
+        self.listar()
+        (linea,) = [linea for linea in self.borrador().read_text(encoding="utf-8").splitlines() if "**Cómo acabó:**" in linea]
+        return linea.partition("**Cómo acabó:** ")[2]
+
+    def duro(self, minutos):
+        with self.transcripcion.open("a", encoding="utf-8") as fichero:
+            fichero.write(json.dumps({"type": "cost-state", "totalDuration": minutos * 60_000}) + "\n")
+
+    A_MANO = "No terminó su turno: la pararon desde el panel."
+    POR_EL_TOPE = "No terminó su turno: la paró el tope de 30 min."
+    SOLO = "No terminó su turno: se paró sin que nadie la parara desde el panel ni llegara el tope."
+
+    def parar_a_mano(self):
+        self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})[0], 200)
+        self.hay(self.parada())
+
+    def test_despertar_al_que_se_paro_a_mano_olvida_que_se_paro_a_mano(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.parar_a_mano()
+        self.assertEqual(self.como_acabo(), self.A_MANO)
+        self.despierta_al_adjuntar()
+        self.hay(self.parada())  # y se corta sin haber escrito nada más
+        self.assertEqual(self.como_acabo(), self.SOLO)
+
+    def test_si_se_vuelve_a_parar_a_mano_despues_de_despertarlo_consta(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.parar_a_mano()
+        self.despierta_al_adjuntar()
+        self.parar_a_mano()
+        self.assertEqual(self.como_acabo(), self.A_MANO)
+
+    def test_si_no_se_llega_a_abrir_sigue_constando_quien_lo_paro(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.parar_a_mano()
+        with mock.patch.object(self.abiertas, "abrir", side_effect=OSError(24, "Too many open files")):
+            self.assertEqual(self.adjuntar()[0], 500)
+        self.assertEqual(self.como_acabo(), self.A_MANO)
+
+    def test_adjuntarse_a_uno_en_marcha_no_borra_que_se_ha_pedido_pararlo(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        informe.anotar_parada(self.configuracion.datos, self.CORTO, "2026-12-20T10:02:00+01:00")
+        self.assertEqual(self.adjuntar()[0], 200)
+        self.hay(self.parada())
+        self.assertEqual(self.como_acabo(), self.A_MANO)
+
+    def test_el_que_se_corta_pasado_su_primer_tope_no_consta_como_parado_por_el(self):
+        """Adjuntarse le da otro tope entero: que lleve más de 30 min no dice que lo parara el tope."""
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.duro(50)
+        self.hay(self.parada())
+        self.assertEqual(self.como_acabo(), self.SOLO)
+        # El temporizador salta después, con el agente ya parado.
+        self.assertEqual(self.salta_el_tope([self.parada()]), [f"stop {self.CORTO}"])
+        self.panel._informes.clear()  # como tras reiniciar ManAgents
+        self.assertEqual(self.como_acabo(), self.SOLO)
+
+    def test_el_que_para_el_tope_consta_aunque_no_se_sepa_cuanto_duro(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.assertEqual(self.salta_el_tope([self.sesion(sessionId=OTRO_ID)]), [f"stop {self.CORTO}"])
+        self.hay(self.parada())
+        self.assertEqual(self.como_acabo(), self.POR_EL_TOPE)
+
+    def test_el_tope_que_salta_tras_despertarlo_manda_sobre_la_parada_a_mano_de_antes(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.parar_a_mano()
+        self.assertEqual(self.como_acabo(), self.A_MANO)
+        self.despierta_al_adjuntar()
+        self.salta_el_tope([self.sesion(sessionId=OTRO_ID)])
+        self.hay(self.parada())
+        self.assertEqual(self.como_acabo(), self.POR_EL_TOPE)  # sin que haya cambiado su transcripción
+
+    def test_el_tope_de_antes_de_despertarlo_ya_no_cuenta(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.salta_el_tope([self.sesion(sessionId=OTRO_ID)])
+        self.hay(self.parada())
+        self.assertEqual(self.como_acabo(), self.POR_EL_TOPE)
+        self.despierta_al_adjuntar()
+        self.hay(self.parada())
+        self.assertEqual(self.como_acabo(), self.SOLO)
+
+    def test_si_el_tope_no_pudo_saber_como_estaba_o_no_lo_paro_no_se_inventa(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        for como_esta, codigo in (("no es json", 0), ([self.sesion()], 1)):
+            with self.subTest(codigo=codigo):
+                self.assertIn(f"stop {self.CORTO}", self.salta_el_tope(como_esta, codigo))  # pararlo, siempre
+                self.hay(self.parada())
+                self.assertEqual(self.como_acabo(), self.SOLO)
+
+    def test_uno_de_antes_de_que_el_tope_dejara_su_marca_se_sigue_deduciendo_de_lo_que_duro(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        for marca in (self.configuracion.datos / "agentes").glob("*.tope"):
+            marca.unlink()
+        self.duro(30)
+        self.hay(self.parada())
+        self.assertEqual(self.como_acabo(), self.POR_EL_TOPE)
+
+    def test_al_borrarlo_se_va_la_marca_de_su_tope(self):
+        self.acabado(*self.PRUEBAS, self.FIN)
+        self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "borrar", "id": self.CORTO})[0], 200)
+        self.assertEqual(list((self.configuracion.datos / "agentes").glob("*.tope")), [])
+
     def test_un_agente_que_acaba_deja_un_borrador_fuera_de_la_boveda_con_sus_afirmaciones_cotejadas(self):
         self.lanzar()
         escribe = [
@@ -2618,6 +2838,51 @@ class Agentes(ConServidor):
         self.listar()
         self.assertEqual(self.entradas_del_agente(), 1)
         self.assertNotIn("no se pudo apuntar", self.borrador().read_text(encoding="utf-8"))
+
+    def test_con_la_bitacora_ilegible_hay_informe_lo_dice_y_al_poder_leerla_se_completa(self):
+        ruta = self.notas / "Bitacora.md"
+        for afirmaciones, entradas in ((self.DICE, 0), (self.CUENTA, 1)):  # la segunda deja algo para la bitácora
+            with self.subTest(entradas=entradas):
+                self.hay()  # que no se haga ya un borrador al lanzarlo
+                self.acabado(*self.PRUEBAS, self.FIN, afirmaciones=afirmaciones)
+                antes, de_vuelta = ruta.read_bytes(), self.ilegible(ruta)
+                self.listar()
+                estado, datos = self.pedir("GET", self.INFORME)
+                self.assertEqual(estado, 200, datos)
+                self.assertIn(f"Bitácora: no se sabe si tiene una entrada que apunte a este informe. No se puede leer {ruta}", datos["informe"])
+                self.assertNotIn("ninguna entrada apunta", datos["informe"])
+                self.assertIn("✓ Pasan las pruebas", datos["informe"])
+                self.assertEqual(self.conservar()[0], 409)
+                self.assertEqual(list(ruta.iterdir()), [])
+                de_vuelta()
+                self.assertEqual(ruta.read_bytes(), antes)
+                self.listar()
+                self.assertNotIn("no se sabe si tiene", self.borrador().read_text(encoding="utf-8"))
+                self.assertEqual(self.entradas_del_agente(), entradas)
+                self.assertIn("Sesión de ayer", ruta.read_text(encoding="utf-8"))
+                self.borrador().unlink()
+                self.ruta_del_apunte().unlink()
+                self.panel._informes.clear()
+
+    @unittest.skipIf(os.geteuid() == 0, "root lee también lo que no tiene permiso")
+    def test_con_la_bitacora_sin_permiso_de_lectura_hay_informe_y_no_se_reescribe(self):
+        ruta = self.notas / "Bitacora.md"
+        self.acabado(*self.PRUEBAS, self.FIN, afirmaciones=self.CUENTA)
+        antes = ruta.read_bytes()
+        ruta.chmod(0)
+        estado, datos = self.pedir("GET", self.INFORME)
+        ruta.chmod(0o644)
+        self.assertEqual((estado, ruta.read_bytes()), (200, antes))
+        self.assertIn("Bitácora: no se sabe si tiene una entrada", datos["informe"])
+
+    def test_si_la_bitacora_se_lee_pero_no_se_deja_escribir_tambien_hay_informe(self):
+        self.acabado(*self.PRUEBAS, self.FIN, afirmaciones=self.CUENTA)
+        with mock.patch.object(boveda, "anadir_a_bitacora", side_effect=PermissionError(13, "sin permiso")):
+            estado, datos = self.pedir("GET", self.INFORME)
+        self.assertEqual(estado, 200, datos)
+        self.assertIn("⚠ Su entrada en la bitácora no se pudo apuntar.", datos["informe"])
+        self.listar()
+        self.assertEqual(self.entradas_del_agente(), 1)
 
     def test_un_borrador_entero_no_se_rehace_porque_falle_su_apunte(self):
         self.acabado(*self.PRUEBAS, self.FIN, afirmaciones=self.DICE)

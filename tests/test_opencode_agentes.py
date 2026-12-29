@@ -197,7 +197,13 @@ class Lanzar(Base):
     def test_al_pararse_systemd_apunta_como_acabo_en_su_carpeta(self):
         self.lanzar()
         (orden,) = self.lanzadas("systemd-run")
-        self.assertIn("ExecStopPost=/bin/sh -c 'echo \"$$SERVICE_RESULT $$EXIT_CODE $$EXIT_STATUS\" > \"$$MANAGENTS_FIN\"'", orden)
+        (al_parar,) = [o.split("=", 1)[1] for o in orden if o.startswith("ExecStopPost=")]
+        self.assertNotIn("$", al_parar)  # systemd los dobla al guardar la unidad: tras un `daemon-reload` no valdrían
+        fin = self.raiz / "con espacio y $X" / "fin"
+        fin.parent.mkdir()
+        entorno = {"PATH": os.environ["PATH"], "MANAGENTS_FIN": str(fin), "SERVICE_RESULT": "exit-code", "EXIT_CODE": "exited", "EXIT_STATUS": "7"}
+        subprocess.run(shlex.split(al_parar), env=entorno, check=True, timeout=20)
+        self.assertEqual(fin.read_text(encoding="utf-8"), "exit-code exited 7\n")
 
     def test_lleva_el_entorno_que_necesita_opencode_y_nada_mas(self):
         self.lanzar()
@@ -666,11 +672,11 @@ class ElPanel(ConServidor):
         super().setUp()
         (self.notas / "Tareas.md").write_text(TAREAS + f"- [ ] {self.AUTO}\n", encoding="utf-8")
         self.linea = (self.notas / "Tareas.md").read_text(encoding="utf-8").splitlines().index(f"- [ ] {self.AUTO}")
-        de_claude = {
+        self.de_claude = {
             "pid": 20831, "id": self.CORTO, "cwd": str(self.repo / ".claude" / "worktrees" / "otra"), "kind": "background",
             "startedAt": 1794520737284, "sessionId": ID, "name": "auto · Demo · Otra", "status": "busy", "state": "working",
         }
-        self.maquina.responder(["claude", "agents"], servicios.Resultado(0, json.dumps([de_claude]), ""))
+        self.maquina.responder(["claude", "agents"], servicios.Resultado(0, json.dumps([self.de_claude]), ""))
         self.maquina.responder(["claude", "--bg"], servicios.Resultado(0, f"backgrounded · {self.CORTO} · auto · Demo · x\n", ""))
         self.maquina.responder(
             ["git", "-C", str(self.repo), "rev-parse", "--path-format=absolute"], servicios.Resultado(0, f"{self.repo}/.git\n", "")
@@ -711,6 +717,94 @@ class ElPanel(ConServidor):
             [("0a1b2c3d", "opencode", "terminado", True), (self.CORTO, "claude-code", "trabajando", True)],
         )
 
+    FALLOS = {  # quién no contesta → la orden que falla, cómo, y con qué motivo se cuenta
+        "claude-code": (["claude", "agents"], servicios.Resultado(1, "", "sin sesión iniciada"), "sin sesión iniciada"),
+        "opencode": (
+            ["systemctl", "--user", "is-active"],
+            servicios.Resultado(1, "", "Failed to connect to bus"),
+            "systemctl no ha dicho cómo están los agentes: Failed to connect to bus",
+        ),
+    }
+    SUYO = {"claude-code": "cb35fa6e", "opencode": "0a1b2c3d"}
+
+    def cada_una_falla(self):
+        """Con un agente de cada una, falla una y contesta la otra; y al revés. Da quién falla, quién contesta y el motivo."""
+        self.de_opencode()
+        siempre = list(self.maquina.respuestas)
+        for falla, contesta in (("claude-code", "opencode"), ("opencode", "claude-code")):
+            orden, resultado, motivo = self.FALLOS[falla]
+            self.maquina.respuestas = list(siempre)
+            self.maquina.responder(orden, resultado)
+            self.maquina.ordenes.clear()
+            yield falla, contesta, motivo
+
+    def test_si_una_no_contesta_se_ven_los_de_la_otra_y_por_que_falta_esa(self):
+        for falla, contesta, motivo in self.cada_una_falla():
+            estado, datos = self.pedir("GET", "/api/agentes?nombre=Demo&parcial=1")
+            self.assertEqual(estado, 200, datos)
+            self.assertEqual([(a["id"], a["herramienta"]) for a in datos["agentes"]], [(self.SUYO[contesta], contesta)])
+            self.assertEqual(datos["fallos"], [{"herramienta": falla, "motivo": motivo}])
+
+    def test_si_contestan_las_dos_no_hay_fallos(self):
+        self.de_opencode()
+        self.assertEqual(self.pedir("GET", "/api/agentes?nombre=Demo&parcial=1")[1]["fallos"], [])
+
+    def test_a_quien_no_dice_que_entiende_una_lista_parcial_no_se_le_da(self):
+        # Una aplicación de antes la tomaría por entera: los que faltan, por borrados.
+        for _, _, motivo in self.cada_una_falla():
+            estado, datos = self.pedir("GET", "/api/agentes?nombre=Demo")
+            self.assertEqual((estado, datos), (500, {"error": f"No se pudo preguntar por las sesiones en segundo plano: {motivo}"}))
+
+    def test_si_no_contesta_ninguna_es_un_error_con_los_dos_motivos(self):
+        self.de_opencode()
+        for orden, resultado, _ in self.FALLOS.values():
+            self.maquina.responder(orden, resultado)
+        estado, datos = self.pedir("GET", "/api/agentes?nombre=Demo&parcial=1")
+        self.assertEqual(estado, 500)
+        for _, _, motivo in self.FALLOS.values():
+            self.assertIn(motivo, datos["error"])
+
+    def test_si_una_no_contesta_no_se_lanza_otro_con_ninguna(self):
+        # La que falla puede tener ya el de esa tarea.
+        for _, _, motivo in self.cada_una_falla():
+            for herramienta in self.SUYO:
+                estado, datos = self.lanzar(herramienta=herramienta)
+                self.assertEqual(estado, 500, datos)
+                self.assertIn(motivo, datos["error"])
+            self.assertEqual(self.maquina.lanzadas(["claude", "--bg"]) + self.maquina.lanzadas(["systemd-run"]), [])
+
+    def test_si_una_no_contesta_no_se_borra_el_proyecto(self):
+        for _, _, motivo in self.cada_una_falla():
+            _, datos = self.pedir("GET", "/api/baja?nombre=Demo")
+            self.assertTrue(any(motivo in uno for uno in datos["impedimentos"]), datos["impedimentos"])
+
+    def test_si_una_no_contesta_se_puede_con_los_de_la_otra_y_de_los_suyos_se_dice_que_no_se_sabe(self):
+        for falla, contesta, motivo in self.cada_una_falla():
+            estado, datos = self.pedir("GET", f"/api/informe?nombre=Demo&id={self.SUYO[contesta]}")
+            self.assertEqual(estado, 200, datos)
+            # Sin la lista entera, no se manda una a medias como si lo fuera.
+            cuerpo = {"proyecto": "Demo", "accion": "nombrar", "id": self.SUYO[contesta], "nombre": "Otro"}
+            self.assertEqual(self.pedir("POST", "/api/agente", cuerpo), (200, {"agentes": None}))
+            estado, datos = self.pedir("GET", f"/api/informe?nombre=Demo&id={self.SUYO[falla]}")
+            self.assertEqual(estado, 500, "«no tiene ese agente» no es verdad")
+            self.assertIn(motivo, datos["error"])
+
+    def test_se_avisa_del_que_acaba_aunque_la_otra_no_conteste_y_no_se_pierde_el_de_esa(self):
+        self.panel.avisos = mock.Mock()
+        self.de_opencode(estado="active", fin=None)
+        vigia = self.panel.vigia_de_agentes
+        vigia.primera_vuelta()
+        orden, resultado, _ = self.FALLOS["opencode"]
+        self.maquina.responder(orden, resultado)
+        self.maquina.responder(["claude", "agents"], servicios.Resultado(0, json.dumps([{**self.de_claude, "state": "done"}]), ""))
+        vigia.paso()
+        avisado = lambda: [llamada.args[1]["id"] for llamada in self.panel.avisos.de_agente.call_args_list]
+        self.assertEqual(avisado(), [self.CORTO])
+        (self.carpeta / "0a1b2c3d" / "fin").write_text("success exited 0\n", encoding="utf-8")
+        self.maquina.responder(orden, servicios.Resultado(3, "inactive\n", ""))
+        vigia.paso()
+        self.assertEqual(avisado(), [self.CORTO, "0a1b2c3d"])
+
     def test_se_elige_la_herramienta_con_el_modelo_y_por_defecto_la_de_siempre(self):
         self.configuracion.modelo_agente = "sonnet"
         _, datos = self.pedir("GET", "/api/agentes?nombre=Demo")
@@ -731,6 +825,26 @@ class ElPanel(ConServidor):
         apunte = informe.leer_apunte(self.configuracion.datos, "0a1b2c3d")
         self.assertEqual((apunte["herramienta"], apunte["modelo"], apunte["tarea"]), ("opencode", MODELO, "Tercera, para el agente"))
         self.assertEqual([a["herramienta"] for a in datos["agentes"]], ["opencode", "claude-code"])
+
+    def test_si_managents_se_cae_con_el_de_opencode_ya_en_marcha_se_sabe_que_tarea_lleva(self):
+        class SeCae(BaseException):
+            pass
+
+        self.maquina.responder(["systemctl", "--user", "is-active"], servicios.Resultado(0, "active\n", ""))
+        with mock.patch.object(informe, "apuntar", side_effect=SeCae), self.assertRaises(SeCae):
+            self.panel.lanzar_agente("Demo", self.linea, self.AUTO, herramienta="opencode")
+        self.assertIsNone(informe.leer_apunte(self.configuracion.datos, "0a1b2c3d"))
+        self.pedir("GET", "/api/agentes?nombre=Demo")
+        apunte = informe.leer_apunte(self.configuracion.datos, "0a1b2c3d")
+        self.assertEqual((apunte["herramienta"], apunte["tarea"]), ("opencode", "Tercera, para el agente"))
+        self.assertIn(self.WORKTREE, apunte["afirmaciones"])
+
+    def test_si_no_se_puede_apuntar_el_de_opencode_no_se_lanza_y_no_deja_nada(self):
+        with mock.patch.object(informe, "apuntar_lanzamiento", side_effect=OSError("disco lleno")):
+            estado, datos = self.lanzar(herramienta="opencode")
+        self.assertEqual((estado, self.maquina.lanzadas(["systemd-run"])), (500, []))
+        self.assertIn("disco lleno", datos["error"])
+        self.assertFalse((self.carpeta / "0a1b2c3d").exists())
 
     def test_sin_decir_herramienta_lo_lanza_la_de_siempre(self):
         estado, _ = self.lanzar()
@@ -764,6 +878,27 @@ class ElPanel(ConServidor):
             estado, datos = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": "0a1b2c3d"})
         self.assertEqual((estado, informe.leer_apunte(self.configuracion.datos, "0a1b2c3d")["parado_a_mano"]), (500, None))
         self.assertIn("sigue en marcha", datos["error"])
+
+    def test_por_que_paro_lo_dice_systemd_y_no_lo_que_duro(self):
+        """Uno que falla al filo del tope no lo paró el tope, ni nadie si falló mientras se le paraba."""
+        por_el_tope, solo, a_mano = "la paró el tope de 30 min", "se paró sin que nadie la parara", "la pararon desde el panel"
+        self.de_opencode()
+        ms = int(DESDE * 1000)
+        poner_partes(self.datos_opencode, [("m1", "assistant", ms, ms + 1000, {"type": "text", "text": "Voy."})])
+        fin = self.carpeta / "0a1b2c3d" / "fin"
+        for resultado, minutos, parado, dice in (
+            ("exit-code exited 1\n", 29.5, None, solo),
+            ("exit-code exited 1\n", 10, "2026-12-21T17:30:00+01:00", solo),
+            ("signal killed KILL\n", 10, "2026-12-21T17:30:00+01:00", a_mano),
+            ("timeout killed KILL\n", 30.1, None, por_el_tope),
+            ("timeout killed KILL\n", 30.1, "2026-12-21T17:21:00+01:00", por_el_tope),
+            ("timeout killed KILL\n", 10, None, solo),  # al apagar el equipo tampoco se para con SIGTERM
+        ):
+            with self.subTest(resultado=resultado, minutos=minutos, parado=parado):
+                fin.write_text(resultado, encoding="utf-8")
+                os.utime(fin, (DESDE + minutos * 60,) * 2)
+                informe.anotar_parada(self.configuracion.datos, "0a1b2c3d", parado)
+                self.assertIn(dice, self.pedir("GET", "/api/informe?nombre=Demo&id=0a1b2c3d")[1]["informe"])
 
     def test_su_registro_y_su_informe_salen_de_su_base(self):
         self.de_opencode()

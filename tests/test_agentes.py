@@ -65,6 +65,7 @@ class Base(unittest.TestCase):
             ejecutar=self.maquina.ejecutar, claude="claude", camino="/usr/bin", ahora=lambda: datetime(2026, 12, 20, 9, 5),
             dormir=self.esperas.append,
         )
+        self.marca = raiz / "datos" / "agentes" / f"{ID}.tope"
         informes = self.notas / "Informes"
         # Las afirmaciones, fuera de la bóveda; el informe llegará a ella cuando se conserve.
         self.rutas = {
@@ -438,13 +439,16 @@ class IdLanzado(unittest.TestCase):
 
 class Tope(unittest.TestCase):
     def test_es_un_temporizador_de_systemd_que_para_al_agente(self):
-        orden = agentes.orden_de_tope(ID, 30, "/bin/claude", "/usr/bin")
+        orden = agentes.orden_de_tope(ID, 30, "/bin/claude", "/usr/bin", "/datos/con $dolar.tope")
         corte = orden.index("--")
         self.assertEqual(orden[:2], ["systemd-run", "--user"])
         self.assertIn(f"--unit=managents-tope-{ID}", orden[:corte])
         self.assertIn("--on-active=1800", orden[:corte])
         self.assertIn("--setenv=PATH=/usr/bin", orden[:corte])
-        self.assertEqual(orden[corte + 1 :], ["/bin/claude", "stop", ID])
+        self.assertEqual(orden[corte + 1 : corte + 3], ["/bin/sh", "-c"])
+        # systemd cambia `$1` por nada: cada `$` va doble.
+        self.assertNotIn("$", " ".join(orden[corte:]).replace("$$", ""))
+        self.assertEqual(orden[-3:], ["/bin/claude", ID, "/datos/con $$dolar.tope"])
 
 
 class RenovarElTope(Base):
@@ -454,19 +458,19 @@ class RenovarElTope(Base):
         return [paso["orden"] for paso in self.maquina.ordenes]
 
     def test_poner_el_tope_a_quien_ya_lo_tiene_lo_empieza_de_nuevo(self):
-        self.agentes.poner_tope(ID, 30)
+        self.agentes.poner_tope(ID, 30, self.configuracion.datos)
         self.assertEqual(self.ordenes(), [self.RENOVAR])
 
     def test_a_quien_ya_no_lo_tiene_se_le_pone_uno(self):
         self.maquina.responder(["systemctl"], servicios.Resultado(5, "", "Unit not found.\n"))
-        self.agentes.poner_tope(ID, 5)
-        self.assertEqual(self.ordenes(), [self.RENOVAR, agentes.orden_de_tope(ID, 5, "claude", "/usr/bin")])
+        self.agentes.poner_tope(ID, 5, self.configuracion.datos)
+        self.assertEqual(self.ordenes(), [self.RENOVAR, agentes.orden_de_tope(ID, 5, "claude", "/usr/bin", self.marca)])
 
     def test_si_no_se_puede_poner_se_dice_por_que(self):
         self.maquina.responder(["systemctl"], servicios.Resultado(1, "", "sin systemd\n"))
         self.maquina.responder(["systemd-run"], servicios.Resultado(1, "", "Failed to connect to bus\n"))
         with self.assertRaises(agentes.Fallo) as error:
-            self.agentes.poner_tope(ID, 30)
+            self.agentes.poner_tope(ID, 30, self.configuracion.datos)
         self.assertIn("Failed to connect to bus", str(error.exception))
 
     def test_renovar_no_crea_el_que_ya_no_existe(self):
@@ -475,7 +479,7 @@ class RenovarElTope(Base):
         self.assertEqual(self.ordenes(), [self.RENOVAR])
 
     def test_un_identificador_que_no_lo_parece_no_llega_a_systemd(self):
-        for hacer in (lambda: self.agentes.poner_tope("--all", 30), lambda: self.agentes.renovar_tope("--all")):
+        for hacer in (lambda: self.agentes.poner_tope("--all", 30, self.configuracion.datos), lambda: self.agentes.renovar_tope("--all")):
             with self.assertRaises(agentes.Fallo):
                 hacer()
         self.assertEqual(self.ordenes(), [])
@@ -579,7 +583,7 @@ class Lanzar(Base):
         self.assertIn("git push", fichero.read_text(encoding="utf-8"))
 
         (tope,) = self.maquina.lanzadas(["systemd-run"])
-        self.assertEqual(tope["orden"], agentes.orden_de_tope(ID, 30, "claude", "/usr/bin"))
+        self.assertEqual(tope["orden"], agentes.orden_de_tope(ID, 30, "claude", "/usr/bin", self.marca))
         ordenes = [paso["orden"][:2] for paso in self.maquina.ordenes]
         self.assertLess(ordenes.index(["claude", "--bg"]), ordenes.index(["systemd-run", "--user"]))
 
@@ -711,6 +715,22 @@ class Lanzar(Base):
         self.maquina.responder(["claude", "stop"], servicios.Resultado(1, "", "ocupado\n"))
         with self.assertRaisesRegex(agentes.Fallo, f"SIGUE TRABAJANDO sin tope.*claude stop {ID}"):
             self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
+
+    def test_si_la_orden_de_pararlo_se_corta_manda_como_esta_el_agente(self):
+        """Que `claude stop` no conteste a tiempo no dice que siga: decirlo mandaba a parar a uno ya parado."""
+        self.maquina.responder(["systemd-run"], servicios.Resultado(1, "", "no\n"))
+        self.maquina.responder(["claude", "stop"], servicios.Resultado(None, "", ""))
+        carpeta = str(self.repo / ".claude" / "worktrees" / "auto-x")
+        for como_esta, dice in (
+            ([sesion(cwd=carpeta, state="stopped", pid=None, status=None)], "así que el agente se ha parado"),
+            ([sesion(cwd=carpeta)], "SIGUE TRABAJANDO"),
+            ([sesion(cwd=carpeta, state="blocked", pid=None, status=None)], "SIGUE TRABAJANDO"),
+            ([], "SIGUE TRABAJANDO"),  # no sale: no se sabe
+        ):
+            with self.subTest(como_esta):
+                self.maquina.responder(["claude", "agents"], servicios.Resultado(0, json.dumps(como_esta), ""))
+                with self.assertRaisesRegex(agentes.Fallo, dice):
+                    self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
 
     def test_nadie_le_apaga_los_controles_desde_los_ajustes_del_proyecto(self):
         self.assertNotIn("disableAllHooks", json.loads(self.ajustes().read_text(encoding="utf-8")))

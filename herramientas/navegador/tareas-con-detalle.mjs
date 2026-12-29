@@ -90,6 +90,11 @@ await c.evaluar('location.reload()');
 await c.hasta(`(${tarjeta})?.innerText.includes('solo una lista')`, 20000, '«Por dónde seguir» con solo una lista');
 exigir(await c.evaluar(`${tarjeta}.querySelectorAll('.debajo li').length === 2 && !${tarjeta}.querySelector(':scope > p')`), 'solo una lista: sin hueco para un texto que no hay');
 await c.captura(`${P}/seguir-lista.png`);
+await c.clic('Bitácora');
+const campo = `document.querySelector('section[aria-label="Notas del proyecto"] dl')`;
+await c.hasta(campo, 5000, 'la bitácora');
+exigir(await c.evaluar(`[...${campo}.querySelectorAll('dd li')].map((li) => li.textContent).join() === 'solo una lista,y otra cosa'`), `en la bitácora, su lista: ${await leer(campo)}`);
+await c.clic('section[aria-label="Notas del proyecto"] [role="tab"]'); // «Tareas» lleva la cuenta en su texto
 await c.hasta(`${filas}.length === 6`, 20000, 'las tareas otra vez');
 
 await c.evaluar(`${filas}[1].querySelector('.debajo li').click()`);

@@ -364,6 +364,57 @@ class LasOrdenes(unittest.TestCase):
             with self.subTest(linea):
                 self.assertTrue([t for t in textos(linea) if t.startswith("gh pr merge 3")])
 
+    def test_lo_que_hay_entre_dolar_y_comilla_se_lee_como_lo_lee_bash(self):
+        for linea in (
+            r"echo $'it\'s'; gh pr merge 3; echo \'", r"echo $'a\'b\\'; gh pr merge 3; echo 'c'", r"echo $$'a\'; gh pr merge 3; echo 'x'",
+            r"bash -c $'gh pr merge 3'", 'bash -c $"gh pr merge 3"', r"bash -c $'echo it\'s\ngh pr merge 3'", r"$'\x67h' pr merge 3", r"""bash -c "cd /"$'\n'"gh pr merge 3" """,
+            r"""echo "$(echo $'a\'b')"; gh pr merge 3; echo \'""", r"x=`echo $'a\'b'`; gh pr merge 3; echo \'",
+        ):
+            with self.subTest(linea):
+                self.assertIn("gh pr merge 3", textos(linea))
+        for linea in (
+            r"echo $'it\'s; gh pr merge 3'", r"git commit -m $'it\'s: x; gh pr merge 3' && git status", r"echo $';' gh pr merge 3", r"cut -d $'\t' gh pr merge 3", r"""echo "$$(gh pr merge 3)" """,
+        ):
+            with self.subTest(linea):
+                self.assertFalse([t for t in textos(linea) if t.startswith("gh")])
+        self.assertEqual(textos(r"git commit -m $'uno\n\ndos' -n"), ["git commit -m uno  dos -n"])
+
+    def test_los_escapes_valen_lo_que_para_bash(self):
+        for texto in (
+            r"a\'b\"c\\d\?", r"\a\b\e\E\f\n\r\t\v", r"\1\101\1011\777\8", r"\x41\xc3\xa1\x4g\xg\x{41}z", r"\u41\u00e1\U1f600\u", r"\cA\c\\z\c\1", r"a\0b", r"\q\ á",
+        ):
+            with self.subTest(texto):
+                hecho = subprocess.run(["bash", "-c", f"printf %s $'{texto}'"], capture_output=True, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"})
+                self.assertEqual(guardian._de_ansi(texto), hecho.stdout.decode("utf-8", "replace"))
+
+    def test_un_case_dentro_de_una_sustitucion_no_la_cierra(self):
+        for linea in (
+            'echo "$(case a in a) gh pr merge 3;; esac)"', "x=\"$(case a in (a) echo ')';; b|c) gh pr merge 3 ;; esac)\"", 'x="$(case $1 in\n# nada )\na) ls;;\nb) gh pr merge 3\nesac\n)"',
+            'x="$(case in in in) case b in b) ls;; esac;; *) gh pr merge 3; esac)"', 'x="$(if true; then case a in a) ls;; esac; fi; gh pr merge 3)"', 'x="$(case a in @(a|b)) gh pr merge 3;; esac)"',
+            'x="$(case a in a) ls ;& b) ls ;;& c) gh pr merge 3;; esac)"',
+            # Ninguno de estos es un `case`: el primer paréntesis cierra.
+            'x="$(echo case a in)"; gh pr merge 3', 'x="$(for case in a; do ls; done)"; gh pr merge 3', 'x="$(a=(case b in); ls)"; gh pr merge 3', 'x="$(ls >case a in)"; gh pr merge 3',
+        ):
+            with self.subTest(linea):
+                self.assertIn("gh pr merge 3", textos(linea))
+        for linea in ('x="$(case a in a) echo \'; gh pr merge 3 ;\';; esac)"; ls', 'x="$(case a in a) echo "it\'s; gh pr merge 3";; esac)"'):
+            with self.subTest(linea):
+                self.assertFalse([t for t in textos(linea) if t.startswith("gh")])
+
+    def test_unas_comillas_dentro_de_otras_no_esconden_lo_que_sigue(self):
+        for linea in ("""x="$(echo 'a"b')"; gh pr merge 3; x="$(echo 'a"b')" """, """bash -c 'gh pr merge 3'; x="$(echo "it's")" """):
+            with self.subTest(linea):
+                self.assertIn("gh pr merge 3", textos(linea))
+
+    def test_las_opciones_de_env_y_de_sudo_no_se_toman_por_la_orden(self):
+        for linea in (
+            "env --chdir /x gh pr merge 3", "env --chdir=/x gh pr merge 3", "env --ch /x gh pr merge 3", "env -C /x gh pr merge 3", "env -C/x gh pr merge 3", "env -iC /x A=1 gh pr merge 3",
+            "env --unset X -u Y gh pr merge 3", "env -S 'gh pr merge 3'", "env -vS'-C /x gh pr' merge 3", "env --split-string='gh pr merge 3'", "env - gh pr merge 3", "env -- gh pr merge 3",
+            "sudo --chdir /x gh pr merge 3", "sudo -nD /x gh pr merge 3", "sudo --user=yo -E gh pr merge 3", "sudo --user yo -p x gh pr merge 3", "env -C /x bash -c 'gh pr merge 3'",
+        ):
+            with self.subTest(linea):
+                self.assertIn("gh pr merge 3", textos(linea))
+
     def test_muy_anidada_no_lo_atasca(self):
         orden = "from managents import guardian; guardian.ordenes('echo ' + '$((1+' * 30 + '1' + '))' * 30)"
         subprocess.run([sys.executable, "-c", orden], cwd=Path(__file__).parents[1], timeout=20, check=True)
@@ -849,6 +900,60 @@ class EnQueCarpeta(ConSkills):
             with self.subTest(linea):
                 self.assertEqual((self.va(linea), self.cree(linea)), ({"a"}, {"a"}))
 
+    def test_la_carpeta_a_la_que_lleva_env(self):
+        for linea, donde in (
+            ("env -C a git push", "a"), ("env --chdir a git push", "a"), ("env --chdir=a git -C sub push", "a/sub"), ("env -iC a PATH=$PATH git push", "a"), ("env --chd a git push", "a"),
+            ("env -C a env -C sub git push", "a/sub"), ("cd a; env -C sub git push", "a/sub"), ("S=a; env -C $S git push", "a"), ("env -C enlace/.. git push", "lejos"),
+            ("env -C a bash -c 'git push'", "a"), ("env -C a bash -c 'cd sub; git push'", "a/sub"), ("env -C a true; git push", "."), ('env -C a echo "$(git push)"', "."), ("env -S '-C a git push'", "a"),
+        ):
+            with self.subTest(linea):
+                self.assertEqual((self.va(linea), self.cree(linea)), ({donde}, {donde}))
+        # Repetida, para el `env` de GNU vale la última; el de uutils (Ubuntu 26.04) la rechaza y no ejecuta nada.
+        linea = "env -C b --chdir a git push"
+        la_admite = subprocess.run(["env", "-C", "b", "--chdir", "a", "true"], cwd=self.repo, capture_output=True).returncode == 0
+        self.assertEqual((self.va(linea), self.cree(linea)), ({"a"} if la_admite else set(), {"a"}))
+        for linea in (
+            "env -C $S git push", "env --chdir=$S git push", 'env --chdir "$(echo a)" git push', "env -C nada git push", "echo 'git push' | env -C a bash", "env -C a bash <<'F'\ngit push\nF", "env -C a bash <<< 'git push'",
+        ):
+            with self.subTest(linea):
+                self.assertEqual(self.cree(linea), {None})
+
+    def test_el_repo_es_el_que_dice_git_dir(self):
+        """Contra git de verdad: el `push` se cambia por preguntarle cuál es su repo."""
+        git = shutil.which("git")
+        for nombre in ("uno", "otro"):
+            subprocess.run([git, "init", "-q", self.repo / nombre], check=True)
+        subprocess.run([git, "-c", "user.name=p", "-c", "user.email=p@example.invalid", "commit", "-q", "--allow-empty", "-m", "x"], cwd=self.repo / "otro", check=True)
+        subprocess.run([git, "worktree", "add", "-q", "../wt"], cwd=self.repo / "otro", check=True, capture_output=True)
+        programas, apunte = self.raiz / "bin", self.raiz / "apunte"
+        programas.mkdir()
+        (programas / "git").write_text(f'#!/bin/bash\nexec {git} "${{@/#push/rev-parse}}" --absolute-git-dir >> "{apunte}"\n')
+        (programas / "git").chmod(0o755)
+
+        def cree(linea):
+            return {una for orden, posibles in guardian.con_carpetas(linea, str(self.repo / "uno")) if "push" in orden.partes for una in map(orden.repo, posibles)}
+
+        for linea, cual in (
+            ("git --git-dir ../otro/.git push", "otro/.git"), ("git --git-dir=../otro/.git push", "otro/.git"), ("git -C .. --git-dir otro/.git push", "otro/.git"), ("git --git-dir otro/.git -C .. push", "otro/.git"),
+            ("git --git-dir=x --git-dir=../otro/.git push", "otro/.git"), ("git --git-dir=../wt/.git push", "otro/.git/worktrees/wt"), ("git --work-tree ../otro push", "uno/.git"), ("git --work-tree=../otro push", "uno/.git"),
+            ("git --work-tree ../otro --git-dir ../otro/.git push", "otro/.git"), ("GIT_DIR=../otro/.git git push", "otro/.git"), ("env GIT_DIR=../otro/.git git push", "otro/.git"), ("GIT_DIR=x git --git-dir ../otro/.git push", "otro/.git"),
+            ("cd ../otro; GIT_DIR=.git git push", "otro/.git"), ("GIT_DIR=../otro/.git bash -c 'git push'", "otro/.git"), ("GIT_DIR=../otro/.git; git push", "uno/.git"), ("S=../otro; git --git-dir=$S/.git push", "otro/.git"),
+            ('GIT_DIR=../otro/.git echo "$(git push)"', "uno/.git"), ("GIT_WORK_TREE=../otro git push", "uno/.git"),
+        ):
+            with self.subTest(linea):
+                apunte.write_text("")
+                subprocess.run(["bash", "-c", linea], cwd=self.repo / "uno", env={"PATH": f"{programas}:/usr/bin:/bin", "HOME": str(self.casa)}, stdin=subprocess.DEVNULL, timeout=20, capture_output=True)
+                self.assertEqual(apunte.read_text(), f"{self.repo / cual}\n")
+                creidas = cree(linea)
+                self.assertNotIn(None, creidas)
+                self.assertEqual({guardian._ejecutar(["git", "rev-parse", "--absolute-git-dir"], una).stdout for una in creidas}, {f"{self.repo / cual}\n"})
+        for linea in (
+            "git --git-dir $S push", "git --git-dir=$S/.git push", 'git --git-dir "$(echo x)" push', "git --git-dir nada push", "GIT_DIR=$S git push", "export GIT_DIR=../otro/.git; git push", "declare -x GIT_DIR=../otro/.git; git push",
+            "echo 'git push' | GIT_DIR=../otro/.git bash",
+        ):
+            with self.subTest(linea):
+                self.assertEqual(cree(linea), {None})
+
     def test_en_una_linea_que_no_se_entiende_una_sustitucion_puede_ir_en_cualquiera(self):
         self.assertEqual(self.cree('cd a\necho "$(git push)\ncd ../b'), {".", "a", "b"})
 
@@ -869,7 +974,7 @@ class EnQueCarpeta(ConSkills):
         for repo in ("abierta", "fusionada"):
             subprocess.run(["git", "init", "-q", "-b", "rama", self.raiz / repo / "wt"], check=True)
             subprocess.run(["git", "remote", "add", "origin", "git@github.com:yo/faro.git"], cwd=self.raiz / repo / "wt", check=True)
-        self.fingir_gh({str(self.raiz / "fusionada/wt")})
+        self.fingir_gh({str(self.raiz / "fusionada/wt"), str(self.raiz / "fusionada/wt/.git")})
         bien, mal = self.raiz / "abierta", self.raiz / "fusionada"
         for linea in (f"S={bien}; cd $S/wt\ngit push", f'S={bien}; git -C "$S/wt" push -u origin rama', f"cd {mal}/wt; S={bien}; cd $S/wt; git push"):
             with self.subTest(linea):
@@ -880,7 +985,13 @@ class EnQueCarpeta(ConSkills):
                 decision, motivo = self.bash(linea)
                 self.assertEqual(decision, "deny")
                 self.assertTrue(motivo.startswith("Regla «subir»") or "-C ''" in linea, motivo)
-        for linea in ("cd $S/wt; git push", "git -C $S push", "cd nada; git push", f"env -C {mal}/wt git push", f"cd {bien}/wt; for d in a; do cd $d; git push; done"):
+        for linea in (f"env -C {mal}/wt git push", f"env --chdir {mal}/wt git push", f"cd {bien}/wt; git --git-dir {mal}/wt/.git push", f"cd {bien}/wt; GIT_DIR={mal}/wt/.git git push"):
+            with self.subTest(linea):
+                self.assertTrue(self.bash(linea)[1].startswith("Regla «subir»"))
+        for linea in (f"cd {mal}/wt; env -C {bien}/wt git push", f"cd {mal}/wt; env -C {bien}/wt bash -c 'git push'", f"cd {mal}/wt; git --git-dir={bien}/wt/.git push"):
+            with self.subTest(linea):
+                self.assertEqual(self.bash(linea), (None, ""))
+        for linea in ("cd $S/wt; git push", "git -C $S push", "cd nada; git push", "env --chdir=$S git push", "git --git-dir=$S/.git push", f"cd {bien}/wt; for d in a; do cd $d; git push; done"):
             with self.subTest(linea):
                 decision, motivo = self.bash(linea)
                 self.assertEqual(decision, "deny")
@@ -926,7 +1037,8 @@ class EnQueCarpeta(ConSkills):
         (self.repo / ".claude").mkdir()
         (self.repo / ".claude/settings.local.json").write_text("{}")
         for modo in ("claude", "agente"):
-            for linea in ("S=.claude; cd $S; rm settings.local.json", f"S={self.repo}; cd $S/.claude && echo x > settings.local.json", "cd $N/.claude && rm settings.json"):
+            for linea in ("S=.claude; cd $S; rm settings.local.json", f"S={self.repo}; cd $S/.claude && echo x > settings.local.json", "cd $N/.claude && rm settings.json",
+                          "env --chdir .claude rm settings.local.json", "env --chdir=.claude bash -c 'rm settings.local.json'", "env -C $N/.claude rm settings.json"):
                 with self.subTest(linea, modo=modo):
                     self.assertEqual(self.bash(linea, modo=modo)[0], "ask" if modo == "claude" else "deny")
             for linea in (
@@ -942,7 +1054,7 @@ class EnQueCarpeta(ConSkills):
                     self.assertEqual(self.bash(linea, modo=modo), (None, ""))
 
     def test_ninguna_linea_rara_hace_fallar_al_guardian(self):
-        for linea in ("cd", "cd '", 'cd "$(', "cd $", "cd ${", "cd ~nadie/x", "cd \\", "git -C", "git -C $S", "S=", "cd $((1+1))", "f(", "()", "cd <(ls)", "pushd +1", "$S", "cd >x", "cd a &&"):
+        for linea in ("cd", "cd '", 'cd "$(', "cd $", "cd ${", "cd ~nadie/x", "cd \\", "git -C", "git -C $S", "S=", "cd $((1+1))", "f(", "()", "cd <(ls)", "pushd +1", "$S", "cd >x", "cd a &&", "env -C", "env --chdir", "sudo -D", "env -S \"'\"", "git --git-dir", "git --git-dir=", "GIT_DIR= git x", "echo $'\\", "x=$(case", "x=$(case a in", "x=$(case a in a"):
             for suya in (linea, f"{linea}; git push", f"{linea}\ngh pr merge 3 && npx prettier", f"S={linea}; git worktree remove $S"):
                 with self.subTest(suya):
                     self.assertNotIn("ha fallado", self.bash(suya)[1])

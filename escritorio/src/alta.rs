@@ -89,9 +89,14 @@ pub fn abrir(
             hecho(creado);
         });
     });
+    // Lo guardan los propios campos: si los sujetara, no se irían con su ventana.
     let se_puede = {
-        let (nombre, resumen, crear) = (nombre.clone(), resumen.clone(), crear.clone());
-        move || crear.set_sensitive(!nombre.text().trim().is_empty() && !resumen.text().trim().is_empty())
+        let (nombre, resumen, crear) = (nombre.downgrade(), resumen.downgrade(), crear.downgrade());
+        move || {
+            if let (Some(nombre), Some(resumen), Some(crear)) = (nombre.upgrade(), resumen.upgrade(), crear.upgrade()) {
+                crear.set_sensitive(!nombre.text().trim().is_empty() && !resumen.text().trim().is_empty());
+            }
+        }
     };
     se_puede();
     let mira = se_puede.clone();
@@ -105,4 +110,21 @@ pub fn abrir(
     dialogo.nodo.set_default_widget(Some(&crear));
     dialogo.nodo.set_focus(Some(&nombre));
     dialogo.nodo.present(Some(padre));
+}
+
+#[cfg(test)]
+mod pruebas {
+    use crate::dialogo::pruebas::{escribir, no_queda_nada};
+
+    /// Necesita pantalla: `cargo test -- --ignored`, dentro de una sesión gráfica.
+    #[gtk::test]
+    #[ignore]
+    fn al_cerrarla_se_suelta_entera() {
+        no_queda_nada(
+            |ventana, cliente, testigo| {
+                super::abrir(ventana, cliente, "/x", move |_| testigo.set(testigo.get() + 1));
+            },
+            |dialogo| escribir(dialogo, &["Faro", "Una luz", "Encenderla"]),
+        );
+    }
 }

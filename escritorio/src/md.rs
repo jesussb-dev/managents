@@ -8,12 +8,20 @@ pub enum Bloque {
     Parrafo(String),
     Titulo(usize, String),
     Codigo(String),
-    /// Con números o con puntos; cada elemento, con su nivel (0 a 2).
-    Lista(bool, Vec<(usize, String)>),
+    /// Si empieza con números, y sus elementos.
+    Lista(bool, Vec<Elemento>),
     Tabla {
         cabecera: Vec<String>,
         filas: Vec<Vec<String>>,
     },
+}
+
+/// Un elemento de una lista. `nivel`: de 0 a `NIVEL_MAXIMO`. `numero`: ninguno si va con guion.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Elemento {
+    pub nivel: usize,
+    pub numero: Option<u32>,
+    pub texto: String,
 }
 
 /// Lo que va entre `abre` y `cierra` al principio del texto, si no está vacío ni lleva nada de `sin`.
@@ -68,28 +76,54 @@ pub fn en_linea(texto: &str) -> String {
     hecho + &glib::markup_escape_text(&llano)
 }
 
-/// (sangría, con número, contenido) si la línea es un elemento de lista.
-fn elemento(linea: &str) -> Option<(usize, bool, &str)> {
-    let sin_sangria = linea.trim_start();
-    let sangria = linea.len() - sin_sangria.len();
-    let cifras = sin_sangria.len() - sin_sangria.trim_start_matches(|c: char| c.is_ascii_digit()).len();
-    let (numerada, resto) = match cifras {
-        0 => (false, sin_sangria.strip_prefix(['-', '*'])?),
-        _ => (true, sin_sangria[cifras..].strip_prefix('.')?),
-    };
-    resto.starts_with(char::is_whitespace).then(|| (sangria, numerada, resto.trim_start()))
+const DENTRO: usize = 2; // columnas de más con las que un elemento cuelga del de arriba
+const NIVEL_MAXIMO: usize = 5; // el mismo que en la web
+
+/// Columnas de una sangría: un tabulador llega hasta el siguiente múltiplo de cuatro.
+fn columnas(blancos: &str) -> usize {
+    blancos.chars().fold(0, |ancho, c| if c == '\t' { ancho + 4 - ancho % 4 } else { ancho + 1 })
 }
 
-/// Los elementos de primer nivel, con sus líneas de continuación unidas, o `None` si el texto no es solo una lista.
-pub fn elementos_de_lista(texto: &str) -> Option<Vec<String>> {
-    let mut elementos: Vec<String> = Vec::new();
+/// (sangría en columnas, su número si lo lleva, contenido) si la línea es un elemento de lista.
+fn elemento(linea: &str) -> Option<(usize, Option<u32>, &str)> {
+    let sin_sangria = linea.trim_start();
+    let sangria = columnas(&linea[..linea.len() - sin_sangria.len()]);
+    let cifras = sin_sangria.len() - sin_sangria.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let (numero, resto) = match cifras {
+        0 => (None, sin_sangria.strip_prefix(['-', '*'])?),
+        _ => (Some(sin_sangria[..cifras].parse().unwrap_or(u32::MAX)), sin_sangria[cifras..].strip_prefix('.')?),
+    };
+    resto.starts_with(char::is_whitespace).then(|| (sangria, numero, resto.trim_start()))
+}
+
+/// Nivel y número de un elemento. `abiertos`, los de encima de los que puede colgar (sangría y número), queda al día: el
+/// nivel lo dan ellos y no la sangría, que cada nota escribe a su manera.
+fn colocar(abiertos: &mut Vec<(usize, Option<u32>)>, sangria: usize, escrito: Option<u32>) -> (usize, Option<u32>) {
+    let mut hermano = None;
+    while let Some(ultimo) = abiertos.pop_if(|(suya, _)| sangria < *suya + DENTRO) {
+        hermano = ultimo.1;
+    }
+    let numero = escrito.map(|escrito| hermano.map_or(escrito, |suyo| suyo.saturating_add(1)));
+    abiertos.push((sangria, numero));
+    ((abiertos.len() - 1).min(NIVEL_MAXIMO), numero)
+}
+
+/// Los elementos de primer nivel, con sus líneas de continuación unidas, y las sublistas de cada uno, como Markdown.
+/// `None` si el texto no es solo una lista.
+pub fn elementos_de_lista(texto: &str) -> Option<Vec<(String, String)>> {
+    let mut elementos: Vec<(String, String)> = Vec::new();
     for linea in texto.lines().filter(|linea| !linea.trim().is_empty()) {
         match elemento(linea) {
-            Some((0, _, contenido)) => elementos.push(contenido.into()),
-            _ if linea.starts_with(char::is_whitespace) => {
-                let ultimo = elementos.last_mut()?;
-                ultimo.push(' ');
-                *ultimo += linea.trim();
+            Some((sangria, _, contenido)) if sangria < DENTRO => elementos.push((contenido.into(), String::new())),
+            suyo if linea.starts_with(char::is_whitespace) => {
+                let (texto, debajo) = elementos.last_mut()?;
+                if suyo.is_some() || !debajo.is_empty() {
+                    *debajo += linea;
+                    debajo.push('\n');
+                } else {
+                    texto.push(' ');
+                    *texto += linea.trim();
+                }
             }
             _ => return None,
         }
@@ -108,6 +142,7 @@ pub fn bloques(texto: &str) -> Vec<Bloque> {
     let lineas: Vec<&str> = texto.lines().collect();
     let mut hechos = Vec::new();
     let mut parrafo: Vec<&str> = Vec::new();
+    let mut abiertos = Vec::new(); // una línea en blanco no los cierra: lo hace un texto sin sangría
     let mut i = 0;
     let es_valla = |linea: &str| linea.trim_start().starts_with("```");
     let es_tabla = |linea: &str| linea.trim_start().starts_with('|');
@@ -118,6 +153,9 @@ pub fn bloques(texto: &str) -> Vec<Bloque> {
         let especial = es_valla(linea) || titulo || es_tabla(linea) || elemento(linea).is_some();
         if (especial || linea.trim().is_empty()) && !parrafo.is_empty() {
             hechos.push(Bloque::Parrafo(std::mem::take(&mut parrafo).join(" ")));
+        }
+        if linea.starts_with(|c: char| !c.is_whitespace()) && elemento(linea).is_none() {
+            abiertos.clear();
         }
         if es_valla(linea) {
             let hasta = lineas[i + 1..].iter().position(|l| es_valla(l)).map_or(lineas.len(), |n| i + 1 + n);
@@ -133,21 +171,22 @@ pub fn bloques(texto: &str) -> Vec<Bloque> {
             let cabecera = if con_cabecera { filas.drain(..2).next().unwrap() } else { Vec::new() };
             hechos.push(Bloque::Tabla { cabecera, filas });
             i = hasta;
-        } else if let Some((_, numerada, _)) = elemento(linea) {
-            let mut elementos: Vec<(usize, String)> = Vec::new();
+        } else if let Some((_, primero, _)) = elemento(linea) {
+            let mut elementos: Vec<Elemento> = Vec::new();
             while i < lineas.len() {
-                if let Some((sangria, _, contenido)) = elemento(lineas[i]) {
-                    elementos.push(((sangria / 2).min(2), contenido.into()));
+                if let Some((sangria, escrito, contenido)) = elemento(lineas[i]) {
+                    let (nivel, numero) = colocar(&mut abiertos, sangria, escrito);
+                    elementos.push(Elemento { nivel, numero, texto: contenido.into() });
                 } else if lineas[i].starts_with(char::is_whitespace) && !lineas[i].trim().is_empty() {
                     let ultimo = elementos.last_mut().unwrap();
-                    ultimo.1.push(' ');
-                    ultimo.1 += lineas[i].trim();
+                    ultimo.texto.push(' ');
+                    ultimo.texto += lineas[i].trim();
                 } else {
                     break;
                 }
                 i += 1;
             }
-            hechos.push(Bloque::Lista(numerada, elementos));
+            hechos.push(Bloque::Lista(primero.is_some(), elementos));
         } else {
             if !linea.trim().is_empty() {
                 parrafo.push(linea.trim());
@@ -295,6 +334,44 @@ pub fn separar_titulo(texto: &str) -> (String, String) {
 mod pruebas {
     use super::*;
 
+    fn uno(nivel: usize, numero: Option<u32>, texto: &str) -> Elemento {
+        Elemento { nivel, numero, texto: texto.into() }
+    }
+
+    /// Las listas de un texto como «nivel número texto», igual que en `tests/test_pagina.py`.
+    fn listas(texto: &str) -> Vec<String> {
+        let numero = |n: Option<u32>| n.map_or("-".into(), |n| format!("{n}."));
+        let una = |e: Elemento| format!("{} {} {}", e.nivel, numero(e.numero), e.texto);
+        bloques(texto)
+            .into_iter()
+            .flat_map(|bloque| match bloque {
+                Bloque::Lista(_, elementos) => elementos.into_iter().map(una).collect(),
+                _ => Vec::new(),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn el_nivel_de_una_lista_no_depende_de_como_se_sangre() {
+        for sangria in ["  ", "    ", "\t"] {
+            let texto = "- a\n>- b\n>>- c\n>>>- d\n>- [ ] e\n>  sigue\n- [x] f".replace('>', sangria);
+            assert_eq!(listas(&texto), ["0 - a", "1 - b", "2 - c", "3 - d", "1 - [ ] e sigue", "0 - [x] f"], "{sangria:?}");
+        }
+        // Lo que sigue a un texto sin sangría empieza de nuevo; tras una línea en blanco, no.
+        assert_eq!(listas("- a\n\n  - b\n\n    texto\n\n  - c\n\nFin\n\n  - d"), ["0 - a", "1 - b", "1 - c", "0 - d"]);
+        assert_eq!(listas(&(0..8).map(|n| format!("{}- x\n", "  ".repeat(n))).collect::<String>())[7], "5 - x");
+    }
+
+    #[test]
+    fn cada_lista_anidada_lleva_su_cuenta() {
+        let texto = "1. a\n   - b\n   - c\n2. d\n   1. e\n   2. f\n\n3. g\n- h\n  7. i\n  7. j";
+        assert_eq!(
+            listas(texto),
+            ["0 1. a", "1 - b", "1 - c", "0 2. d", "1 1. e", "1 2. f", "0 3. g", "0 - h", "1 7. i", "1 8. j"]
+        );
+        assert_eq!(listas("99999999999. a\n1. b").len(), 2);
+    }
+
     fn llano(texto: &str) -> String {
         gtk::pango::parse_markup(&en_linea(texto), '\0').unwrap().1.to_string()
     }
@@ -352,7 +429,7 @@ mod pruebas {
             [
                 Bloque::Titulo(1, "Uno".into()),
                 Bloque::Parrafo("Dos tres".into()),
-                Bloque::Lista(false, vec![(0, "a sigue".into()), (1, "b".into()), (0, "c".into())]),
+                Bloque::Lista(false, vec![uno(0, None, "a sigue"), uno(1, None, "b"), uno(0, Some(1), "c")]),
                 Bloque::Tabla { cabecera: vec!["x".into(), "y".into()], filas: vec![vec!["1".into(), "2".into()]] },
                 Bloque::Codigo("# no es título".into()),
             ]
@@ -369,7 +446,16 @@ mod pruebas {
 
     #[test]
     fn una_entrada_de_la_bitacora_es_una_lista_o_no_lo_es() {
-        assert_eq!(elementos_de_lista("- Hecho: x\n  y\n- Pendiente: z"), Some(vec!["Hecho: x y".into(), "Pendiente: z".into()]));
+        let par = |texto: &str, debajo: &str| (texto.to_string(), debajo.to_string());
+        assert_eq!(
+            elementos_de_lista("- Hecho: x\n  y\n- Pendiente: z"),
+            Some(vec![par("Hecho: x y", ""), par("Pendiente: z", "")])
+        );
+        // Sus sublistas van aparte, con lo que las sigue.
+        assert_eq!(
+            elementos_de_lista("- Hecho:\n\t- a\n\t  sigue\n\n\t\t1. b\n - Pendiente: z"),
+            Some(vec![par("Hecho:", "\t- a\n\t  sigue\n\t\t1. b\n"), par("Pendiente: z", "")])
+        );
         assert_eq!(elementos_de_lista("- a\nsuelto"), None);
         assert_eq!(elementos_de_lista(""), None);
     }

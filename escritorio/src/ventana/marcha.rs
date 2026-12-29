@@ -4,7 +4,7 @@
 use super::*;
 use crate::agentes::{clave, repasar, SIN_CONTESTAR};
 use crate::cabecera::nombre_de_herramienta;
-use crate::datos::{Agente, Agentes, Cambio, DelAgente, Modelo, Servicios};
+use crate::datos::{Agente, Agentes, Cambio, DelAgente, FalloDeAgentes, Modelo, Servicios};
 use crate::idioma::{self, Textos};
 use crate::piezas::{buscar_por_nombre, llevar_a_la_vista};
 use crate::registro::{De, DeQuien, Lectura, Registro};
@@ -93,24 +93,42 @@ impl Panel {
             }
         }
         let toca = {
-            self.marcha.borrow().hay_que_preguntar_por_agentes()
+            let marcha = self.marcha.borrow();
+            marcha.hay_que_preguntar_por_agentes()
+                || marcha.falta_ver_alguno(&nombre)
                 || self.registro.borrow().is_some()
                 || self.sin_agentes.get() >= VUELTAS_SIN_AGENTES
         };
         self.sin_agentes.set(if toca { 0 } else { self.sin_agentes.get() + 1 });
         if existe && toca {
-            let contestado = pedir::<Agentes>(&self.cliente, ruta("/api/agentes")).await;
+            let ruta_de_agentes = con_consulta("/api/agentes", &[("nombre", &nombre), ("parcial", "1")]);
+            let contestado = pedir::<Agentes>(&self.cliente, ruta_de_agentes).await;
             if !sigue() {
                 return;
             }
-            if let Ok(Agentes { agentes, tope, modelos }) = contestado {
-                {
-                    let mut marcha = self.marcha.borrow_mut();
-                    (marcha.tope, marcha.modelos) = (Some(tope), modelos);
+            match contestado {
+                Ok(Agentes { agentes, fallos, tope, modelos }) => {
+                    {
+                        let mut marcha = self.marcha.borrow_mut();
+                        (marcha.tope, marcha.modelos) = (Some(tope), modelos);
+                    }
+                    self.poner_los_que_contestan(agentes, fallos);
                 }
-                self.poner_agentes(agentes);
-            } else if self.marcha.borrow().agentes.is_none() {
-                self.poner_agentes(Vec::new()); // sin saberlo no se ofrece lanzar; al pulsarlo se dirá qué falla
+                Err(fallo) => {
+                    let se_decia = self.lo_que_se_dice();
+                    let se_suelta = {
+                        let mut marcha = self.marcha.borrow_mut();
+                        marcha.sin_agentes(fallo.to_string());
+                        marcha.no_contesta(&nombre)
+                    };
+                    let cambia = self.lo_que_se_dice() != se_decia;
+                    if cambia {
+                        self.pintar_proyecto();
+                    }
+                    if cambia || se_suelta {
+                        repasar(&self.marcha);
+                    }
+                }
             }
         }
         let abierto = self.registro.borrow().clone();
@@ -127,17 +145,50 @@ impl Panel {
         }
     }
 
+    fn lo_que_se_dice(&self) -> (Option<String>, bool) {
+        let marcha = self.marcha.borrow();
+        (marcha.sin_noticias(), marcha.por_saber())
+    }
+
+    /// Cómo quedan después de hacer algo con uno. `None`: ahora no se puede leer, y se pregunta en la vuelta siguiente.
+    pub(super) fn poner_como_quedan(self: &Rc<Self>, agentes: Option<Vec<Agente>>) {
+        match agentes {
+            Some(agentes) => self.poner_agentes(agentes),
+            None => self.sin_agentes.set(VUELTAS_SIN_AGENTES),
+        }
+    }
+
+    /// Los del proyecto que se mira, recién leídos y sin que falte ninguna herramienta.
     pub(super) fn poner_agentes(self: &Rc<Self>, agentes: Vec<Agente>) {
-        if self.marcha.borrow().agentes.as_ref() == Some(&agentes) {
+        self.poner_los_que_contestan(agentes, Vec::new());
+    }
+
+    fn poner_los_que_contestan(self: &Rc<Self>, agentes: Vec<Agente>, fallos: Vec<FalloDeAgentes>) {
+        let se_decia = self.lo_que_se_dice();
+        // Con la lista a medias no se sabe si el recién lanzado está: puede ser de la herramienta que falla.
+        let entera = fallos.is_empty();
+        let cambia_lo_lanzado = self.proyecto_que_se_ve().is_some_and(|proyecto| {
+            let mut marcha = self.marcha.borrow_mut();
+            if entera {
+                marcha.contesta(&proyecto)
+            } else {
+                marcha.no_contesta(&proyecto)
+            }
+        });
+        let (antes, estrena) = self.marcha.borrow_mut().poner_agentes(agentes, fallos);
+        if self.marcha.borrow().agentes == antes && self.lo_que_se_dice() == se_decia {
+            if cambia_lo_lanzado {
+                repasar(&self.marcha);
+            }
             return;
         }
-        let antes = self.marcha.borrow_mut().agentes.replace(agentes);
         self.pintar_proyecto();
         repasar(&self.marcha);
         let releer = {
             let detalle = self.detalle.borrow();
             let tareas = detalle.as_ref().map_or(&[][..], |detalle| &detalle.tareas);
-            self.marcha.borrow().hay_que_releer(antes.as_deref(), tareas)
+            let marcha = self.marcha.borrow();
+            marcha.hay_que_releer(antes.as_deref(), tareas) || (estrena && marcha.hay_que_releer(None, tareas))
         };
         if releer {
             self.cargar();
@@ -211,8 +262,8 @@ impl Panel {
             match contestado {
                 Err(fallo) => panel.avisar(&fallo.to_string()),
                 Ok(DelAgente { agentes, conservado, .. }) => {
-                    if let Some(agentes) = agentes.filter(|_| mismo) {
-                        panel.poner_agentes(agentes);
+                    if mismo {
+                        panel.poner_como_quedan(agentes);
                     }
                     panel.avisar(&match que {
                         "adjuntar" => t("Sesión abierta en una terminal."),
@@ -259,12 +310,10 @@ impl Panel {
                     }
                 }
                 Ok(DelAgente { agentes, tope, .. }) => {
-                    if panel.proyecto_que_se_ve().as_ref() == Some(&proyecto) {
-                        match agentes {
-                            Some(agentes) => panel.poner_agentes(agentes),
-                            // Está lanzado: hasta que se sepa cómo va, no se ofrece otro.
-                            None => panel.marcha.borrow_mut().agentes = None,
-                        }
+                    let mismo = panel.proyecto_que_se_ve().as_ref() == Some(&proyecto);
+                    match agentes.filter(|_| mismo) {
+                        Some(agentes) => panel.poner_agentes(agentes),
+                        None => panel.marcha.borrow_mut().lanzado_sin_ver(clave.clone()),
                     }
                     let con_que = match (modelo.herramienta.as_str(), &modelo.id) {
                         ("claude-code", None) => None,

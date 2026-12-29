@@ -60,8 +60,8 @@ class ClaudeCode:
     def listar_agentes(self, proyecto):
         return self.encargado.listar(proyecto)
 
-    def lanzar_agente(self, proyecto, configuracion, tarea, modelo=None):
-        return self.encargado.lanzar(proyecto, configuracion, tarea, modelo=modelo)
+    def lanzar_agente(self, proyecto, configuracion, tarea, modelo=None, **mas):
+        return self.encargado.lanzar(proyecto, configuracion, tarea, modelo=modelo, **mas)
 
     def parar_agente(self, proyecto, identificador):
         return self.encargado.parar(proyecto, identificador)
@@ -90,8 +90,11 @@ class ClaudeCode:
     def orden_de_adjuntar(self, identificador):
         return agentes.orden_de_adjuntar(identificador, claude=self.claude)
 
-    def poner_tope(self, identificador, minutos):
-        self.encargado.poner_tope(identificador, minutos)
+    def como_se_paro(self, configuracion, identificador):
+        return self.encargado.como_se_paro(configuracion, identificador)
+
+    def poner_tope(self, identificador, minutos, datos):
+        self.encargado.poner_tope(identificador, minutos, datos)
 
     def renovar_tope(self, identificador):
         self.encargado.renovar_tope(identificador)

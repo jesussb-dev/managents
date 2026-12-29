@@ -95,15 +95,18 @@ Un guion nuevo, aparte de `gancho.py`, que es solo de apuntar y sale siempre con
 - **Un control cuenta aunque no se nombre.** La ruta se mira desde la carpeta a la que haya ido la orden (`cd .claude && …`), con
   sus comodines, y también si se toca entera una carpeta que lo lleva dentro (`rm -rf .claude`, `mv`, `cp -r`, `find … -delete`).
 - **En qué carpeta va cada orden.** Hay reglas que dependen de ella: a qué rama se sube, qué worktree se quita, qué puerta tiene
-  el repo. Se siguen los `cd` de la línea y `git -C` (`con_carpetas`) con dos normas. **Una que no se sabe cuál es no se da por
-  buena:** se rechaza lo que dependa de ella, diciendo que se repita con la ruta entera, y lo demás pasa. **Si puede ser más de
-  una, se mira en todas:** un `cd` detrás de `&&`, con `&` o dentro de un `if` puede no hacerse, y deja también la de antes.
+  el repo. Se siguen los `cd` de la línea, `git -C`, `env --chdir` y `sudo --chdir` (`con_carpetas`) con dos normas.
+  **Una que no se sabe cuál es no se da por buena:** se rechaza lo que dependa de ella, diciendo que se repita con la ruta entera, y
+  lo demás pasa. **Si puede ser más de una, se mira en todas:** un `cd` detrás de `&&`, con `&` o dentro de un `if` puede no hacerse, y deja también la de antes.
   - **Se sabe** si la carpeta ya existe y está escrita, con `~`, con `$HOME` o con una variable que la propia línea pone una sola
     vez, a la vista (`S=/ruta; cd $S/wt`), y que nada más nombra. Entre comillas simples o escapado, `$S` es texto.
   - **No se sabe** con una variable del entorno, `$(…)`, un comodín, `cd -`, `popd`, una carpeta que se crea en la misma línea, ni
     con un `cd` dentro de un bucle o en una línea que define una función.
-  - Con `gh -R $R`, lo mismo si hay alguna puerta puesta en el equipo. Y se rechaza escribir o quitar, en una carpeta que no se
-    sabe, algo que sería un control si fuera la suya.
+  - **El repo es otro** con `--git-dir` o con `GIT_DIR` delante de la orden, y se mira ese (`Orden.repo`); si la línea exporta
+    `GIT_DIR`, no se sabe. `--work-tree` no cambia de repo.
+  - Con `gh -R $R`, lo mismo si hay alguna puerta puesta en el equipo. También con `gh pr merge $N`, aunque lleve `-R`: si la variable
+    trae la dirección de una PR, `gh` va a su repo y no mira ni la carpeta ni `-R` (visto en 2.103.3).
+  - Se rechaza escribir o quitar, en una carpeta que no se sabe, algo que sería un control si fuera la suya.
 - **Excepciones.** Las da la persona desde su terminal con `managents reglas permitir <regla>`, para una sola
   vez. Es la misma orden para B y para D, y B se la prohíbe al agente.
 - **Dónde.** En `.claude/settings.local.json` del proyecto, conservando lo que haya, y anotado en
@@ -248,8 +251,10 @@ terminal, donde B se los rechaza al agente. La ventana da las órdenes de desact
   actúa una orden: no ve lo que un shell ejecuta desde una variable (`x='…'; bash -c "$x"`) ni desde un fichero
   (`echo '…' > f; bash f`). Es a propósito: en 12 415 órdenes reales salieron 37 así y ninguna escondía una orden
   vigilada, y un guion creado con otra herramienta se escaparía igual. Lo que mueve una rama lo sigue mirando D.
-- De la carpeta, no ve lo que cambia un fichero que se carga (`. entorno.sh` con un `cd` dentro) ni `git --git-dir`; y
-  `gh pr merge $URL`, con una variable que no se sabe, se mira como si fuera de la carpeta.
+- De la carpeta y del repo, no ve lo que cambia un fichero que se carga (`. entorno.sh` con un `cd` dentro), ni un `GH_REPO` que
+  la línea exporta en vez de ponerlo delante de la orden.
+- De los programas que ejecutan otra orden, solo sigue las opciones de `env` y de `sudo`: `timeout -s KILL 5 git push`,
+  `xargs -I % git push` o `flock f git push` la esconden.
 - Tampoco ve dos formas raras con `$(…)`: un documento abierto dentro, con el cuerpo después de cerrarlo y otro
   documento detrás; y un shell de dentro, en otra línea, que lee el documento de la orden de fuera.
 - Una sesión abierta a mano dentro de un worktree puede no llevar A y B; D sí está.

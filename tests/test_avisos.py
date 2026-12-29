@@ -352,6 +352,7 @@ def agente(id="a1", estado="trabajando", auto=True, **mas):
 class VigilarALosAgentes(unittest.TestCase):
     def setUp(self):
         self.hay = {"P": [agente()], "Q": []}
+        self.a_medias = set()  # los proyectos en los que una de sus herramientas no contesta
         self.preguntas, self.avisados = [], []
         self.ahora = 0.0
         self.vigia = avisos.VigiaDeAgentes(
@@ -363,7 +364,7 @@ class VigilarALosAgentes(unittest.TestCase):
         self.preguntas.append(proyecto)
         if isinstance(self.hay[proyecto], Exception):
             raise self.hay[proyecto]
-        return self.hay[proyecto]
+        return self.hay[proyecto], ["una que falla"] if proyecto in self.a_medias else []
 
     def pasan(self, *listas, proyecto="P"):
         for lista in listas:
@@ -553,6 +554,25 @@ class VigilarALosAgentes(unittest.TestCase):
         self.vigia.primera_vuelta()
         self.assertEqual(self.pasan(RuntimeError("claude no contesta")), [])
         self.assertEqual(self.pasan([agente(estado="terminado")]), [("P", "a1", "terminado")])
+
+    def test_el_que_falta_en_una_lista_a_medias_no_ha_desaparecido(self):
+        self.hay["P"] = [agente(), agente("a2")]
+        self.vigia.primera_vuelta()
+        self.a_medias = {"P"}
+        self.assertEqual(self.pasan([agente(estado="terminado")]), [("P", "a1", "terminado")])
+        self.a_medias = set()
+        self.assertEqual(self.pasan([agente("a2", "terminado")])[1:], [("P", "a2", "terminado")])
+
+    def test_al_que_contesta_a_medias_al_arrancar_se_le_sigue_y_se_le_vuelve_a_preguntar(self):
+        self.hay, self.a_medias = {"P": [agente()]}, {"P"}
+        self.vigia.primera_vuelta()
+        self.assertEqual(self.pasan([agente(estado="terminado")]), [("P", "a1", "terminado")])
+        self.assertEqual(self.siguiente(), (6, ["P"]))  # sin nadie a quien seguir, por la que falta
+        self.a_medias = set()
+        self.hay["P"] = [agente(estado="terminado"), agente("a2"), agente("a3", "terminado")]
+        self.assertEqual(self.siguiente(), (12, ["P"]))
+        self.assertEqual(self.pasan([agente("a2", "terminado")])[1:], [("P", "a2", "terminado")])
+        self.assertIsNone(self.vigia.pausa())
 
     def test_uno_que_desaparece_se_olvida_sin_avisar(self):
         self.vigia.primera_vuelta()

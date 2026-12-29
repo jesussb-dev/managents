@@ -78,7 +78,8 @@ vez a los 4 segundos.
 ## Agente autónomo
 
 El agente es una sesión en segundo plano (`claude --bg`) en su propio worktree (`-w`). Un temporizador de
-systemd ejecuta `claude stop <id>` al cumplirse el tope.
+systemd ejecuta `claude stop <id>` al cumplirse el tope, con `managents/tope.py`, que mira antes si seguía en pie y deja dicho
+que lo paró él: `stopped` no dice quién la paró.
 
 `claude agents --json --all` da el estado de cada sesión:
 

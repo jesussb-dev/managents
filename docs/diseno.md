@@ -63,6 +63,7 @@ Principios:
 | `managents/agentes.py`, `informe.py` | Agente autónomo de Claude Code e informe de cualquier agente |
 | `managents/aislamiento.py` | Con qué se aíslan las órdenes del agente de Claude Code |
 | `managents/adjuntados.py` | Renueva el tope de los agentes que tienen su pestaña abierta |
+| `managents/tope.py` | Lo que ejecuta el temporizador del tope: para al agente de Claude Code y deja dicho que fue él |
 | `managents/cambios.py` | Las líneas que cambió un agente en su rama, leídas de git |
 | `managents/fusion.py` | Lleva hasta la rama principal el trabajo que la persona aprueba, cuando pasa la CI |
 | `managents/guardian.py`, `reglas.py` | Hacen cumplir las reglas de las skills ([diseño](diseno-reglas.md)) |
@@ -303,6 +304,11 @@ El puerto se prueba por IPv4 y por IPv6, porque algunos servidores de desarrollo
 `::1`. Una orden que tarda más de 20 segundos sigue en segundo plano y el panel lo dice. El registro
 sale de `journalctl` o de `docker compose logs`, con un tope de 60.000 caracteres.
 
+**Si no contestan.** El servidor pregunta por todos los servicios a la vez y corta cada consulta a los 8 segundos. Si es
+docker o systemd quien no contesta, o contesta con un error, ese servicio sale como «No se sabe» con el motivo. Si es
+ManAgents, la web espera 20 segundos y lo dice en el bloque. En los dos casos sigue preguntando. En la web, con el estado ya
+sabido, un fallo suelto no se enseña: hacen falta tres seguidos, salvo si docker o systemd dan un error, que se ve enseguida.
+
 ## Agente autónomo
 
 Un agente toma una tarea y trabaja en ella sin nadie delante. Solo se lanza sobre tareas abiertas con
@@ -327,11 +333,23 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
 - **Bitácora.** La entrada la escribe ManAgents, con lo que el agente deja en `hecho` y `pregunta` junto a sus
   afirmaciones: varios agentes a la vez se la pisaban al reescribir el fichero. Se apunta una vez, cuando el
   panel ve que ha acabado; con el panel cerrado, al volver a abrir el proyecto.
-- **Su apunte** (`agentes/<id>.json`, en los datos). Lo escriben el lanzamiento, la parada desde el panel y la entrada de la
-  bitácora, en cualquier orden y quizá desde dos ManAgents: cada uno añade lo suyo sobre lo que haya en el disco, con
+- **Su apunte** (`agentes/<id>.json`, en los datos). Lo escriben el lanzamiento, la parada desde el panel, adjuntarse a uno
+  parado y la entrada de la bitácora, en cualquier orden y quizá desde dos ManAgents: cada uno añade lo suyo sobre lo que haya en el disco, con
   `boveda.cambiar_json`, como los nombres de las sesiones. La parada, también la de antes de
   borrarlo, se apunta antes de parar y se deshace si no se paró: en cuanto está parado, cualquier consulta puede hacer el
-  borrador de su informe, que ya no se rehace.
+  borrador de su informe, que ya no se rehace mientras no cambie cómo acabó.
+- **Por qué se paró** es lo de su último final. Adjuntarse a uno parado lo despierta, y se apunta cuándo: lo de antes ya no
+  cuenta. Que lo paró el tope no se deduce de lo que duró, porque al adjuntarse el tope vuelve a empezar: con Claude Code lo
+  deja dicho el propio temporizador (`agentes/<id>.tope`), solo si el agente seguía en pie y aunque ManAgents esté cerrado; con
+  OpenCode lo apunta systemd, que además distingue un fallo suyo mientras se le paraba. Si no consta (es de antes, o el tope
+  no pudo preguntar cómo estaba), se deduce de lo que duró. A uno despertado con `claude attach` desde fuera de ManAgents no se
+  le nota.
+- **Se apunta antes de lanzarlo.** El identificador de una sesión de Claude Code solo se sabe después, así que primero se
+  escribe `agentes/<proyecto>-<worktree>.lanzando.json`, con su tarea y sus ficheros; si no se puede, no se lanza. Con el
+  agente en marcha pasa a su apunte. Si ManAgents se cierra entre medias o falla la escritura, lo completa la primera
+  consulta en la que sale un agente sin apunte en esa rama. Por sí solo no es un agente ni impide lanzar la tarea: el
+  siguiente lanzamiento lo cambia. Si el lanzamiento falla se quita, salvo que haya quedado un agente en la lista o que la
+  orden se cortara por tiempo, que puede salir después.
 - **Si la orden de parar falla o no contesta a tiempo**, manda cómo está el agente, que se mira durante 5 segundos. Si se
   ha parado, vale como cualquier parada. Si sigue en marcha, se deshace el apunte, se le sigue vigilando y se dice que no se
   pudo. Si no se puede saber, se dice así: el apunte se queda, porque es verdad que se pidió, y se le sigue, para que el aviso
@@ -340,9 +358,13 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   paró, que no consta quién lo hizo. Lo apunta en su cabecera (`falta`) y se rehace en la siguiente consulta, con la entrada de la
   bitácora, hasta que esté entero; mientras tanto no se puede conservar. Un apunte roto no se arregla solo: ese informe se queda
   como está y sí se conserva.
+- **Si no se puede leer `Bitacora.md`**, también hay informe: dice que no se sabe si tiene su entrada, y por qué, y se
+  rehace igual. No es lo mismo que no tenerla, ni que no haya bitácora, que entonces se crea: una que no se puede leer no se
+  reescribe.
 - **Tope de tiempo.** 30 minutos por defecto (`tope_agente`). Lo vigila systemd, así que se cumple
   aunque el panel esté cerrado. Si no se puede poner el tope, aunque sea porque systemd falta o no contesta, el agente se
-  para; y si no se deja, el error dice que sigue trabajando y con qué orden pararlo.
+  para; y si no se deja, el error dice que sigue trabajando y con qué orden pararlo. Que esa orden se corte no dice que siga: se
+  mira cómo está.
 - **Controles.** Si el proyecto tiene activadas las [reglas](diseno-reglas.md), el agente de Claude Code las lleva
   con `--settings`; el de OpenCode solo encuentra los ganchos de git.
 - **Órdenes aisladas.** Las del agente de Claude Code solo pueden escribir en lo que necesita, y no llegan a sus controles ni al
@@ -350,9 +372,16 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   systemd con el disco en solo lectura.
 - **Revisión humana.** Nada del agente llega a la rama principal sin que la persona lo apruebe en «Cambios», y aun así
   tiene que pasar la CI ([cómo](#aprobar-y-fusionar)).
-- **Si no se puede preguntar cómo van.** La página deja lo último que se supo y sigue preguntando; al tercer fallo seguido
-  lo dice, con el motivo. Si nunca ha contestado, lo dice al primero, no ofrece lanzar y desde el tercero pregunta una de
-  cada cinco veces: en un equipo sin `claude` fallan todas.
+- **Si no se puede preguntar cómo van.** La página y la aplicación dejan lo último que se supo y siguen preguntando; al
+  tercer fallo seguido lo dicen, con el motivo. Si nunca ha contestado, lo dicen al primero, no ofrecen lanzar y desde el
+  tercero preguntan una de cada cinco veces: en un equipo sin `claude` fallan todas.
+- **Si solo falla una herramienta**, se ven los agentes de la otra y se puede con ellos, y lo de arriba vale solo para la que
+  falla. Con la lista a medias no se decide nada: ni se lanza otro (el de esa tarea puede ser de la que no contesta), ni se
+  borra el proyecto, ni se da por acabado al que no sale. `/api/agentes` solo la da así con `parcial=1`, con los `fallos`
+  de cada herramienta; sin eso contesta con un error, para que una aplicación de antes no la tome por entera.
+- **Si se ha lanzado uno y no se puede leer cómo queda la lista.** Un fallo no vuelve a ofrecer lanzar en su tarea: se espera a
+  que llegue la lista entera, y manda ella; con una a medias se sigue esperando. En la aplicación, al tercer fallo seguido se
+  vuelve a ofrecer, para no dejarlo bloqueado; al pulsarlo, el servidor mira antes si la tarea ya tiene agente.
 
 Cada herramienta lo hace a su manera. Con Claude Code es una sesión en segundo plano (`claude --bg -w`)
 y un temporizador que ejecuta `claude stop`. Con OpenCode es una unidad de systemd con el tope incluido
@@ -567,7 +596,7 @@ Para dejar trabajando a los agentes y las sesiones sin volver a mirar cada rato.
 
 | Cuándo | De dónde sale |
 |---|---|
-| Un agente lanzado por ManAgents termina, espera respuesta o se para sin acabar | `VigiaDeAgentes`: al arrancar da una vuelta por todos los proyectos, sin avisar; después pregunta cada 6 s solo por los que tienen alguno sin acabar (30 s si todos esperan). Al proyecto que no contesta en la primera vuelta se le vuelve a preguntar a los 6 s, a los 12… y como mucho cada 5 minutos, hasta que conteste; del agente que ya ha acabado para entonces no se avisa, porque no se sabe si fue antes de arrancar |
+| Un agente lanzado por ManAgents termina, espera respuesta o se para sin acabar | `VigiaDeAgentes`: al arrancar da una vuelta por todos los proyectos, sin avisar; después pregunta cada 6 s solo por los que tienen alguno sin acabar (30 s si todos esperan). Al proyecto que no contesta en la primera vuelta, o en el que falla una herramienta, se le vuelve a preguntar a los 6 s, a los 12… y como mucho cada 5 minutos, hasta que conteste; del agente que ya ha acabado para entonces no se avisa, porque no se sabe si fue antes de arrancar |
 | Una sesión pide permiso o hace una pregunta con opciones | El gancho `Notification`, que Claude Code lanza si nadie contesta en unos 6 s. En OpenCode los cuenta el plugin de «En vivo» |
 | Una sesión acaba un turno de más de un minuto | `Seguimiento`, desde lo último que hizo la persona: contestar a una pregunta vuelve a empezar la cuenta |
 | Un turno se corta por un error o por el límite de uso, dure lo que dure | El gancho `StopFailure`, que Claude Code lanza en vez de `Stop`. El de un subagente (trae `agent_id`) no cuenta: la conversación sigue |
@@ -648,7 +677,7 @@ Todas las rutas de `/api/` exigen la llave. Las de la terminal están en el docu
 | `POST /api/regla` | Encender una regla apagada en ese proyecto |
 | `GET /api/servicios?nombre=`, `POST /api/servicio` | Estado de los servicios; arrancar o parar |
 | `GET /api/registro?nombre=&servicio=` | Registro de un servicio |
-| `GET /api/agentes?nombre=`, `GET /api/agente?nombre=&id=` | Agentes de un proyecto; registro de uno |
+| `GET /api/agentes?nombre=[&parcial=1]`, `GET /api/agente?nombre=&id=` | Agentes de un proyecto; registro de uno |
 | `POST /api/agente` | `lanzar`, `parar`, `adjuntar` (con `fuera`, en la terminal externa), `conservar`, `nombrar` (con `nombre`), `borrar` o, con el `commit` que se aprueba, `fusionar` |
 | `GET /api/informe?nombre=&id=` (o `&fichero=`) | Informe de un agente, o uno guardado |
 | `GET /api/cambios?nombre=&id=` (o `&fichero=`) | Ficheros que cambió un agente en su rama; con `&ruta=&base=&punta=`, las líneas de uno |

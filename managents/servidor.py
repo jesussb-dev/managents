@@ -7,6 +7,7 @@ Toda la API exige el token de este arranque y se comprueban `Host` y `Origin`.
 """
 
 import argparse
+import contextlib
 import functools
 import hmac
 import html
@@ -26,6 +27,7 @@ import time
 import traceback
 import uuid
 import webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -159,7 +161,7 @@ class Panel:
         self.avisos = avisos.Avisos(configuracion.datos)  # sin escritorio hasta `empezar_a_avisar`
         self.vigia_de_agentes = avisos.VigiaDeAgentes(
             lambda: [proyecto.nombre for proyecto in config.descubrir(configuracion)],
-            lambda nombre: self._agentes(self._buscar(nombre)),
+            lambda nombre: self._los_que_contestan(self._buscar(nombre)),
             lambda nombre, agente: self.avisos.de_agente(nombre, agente, (self._pestana_de(agente) or {}).get("id")),
         )
         self.adjuntados = adjuntados.Adjuntados(lambda id: any(una["id"] == id and una["viva"] for una in self.abiertas.lista()))
@@ -967,7 +969,13 @@ class Panel:
                     pass  # no estaba en marcha, o este equipo no tiene systemd
 
     def _estados(self, proyecto):
-        return [self.operador.estado(proyecto, servicio) for servicio in self._definidos(proyecto)]
+        """A todos a la vez: si docker y systemd no contestan, se espera el tope de una consulta y no la suma. La página
+        da por perdida la respuesta a los 20 segundos (`TOPE_DE_SERVICIOS`)."""
+        definidos = self._definidos(proyecto)
+        if not definidos:
+            return []
+        with ThreadPoolExecutor(len(definidos)) as a_la_vez:
+            return list(a_la_vez.map(lambda servicio: self.operador.estado(proyecto, servicio), definidos))
 
     def _servicio(self, proyecto, identificador):
         for servicio in self._definidos(proyecto):
@@ -1018,14 +1026,29 @@ class Panel:
         raise Fallo(400, t("Esa herramienta no lanza agentes en este equipo."))
 
     def _agentes(self, proyecto):
+        """Todos sus agentes. Si alguna herramienta no contesta es un fallo: con los que faltan no se puede decidir nada."""
+        lista, fallos = self._los_que_contestan(proyecto)
+        if fallos:
+            raise self._no_contestan(fallos)
+        return lista
+
+    @staticmethod
+    def _no_contestan(fallos):
+        motivos = "; ".join(fallo["motivo"] for fallo in fallos)
+        return Fallo(500, t("No se pudo preguntar por las sesiones en segundo plano: {fallo}", fallo=motivos))
+
+    def _los_que_contestan(self, proyecto):
+        """(agentes, fallos): los de las herramientas que contestan y, de cada una que no, su nombre y el motivo. Con algún
+        fallo la lista está a medias: que un agente no salga en ella no quiere decir que no lo haya."""
         if not proyecto.existe:
-            return []
-        lista = []
+            return [], []
+        lista, fallos = [], []
         for herramienta in self._con_agentes():
             try:
                 suyos = herramienta.listar_agentes(proyecto)
             except FalloDeHerramienta as fallo:
-                raise Fallo(500, t("No se pudo preguntar por las sesiones en segundo plano: {fallo}", fallo=fallo)) from fallo
+                fallos.append({"herramienta": herramienta.nombre, "motivo": str(fallo)})
+                continue
             for agente in suyos:
                 agente["herramienta"] = herramienta.nombre
                 agente.setdefault("adjuntable", True)
@@ -1057,15 +1080,30 @@ class Panel:
                 transcripcion = self._transcripcion(agente)
                 if transcripcion and transcripcion.turno_acabado:
                     agente["estado"] = "esperando"
-        return lista
+        return lista, fallos
 
     def _reconocer(self, proyecto, agente):
         """Si lo lanzó ManAgents, para qué tarea y en qué rama, de lo que apuntó al lanzarlo: el nombre de su sesión, del que
         se deducía, lleva la tarea recortada y se puede cambiar desde dentro (`/rename`)."""
-        apunte, _ = informe.lo_apuntado(self.configuracion.datos, agente["id"])
+        apunte, fallo = informe.lo_apuntado(self.configuracion.datos, agente["id"])
+        if not fallo and "proyecto" not in apunte and agente["rama"]:
+            apunte = self._recuperar_apunte(proyecto, agente) or apunte
         if apunte.get("tarea") and apunte.get("proyecto") == proyecto.nombre:
             rama = informe.rama_apuntada(apunte) or agente["rama"] or agentes.rama_de_antes(apunte["tarea"])
             agente.update(auto=True, tarea=apunte["tarea"], rama=rama)
+
+    def _recuperar_apunte(self, proyecto, agente):
+        """El de un agente que se lanzó sin que llegara a escribirse con su identificador (ManAgents se cerró entre medias, o
+        falló la escritura): lo que se apuntó antes de lanzar en su rama. Vacío si no hay nada."""
+        datos = self.configuracion.datos
+        apunte = informe.lanzamiento_a_medias(datos, proyecto.nombre, agente["rama"])
+        if apunte:
+            try:
+                informe.apuntar(datos, agente["id"], apunte)
+                informe.olvidar_lanzamiento(datos, proyecto.nombre, agente["rama"])
+            except OSError:  # se vuelve a intentar en la siguiente consulta, y en esta ya se sabe
+                pass
+        return apunte
 
     @staticmethod
     def _tareas_de(agente, tareas):
@@ -1104,20 +1142,33 @@ class Panel:
 
     def _agente(self, proyecto, identificador):
         """Una sesión en segundo plano de este proyecto; las de otros no se tocan desde aquí."""
-        for agente in self._agentes(proyecto):
-            if agente["id"] == identificador:
-                return agente
-        raise Fallo(404, t("«{proyecto}» no tiene esa sesión en segundo plano.", proyecto=proyecto.nombre))
+        agente = self._si_esta(proyecto, identificador)
+        if agente is None:
+            raise Fallo(404, t("«{proyecto}» no tiene esa sesión en segundo plano.", proyecto=proyecto.nombre))
+        return agente
 
-    def agentes(self, nombre):
+    def _si_esta(self, proyecto, identificador):
+        """El agente, o None si no lo hay. Si no sale y alguna herramienta no contesta, no se sabe: es un fallo."""
+        lista, fallos = self._los_que_contestan(proyecto)
+        agente = next((uno for uno in lista if uno["id"] == identificador), None)
+        if agente is None and fallos:
+            raise self._no_contestan(fallos)
+        return agente
+
+    def agentes(self, nombre, parcial=False):
+        """`parcial`: si una herramienta no contesta, vale con los agentes de las demás. Tiene que pedirlo quien sepa leer
+        `fallos`: una aplicación de antes daría por borrados los que faltan."""
         proyecto = self._buscar(nombre)
-        lista = self._agentes(proyecto)
+        lista, fallos = self._los_que_contestan(proyecto)
+        if fallos and not (parcial and len(fallos) < len(self._con_agentes())):
+            raise self._no_contestan(fallos)
         for agente in lista:
             agente["conservado"] = self._conservado(proyecto, agente) if agente["auto"] else False
             agente["fusion"] = self.fusiones.para_la_pagina(agente["id"])
             if agente["auto"] and agente["estado"] != "trabajando" and not agente["conservado"]:
                 transcripcion = self._transcripcion(agente)
-                clave = (self._estado_del_informe(agente), transcripcion.fin if transcripcion else None)
+                paro = self._la_parada(agente, *informe.lo_apuntado(self.configuracion.datos, agente["id"]), transcripcion)[2]
+                clave = (self._estado_del_informe(agente), transcripcion.fin if transcripcion else None, paro)
                 if self._informes.get(agente["id"]) == clave:
                     continue
                 try:
@@ -1126,7 +1177,7 @@ class Panel:
                         self._informes[agente["id"]] = clave
                 except OSError as error:  # que no se pueda guardar no tumba la lista
                     print(t("managents: no se pudo guardar el informe del agente {id}: {error}", id=agente['id'], error=error), file=sys.stderr)
-        return {"agentes": lista, "tope": self.configuracion.tope_agente, "modelos": self._opciones_de_agente()}
+        return {"agentes": lista, "fallos": fallos, "tope": self.configuracion.tope_agente, "modelos": self._opciones_de_agente()}
 
     def _opciones_de_agente(self):
         """Con qué se puede lanzar: los modelos de cada herramienta, cada uno con la suya. Por defecto,
@@ -1158,6 +1209,23 @@ class Panel:
         if tarea.hecha or not tarea.auto:
             raise Fallo(409, t("El agente solo toma tareas abiertas marcadas con #auto."))
         rama = agentes.rama_de_tarea(tarea.primera)
+        apunte = {}
+
+        def apuntar(lo_suyo):
+            """Antes de lanzarlo: si después falla algo, `_recuperar_apunte` sabe de quién es el que quedó en marcha."""
+            nuevo = {
+                "proyecto": proyecto.nombre,
+                "herramienta": herramienta.nombre,
+                "tarea": agentes.titulo(tarea.primera),
+                "lanzado": datetime.now().astimezone().isoformat(timespec="seconds"),
+                **lo_suyo,
+            }
+            try:
+                informe.apuntar_lanzamiento(self.configuracion.datos, nuevo)
+            except OSError as error:
+                raise FalloDeHerramienta(t("no se pudo apuntar qué tarea lleva. {error}", error=error)) from error
+            apunte.update(nuevo)
+
         suyo = (proyecto.nombre, rama)
         with self._lanzamiento:
             if suyo in self._lanzando:
@@ -1171,29 +1239,33 @@ class Panel:
                     raise Fallo(409, t(
                         "Hay un agente en la rama `{rama}` que puede ser el de esta tarea o el de otra que empieza igual. Revísalo y "
                         "bórralo antes de lanzar otro.", rama=agente["rama"]))
-            lanzado = herramienta.lanzar_agente(proyecto, self.configuracion, tarea, modelo=modelo)
+            try:
+                lanzado = herramienta.lanzar_agente(proyecto, self.configuracion, tarea, modelo=modelo, apuntar=apuntar)
+            except Exception as fallo:
+                if apunte and not isinstance(fallo, agentes.SinRespuesta):  # si se cortó, puede salir en la lista más tarde
+                    self._deshacer_lanzamiento(proyecto, rama, tareas)
+                raise
         except FalloDeHerramienta as fallo:
             raise Fallo(500, t("No se pudo lanzar el agente: {fallo}", fallo=fallo)) from fallo
         finally:
             with self._lanzamiento:
                 self._lanzando.discard(suyo)
         self.vigia_de_agentes.seguir(proyecto.nombre, lanzado["id"])
-        # Qué ficheros son de este lanzamiento: con eso se encuentra después su informe.
-        informe.apuntar(
-            self.configuracion.datos,
-            lanzado["id"],
-            {
-                "proyecto": proyecto.nombre,
-                "herramienta": herramienta.nombre,
-                "tarea": agentes.titulo(tarea.primera),
-                "lanzado": datetime.now().astimezone().isoformat(timespec="seconds"),
-                "tope": lanzado["tope"],
-                "modelo": lanzado.get("modelo"),
-                "afirmaciones": lanzado.get("afirmaciones"),
-                "informe": lanzado.get("informe"),
-            },
-        )
+        try:  # qué ficheros son de este lanzamiento: con eso se encuentra después su informe
+            informe.apuntar(self.configuracion.datos, lanzado["id"], apunte)
+            informe.olvidar_lanzamiento(self.configuracion.datos, proyecto.nombre, rama)
+        except OSError as error:  # ya está en marcha, y queda lo que se apuntó antes: `_recuperar_apunte`
+            print(t("managents: se lanzó el agente {id}, pero aún no se pudo completar su apunte: {error}", id=lanzado["id"], error=error), file=sys.stderr)
         return {**lanzado, "agentes": self._como_quedan(proyecto)}
+
+    def _deshacer_lanzamiento(self, proyecto, rama, tareas):
+        """Quita lo apuntado antes de un lanzamiento que falló, salvo que haya quedado un agente (sin tope se para, pero sigue en
+        la lista, y puede no dejarse parar) o que no se pueda saber: entonces es suyo."""
+        try:
+            if not any(rama in self._tareas_de(agente, tareas) for agente in self._agentes(proyecto)):
+                informe.olvidar_lanzamiento(self.configuracion.datos, proyecto.nombre, rama)
+        except (Fallo, OSError):
+            pass
 
     def _como_quedan(self, proyecto):
         """La lista de `agentes` después de hacer algo con uno. None si ahora no se puede leer: lo pedido ya está
@@ -1278,7 +1350,7 @@ class Panel:
     def _apuntar_parada_de_ahora(self, identificador):
         """Devuelve lo que había apuntado, por si hay que deshacerlo."""
         antes = informe.lo_apuntado(self.configuracion.datos, identificador)[0].get("parado_a_mano")
-        self._apuntar_parada(identificador, datetime.now().astimezone().isoformat(timespec="seconds"))
+        self._apuntar_parada(identificador, datetime.now().astimezone().isoformat(timespec="milliseconds"))
         return antes
 
     def _apuntar_parada(self, identificador, momento):
@@ -1287,6 +1359,26 @@ class Panel:
             informe.anotar_parada(self.configuracion.datos, identificador, momento)
         except OSError as error:
             print(t("managents: no se pudo apuntar que el agente {id} se paró a mano: {error}", id=identificador, error=error), file=sys.stderr)
+
+    @contextlib.contextmanager
+    def _despertando(self, agente):
+        """Adjuntarse a uno parado lo despierta: por qué se paró antes ya no cuenta. Se apunta antes de abrirlo, para no pisar
+        lo que pase después, y se deshace si no se abre."""
+        datos = self.configuracion.datos
+
+        def apuntar(momento):
+            try:
+                informe.anotar_despertar(datos, agente["id"], momento)
+            except OSError as error:
+                print(t("managents: no se pudo apuntar que se despertó al agente {id}: {error}", id=agente["id"], error=error), file=sys.stderr)
+
+        antes = informe.lo_apuntado(datos, agente["id"])[0].get("despertado")
+        apuntar(datetime.now().astimezone().isoformat(timespec="milliseconds"))
+        try:
+            yield
+        except Exception:
+            apuntar(antes)
+            raise
 
     def _pestana_de(self, agente):
         """La pestaña viva con ese agente dentro, si la hay. Las de OpenCode se conocen por su sesión."""
@@ -1302,26 +1394,29 @@ class Panel:
         if not proyecto.existe:
             raise Fallo(409, t("La carpeta {ruta} no existe. Corrige «ruta» en la ficha.", ruta=proyecto.ruta))
         if sigue and agente["auto"]:
-            herramienta.poner_tope(agente["id"], self.configuracion.tope_agente)
+            herramienta.poner_tope(agente["id"], self.configuracion.tope_agente, self.configuracion.datos)
+        despertando = self._despertando(agente) if sigue and agente["auto"] and not agente["vivo"] else contextlib.nullcontext()
         if fuera:
-            return self._abrir(proyecto, orden)
+            with despertando:
+                return self._abrir(proyecto, orden)
         with self._apertura:
             abierta = self._pestana_de(agente)
             if abierta:
                 return {"terminal": abierta}
             try:
-                terminal = self.abiertas.abrir(
-                    proyecto.nombre,
-                    self._nombre_propuesto(agente) or agente["tarea"] or t("Sesión en segundo plano"),
-                    proyecto.ruta,
-                    orden,
-                    sesion=agente.get("sesion"),
-                    entorno=self.herramienta.entorno_de_sesion(),
-                    herramienta=herramienta.nombre,
-                    agente=agente["id"] if sigue else None,
-                    de_agente=True,
-                    nombre=self.nombres.de(agente.get("sesion")),
-                )
+                with despertando:
+                    terminal = self.abiertas.abrir(
+                        proyecto.nombre,
+                        self._nombre_propuesto(agente) or agente["tarea"] or t("Sesión en segundo plano"),
+                        proyecto.ruta,
+                        orden,
+                        sesion=agente.get("sesion"),
+                        entorno=self.herramienta.entorno_de_sesion(),
+                        herramienta=herramienta.nombre,
+                        agente=agente["id"] if sigue else None,
+                        de_agente=True,
+                        nombre=self.nombres.de(agente.get("sesion")),
+                    )
             except OSError as error:
                 raise Fallo(500, t("No se pudo abrir la terminal: {error}", error=error)) from error
         if sigue and agente["auto"]:
@@ -1382,6 +1477,7 @@ class Panel:
             if agente.get("sesion"):
                 herramienta.borrar_sesion(proyecto, self.configuracion, agente["sesion"])
             informe.borrador(self.configuracion.datos, agente["id"]).unlink(missing_ok=True)
+            informe.marca_del_tope(self.configuracion.datos, agente["id"]).unlink(missing_ok=True)
             if apunte.get("afirmaciones"):
                 Path(apunte["afirmaciones"]).unlink(missing_ok=True)
                 vivo.fichero_de_nombre(apunte["afirmaciones"]).unlink(missing_ok=True)
@@ -1408,6 +1504,13 @@ class Panel:
 
     def _estado_del_informe(self, agente):
         return "parado" if agente.get("sesion_parada") else agente["estado"]
+
+    def _la_parada(self, agente, apunte, fallo, transcripcion):
+        """(a_mano, final, quién lo paró) del último final del agente: `informe.de_la_parada` y `quien_lo_paro`."""
+        como = getattr(self._de_agentes(agente["herramienta"]), "como_se_paro", None)
+        a_mano, final = informe.de_la_parada(apunte, fallo, *(como(self.configuracion, agente["id"]) if como else (None, None)))
+        tope = apunte.get("tope") or self.configuracion.tope_agente
+        return a_mano, final, informe.quien_lo_paro(self._estado_del_informe(agente), transcripcion, tope, a_mano, final)
 
     def _ruta_del_informe(self, proyecto, agente, apunte):
         """Dónde está conservado o irá al conservarlo: la que se le dio al lanzarlo o, si no consta (es de antes, o no se
@@ -1444,7 +1547,7 @@ class Panel:
 
     def _informe(self, proyecto, agente):
         """(texto, estado): `conservado` (el de la bóveda, que ya no cambia), `trabajando` (calculado al
-        vuelo), `borrador` (en los datos de ManAgents; no se rehace mientras ni su estado, ni su sesión,
+        vuelo), `borrador` (en los datos de ManAgents; no se rehace mientras ni su estado, ni quién lo paró, ni su sesión,
         ni el idioma cambien, y si su sesión ya no está se queda el que había; al que le falta algo que no se pudo leer,
         sí: `informe.por_rehacer`) o `guardado` (uno que dejó en la bóveda el ManAgents de antes, cuando ya no queda de
         dónde rehacerlo)."""
@@ -1456,12 +1559,15 @@ class Panel:
         transcripcion = self._transcripcion(agente)
         estado = self._estado_del_informe(agente)
         trabajando = agente["estado"] == "trabajando"
+        a_mano, final, paro = self._la_parada(agente, apunte, fallo, transcripcion)
         borrador = None if trabajando else informe.borrador(self.configuracion.datos, agente["id"])
         if borrador is not None:
             previo = boveda.leer(borrador)
             cabecera = boveda.leer_cabecera(previo)[0]
             hecho_con = (cabecera.get("estado"), cabecera.get("fin"), cabecera.get("idioma", idioma.ORIGEN))
             vale = previo and not informe.por_rehacer(cabecera, transcripcion is not None, fallo)
+            # Se le despertó y volvió a pararse sin escribir nada: solo cambia quién lo paró. Uno de antes no lo lleva apuntado.
+            vale = vale and (transcripcion is None or fallo or cabecera.get("paro", paro) == paro)
             if vale and (transcripcion is None or hecho_con == (estado, transcripcion.fin or "", idioma.actual())):
                 if transcripcion is not None and "punta" not in cabecera:  # de antes de que se apuntara
                     hechos_de_git = self._hechos_de_git(proyecto, agente, transcripcion)[0]
@@ -1490,7 +1596,7 @@ class Panel:
             try:
                 if not trabajando:
                     self._apuntar_en_bitacora(proyecto, agente, fin, hechos_de_git)
-            except boveda.NotaIlegible as error:
+            except OSError as error:  # tampoco si no se deja escribir: el informe sale igual
                 if not falta:
                     sin_entrada = t("Su entrada en la bitácora no se pudo apuntar. {error}", error=error)
                     falta, problema = informe.SIN_LEER, f"{problema} {sin_entrada}" if problema else sin_entrada
@@ -1515,7 +1621,8 @@ class Panel:
                 boveda=str(self.configuracion.boveda),
                 bitacora=str(proyecto.notas / "Bitacora.md") if proyecto.notas else "",
                 tarea_ahora=informe.VARIAS if len(posibles) > 1 else de_la_tarea[-1] if de_la_tarea else None,
-                a_mano=bool(apunte.get("parado_a_mano")) or (None if fallo else False),
+                a_mano=a_mano,
+                final=final,
                 guardado=nombrado or (definitivo.name if definitivo is not None and not trabajando and not fallo else None),
                 sesion=agente.get("sesion"),
                 generado=datetime.now().strftime("%Y-%m-%d %H:%M"),
@@ -1533,7 +1640,8 @@ class Panel:
     def _apuntar_en_bitacora(self, proyecto, agente, fin, rama):
         """Escribe, una sola vez, la entrada de un agente que ya no trabaja, con lo que dejó para ella. La escribe
         ManAgents y no el agente: varios a la vez leían el fichero y lo reescribían entero, y se perdían entradas.
-        Si no se puede leer lo que dejó o si ya está puesta, `NotaIlegible`: no se sabe si toca escribirla."""
+        Si no se puede leer lo que dejó o si ya está puesta, `NotaIlegible`: no se sabe si toca escribirla. Si lo que no se puede
+        es escribirla, otro `OSError`."""
         datos = self.configuracion.datos
         with self._bitacora:
             apunte = informe.leer_apunte(datos, agente["id"]) or {}
@@ -1583,8 +1691,8 @@ class Panel:
         proyecto = self._buscar(nombre)
         try:
             agente = self._agente(proyecto, identificador)
-        except Fallo:
-            return self._informe_sin_agente(proyecto, identificador)
+        except Fallo as no_sale:
+            return self._informe_sin_agente(proyecto, identificador, no_sale)
         if not agente["auto"]:
             raise Fallo(409, t("Solo tienen informe los agentes que lanza ManAgents."))
         texto, estado = self._su_informe(proyecto, agente)
@@ -1606,13 +1714,14 @@ class Panel:
             "guardado": self._en_la_boveda(proyecto, ruta) if ruta else None,
         }
 
-    def _informe_sin_agente(self, proyecto, identificador):
-        texto, estado = self._texto_sin_agente(proyecto, identificador)
+    def _informe_sin_agente(self, proyecto, identificador, no_sale):
+        texto, estado = self._texto_sin_agente(proyecto, identificador, no_sale)
         return self._respuesta_de_informe(proyecto, {"id": identificador, "estado": "desconocido"}, texto, estado)
 
-    def _texto_sin_agente(self, proyecto, identificador):
+    def _texto_sin_agente(self, proyecto, identificador, no_sale):
         """(informe, estado) de un agente que ya no está en la lista (se borró con `claude rm`): su borrador o el
-        conservado, si ManAgents lo lanzó para este proyecto."""
+        conservado, si ManAgents lo lanzó para este proyecto. `no_sale`: el fallo al buscarlo; si es que su herramienta no
+        contesta, sin informe se dice eso, y no que no lo haya."""
         datos = self.configuracion.datos
         apunte, fallo = informe.lo_apuntado(datos, identificador) if agentes._ID.fullmatch(identificador) else ({}, None)
         if fallo:  # de qué proyecto es lo dicen también sus informes
@@ -1622,13 +1731,13 @@ class Panel:
                 raise Fallo(500, str(fallo))
             apunte = {"proyecto": proyecto.nombre if conservado else de_quien, "informe": conservado}
         if apunte.get("proyecto") != proyecto.nombre:
-            raise Fallo(404, t("«{proyecto}» no tiene esa sesión en segundo plano.", proyecto=proyecto.nombre))
+            raise no_sale
         conservado = boveda.leer(Path(apunte["informe"])) if apunte.get("informe") else ""
         if informe.conservado(conservado):
             return conservado, "conservado"
         borrador = boveda.leer(informe.borrador(datos, identificador))
         if not borrador:
-            raise Fallo(404, t("Ese agente no dejó informe."))
+            raise Fallo(404, t("Ese agente no dejó informe.")) if no_sale.estado == 404 else no_sale
         return borrador, "borrador"
 
     # ---- Aprobar y fusionar su rama ----
@@ -1717,7 +1826,7 @@ class Panel:
 
     def _para_aprobar(self, proyecto, identificador, rama):
         """Lo que necesita el botón de «Cambios»: si se puede, por qué no, y qué va a pasar."""
-        agente = next((uno for uno in self._agentes(proyecto) if uno["id"] == identificador), None)
+        agente = self._si_esta(proyecto, identificador)
         if agente is None:
             return None
         motivo = self._por_que_no_se_aprueba(agente, rama)
@@ -1808,8 +1917,8 @@ class Panel:
         else:
             try:
                 agente = self._agente(proyecto, identificador)
-            except Fallo:
-                texto = self._texto_sin_agente(proyecto, identificador)[0]
+            except Fallo as no_sale:
+                texto = self._texto_sin_agente(proyecto, identificador, no_sale)[0]
             else:
                 if not agente["auto"]:
                     raise Fallo(409, t("Solo tienen informe los agentes que lanza ManAgents."))
@@ -1825,7 +1934,8 @@ class Panel:
         cabecera = boveda.leer_cabecera(texto)[0]
         apuntados = informe.commits_de(cabecera)
         if agente is None and not apuntados:  # de un informe de antes: quizá su agente siga en la lista
-            agente = next((uno for uno in self._agentes(proyecto) if uno["auto"] and uno["id"] == cabecera.get("agente")), None)
+            agente = self._si_esta(proyecto, cabecera.get("agente"))
+            agente = agente if agente and agente["auto"] else None
         rama = informe.Rama(cabecera.get("rama") or None)
         transcripcion = self._transcripcion(agente) if agente else None
         if transcripcion is not None:
@@ -2002,7 +2112,7 @@ class Manejador(BaseHTTPRequestHandler):
             if partes.path == "/api/registro":
                 return panel.registro(_campo(consulta, "nombre", str), _campo(consulta, "servicio", str))
             if partes.path == "/api/agentes":
-                return panel.agentes(_campo(consulta, "nombre", str))
+                return panel.agentes(_campo(consulta, "nombre", str), parcial=consulta.get("parcial") == "1")
             if partes.path == "/api/agente":
                 return panel.registro_de_agente(_campo(consulta, "nombre", str), _campo(consulta, "id", str))
             if partes.path == "/api/informe":

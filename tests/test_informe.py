@@ -705,6 +705,14 @@ class Componer(unittest.TestCase):
             self.assertIn(f"Bitácora: no se sabe si tiene una entrada que apunte a este informe. No se puede leer {bitacora}", cuerpo)
             self.assertEqual(cabecera["falta"], informe.SIN_LEER)
 
+    def test_unas_tareas_que_no_se_pudieron_leer_no_son_una_tarea_que_ya_no_esta(self):
+        for falta in ("", informe.ROTO):
+            datos = self.datos(tarea_ahora=boveda.NotaIlegible("No se puede leer /B/Tareas.md: sin permiso"), falta=falta)
+            cabecera, cuerpo = boveda.leer_cabecera(informe.componer(datos))
+            self.assertIn("  - Tarea: no se sabe cómo está. No se puede leer /B/Tareas.md: sin permiso\n", cuerpo)
+            self.assertEqual(cabecera["falta"], informe.SIN_LEER)
+        self.assertNotIn("falta", boveda.leer_cabecera(informe.componer(self.datos(tarea_ahora=None)))[0])
+
     def test_de_un_trozo_se_ensena_la_orden_entera_que_lo_contenia(self):
         t = informe.de_claude_code(orden("a", "cd x && make test | tail -1", salida="todo bien"))
         cuerpo = informe.componer(self.datos(transcripcion=t, afirmaciones=[informe.Afirmacion("Pasa", orden="make test | tail -1")]))

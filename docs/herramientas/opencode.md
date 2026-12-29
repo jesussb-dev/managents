@@ -150,6 +150,8 @@ y la rama en el mismo sitio que los de Claude Code. Las reglas, el informe y el 
 - `ExecStopPost` apunta en un fichero cómo acabó, porque la unidad desaparece al terminar. De ahí sale por qué se paró:
   `timeout` es el tope si le dio tiempo a cumplirse (al apagar el equipo también sale), `signal` es «Parar» si se pidió, y lo
   demás, un fallo suyo.
+  Si ese fichero no es texto, de él solo se toma cuándo acabó, por su fecha: no se da por terminado ni por fallido, y el informe
+  deduce por qué paró de lo que duró y de si se pidió, como cuando falta.
   Su orden no lleva ningún `$`: escapados como `$$`, systemd los dobla al guardar la unidad (visto en 255 y 263), y tras un
   `systemctl --user daemon-reload` el final no se apuntaba. El prefijo `:` no sirve: en la 249 se pierde la orden.
 - Si al arrancar otro proceso tiene bloqueada la base de OpenCode, este muere con «database is locked»: la 1.19.6

@@ -1749,6 +1749,10 @@ class Agentes(ConServidor):
             servicios.Resultado(0, f"backgrounded · {self.CORTO} · auto · Demo · Tercera, para el agente\n", ""),
         )
         self.hay(self.sesion())
+        for constante in ("ESPERA_DE_PARADA", "PAUSA_DE_PARADA"):  # si la orden de parar falla, se mira una vez, sin esperar
+            parche = mock.patch.object(servidor, constante, 0)
+            parche.start()
+            self.addCleanup(parche.stop)
 
     def sesion(self, **cambios):
         datos = {
@@ -2320,6 +2324,100 @@ class Agentes(ConServidor):
                     self.assertEqual((estado, self.apunte()["parado_a_mano"]), (500, antes))
                     self.assertTrue(self.apunte()["informe"])
                     self.assertEqual(self.panel.vigia_de_agentes.olvidar(self.CORTO), ("Demo", "trabajando"))
+
+    def tras_la_orden(self, *veces, orden=("claude", "stop"), respuesta=servicios.Resultado(None, "", "")):
+        """La orden da esa `respuesta` (por defecto, se corta) y desde ahí la lista contesta `veces`: sus sesiones, o un `Resultado`."""
+        listas = [v if isinstance(v, servicios.Resultado) else servicios.Resultado(0, json.dumps(v), "") for v in veces]
+        self.maquina.responder(orden, respuesta)
+
+        def ejecutar(una, **mas):
+            if tuple(una[:2]) == orden:
+                self.maquina.responder(["claude", "agents"], listas)
+            return self.maquina.ejecutar(una, **mas)
+
+        self.panel.herramienta.encargado.ejecutar = ejecutar
+
+    def parada(self, **cambios):
+        sesion = self.sesion(sessionId=OTRO_ID, state="stopped", **cambios)
+        del sesion["pid"], sesion["status"]
+        return sesion
+
+    def mientras_se_le_sigue(self, accion):
+        """(código, datos, cuántos avisos llegan después) de pedir esa acción."""
+        escritorio = mock.Mock(disponible=True)
+        self.panel.avisos = avisos.Avisos(self.configuracion.datos, escritorio, hilo=False)
+        self.panel.vigia_de_agentes.primera_vuelta()
+        with mock.patch("sys.stderr", io.StringIO()):
+            estado, datos = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": accion, "id": self.CORTO})
+        self.panel.vigia_de_agentes.paso()
+        return estado, datos, escritorio.mostrar.call_count
+
+    def test_si_la_orden_de_parar_falla_pero_se_para_consta_que_lo_pararon_y_no_se_avisa(self):
+        for respuesta in (servicios.Resultado(None, "", ""), servicios.Resultado(1, "", "no se sabe"), RuntimeError("otra cosa")):
+            with self.subTest(respuesta):
+                self.acabado(*self.PRUEBAS, estado="working")
+                informe.anotar_parada(self.configuracion.datos, self.CORTO, None)
+                self.tras_la_orden([self.parada()], respuesta=respuesta)
+                estado, datos, avisados = self.mientras_se_le_sigue("parar")
+                self.assertEqual((estado, avisados), (200, 0))
+                self.assertEqual([agente["estado"] for agente in datos["agentes"]], ["parado"])
+                self.assertIn("No terminó su turno: la pararon desde el panel.", self.borrador().read_text(encoding="utf-8"))
+                self.borrador().unlink()
+                self.panel._informes.clear()
+
+    def test_si_la_parada_llega_poco_despues_del_corte_tambien(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        viva = self.sesion(sessionId=OTRO_ID)
+        self.tras_la_orden([viva], servicios.Resultado(None, "", ""), [viva], [self.parada()])
+        with mock.patch.object(servidor, "ESPERA_DE_PARADA", 60):
+            estado, _, avisados = self.mientras_se_le_sigue("parar")
+        self.assertEqual((estado, avisados, bool(self.apunte()["parado_a_mano"])), (200, 0, True))
+
+    def test_si_no_se_puede_saber_si_se_paro_se_dice_y_se_le_sigue(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.tras_la_orden(servicios.Resultado(None, "", ""), [self.parada()])
+        estado, datos, avisados = self.mientras_se_le_sigue("parar")
+        self.assertEqual((estado, avisados), (500, 1))  # el aviso es lo que saca de dudas
+        self.assertIn("No se sabe si el agente se ha parado", datos["error"])
+        self.pedir("GET", "/api/agentes?nombre=Demo")
+        self.assertIn("No terminó su turno: la pararon desde el panel.", self.borrador().read_text(encoding="utf-8"))
+
+    def test_si_tras_la_orden_ya_no_sale_en_la_lista_no_se_dice_que_sigue(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.tras_la_orden([])
+        estado, datos, _ = self.mientras_se_le_sigue("parar")
+        self.assertEqual(estado, 500)
+        self.assertIn("No se sabe si el agente se ha parado", datos["error"])
+        self.assertIsNotNone(self.apunte()["parado_a_mano"])
+
+    def test_uno_que_ya_estaba_parado_no_pasa_a_parado_a_mano_porque_falle_la_orden(self):
+        self.hay(self.parada())
+        self.maquina.responder(["claude", "stop"], servicios.Resultado(1, "", "ya estaba parada"))
+        estado, _, _ = self.mientras_se_le_sigue("parar")
+        self.assertEqual((estado, self.apunte()["parado_a_mano"]), (500, None))
+
+    def test_al_borrar_uno_abierto_se_sigue_si_se_paro_aunque_la_orden_se_corte(self):
+        self.hay(self.sesion(state="done", status="idle"))
+        self.tras_la_orden([self.parada()])
+        estado, _, _ = self.mientras_se_le_sigue("borrar")
+        self.assertEqual((estado, len(self.maquina.lanzadas(["claude", "rm"]))), (200, 1))
+
+    def test_al_borrar_uno_abierto_que_no_se_para_no_se_borra(self):
+        self.hay(self.sesion(state="done", status="idle"))
+        self.maquina.responder(["claude", "stop"], servicios.Resultado(None, "", ""))
+        estado, datos, _ = self.mientras_se_le_sigue("borrar")
+        self.assertEqual((estado, self.maquina.lanzadas(["claude", "rm"]), self.apunte()["parado_a_mano"]), (409, [], None))
+        self.assertIn("no ha contestado a tiempo", datos["error"])
+
+    def test_si_borrar_lo_para_y_no_lo_quita_consta_quien_lo_paro(self):
+        """El que espera una respuesta sin proceso: `agentes.borrar` puede tener que pararlo para quitarlo."""
+        for despues, a_mano in (([self.parada()], True), (servicios.Resultado(None, "", ""), True), ([self.sesion(state="blocked")], False)):
+            with self.subTest(despues):
+                self.acabado(*self.PRUEBAS, self.FIN, estado="blocked")
+                informe.anotar_parada(self.configuracion.datos, self.CORTO, None)
+                self.tras_la_orden(despues, orden=("claude", "rm"), respuesta=servicios.Resultado(1, "", "su rama tiene commits"))
+                estado, _, _ = self.mientras_se_le_sigue("borrar")
+                self.assertEqual((estado, bool(self.apunte()["parado_a_mano"])), (409, a_mano))
 
     def test_si_la_parada_no_se_puede_apuntar_se_dice_y_el_agente_queda_parado(self):
         with mock.patch.object(informe, "anotar_parada", side_effect=OSError("disco lleno")), mock.patch("sys.stderr", io.StringIO()) as dicho:

@@ -76,6 +76,8 @@ CAMPOS_DE_BITACORA = (
 CUERPO_MAXIMO = 65_536
 ENTRADAS_DE_BITACORA = 5
 CARACTERES_POR_TOKEN = 3.6
+ESPERA_DE_PARADA = 5  # segundos que se mira si un agente acaba de pararse cuando la orden de pararlo ha fallado
+PAUSA_DE_PARADA = 0.5
 LATIDO = 15  # segundos sin sucesos tras los que el flujo de las terminales manda un latido
 ESPERA_DE_ENVIO = 30  # segundos que el flujo espera a una página que no lee antes de retirarla
 FILAS = terminales.FILAS
@@ -1194,17 +1196,54 @@ class Panel:
             raise Fallo(500, t("No se pudo adjuntar la sesión: {fallo}", fallo=fallo)) from fallo
 
     def _parar_agente(self, proyecto, agente, herramienta):
-        """Se apunta y se deja de seguir antes de pararlo, y se deshace si no se pudo: en cuanto está parado, otra consulta
-        puede hacer el borrador de su informe, que ya no se rehace, o avisar de que ha acabado."""
-        antes = (informe.leer_apunte(self.configuracion.datos, agente["id"]) or {}).get("parado_a_mano")
+        """Se apunta y se deja de seguir antes de pararlo, y se deshace si no se paró: en cuanto está parado, otra consulta
+        puede hacer el borrador de su informe, que ya no se rehace, o avisar de que ha acabado.
+
+        Que la orden falle o no conteste a tiempo no dice que no se parara: manda cómo está el agente. Si no se puede saber,
+        el apunte se queda (es verdad que se pidió, y solo se lee si acaba parado) y se le sigue, que el aviso sacará de dudas."""
         self.vigia_de_agentes.olvidar(agente["id"])
-        self._apuntar_parada(agente["id"], datetime.now().astimezone().isoformat(timespec="seconds"))
+        antes = self._apuntar_parada_de_ahora(agente["id"])
         try:
             herramienta.parar_agente(proyecto, agente["id"])
-        except Exception:
-            self._apuntar_parada(agente["id"], antes)
+        except Exception as fallo:
+            parado = self._se_ha_parado(proyecto, agente, herramienta, ESPERA_DE_PARADA)
+            if parado:
+                print(t("managents: la orden de parar el agente {id} falló, pero se ha parado: {error}", id=agente["id"], error=fallo), file=sys.stderr)
+                return
+            if parado is False:
+                self._apuntar_parada(agente["id"], antes)
             self.vigia_de_agentes.recuperar(agente["id"])
+            if parado is None:
+                raise Fallo(
+                    500, t("No se sabe si el agente se ha parado. Míralo en la lista antes de volver a intentarlo: {fallo}", fallo=fallo)
+                ) from fallo
             raise
+
+    @staticmethod
+    def _se_ha_parado(proyecto, agente, herramienta, espera):
+        """Si `agente`, tal como estaba, se ha parado; None si no se puede saber, o si ya no sale en la lista. Se mira hasta
+        `espera` segundos: la parada puede llegar poco después de que se corte la orden."""
+        def en_pie(uno):  # el que espera una respuesta puede no tener proceso, y al pararlo deja de esperarla
+            return uno["vivo"] or uno["estado"] == "esperando"
+
+        if not en_pie(agente):
+            return False  # ya no lo estaba: no ha sido ahora
+        hasta = time.monotonic() + espera
+        while True:
+            try:
+                ahora = next((uno for uno in herramienta.listar_agentes(proyecto) if uno["id"] == agente["id"]), None)
+                parado = None if ahora is None else not en_pie(ahora)
+            except Exception:
+                parado = None
+            if parado or time.monotonic() >= hasta:
+                return parado
+            time.sleep(PAUSA_DE_PARADA)
+
+    def _apuntar_parada_de_ahora(self, identificador):
+        """Devuelve lo que había apuntado, por si hay que deshacerlo."""
+        antes = (informe.leer_apunte(self.configuracion.datos, identificador) or {}).get("parado_a_mano")
+        self._apuntar_parada(identificador, datetime.now().astimezone().isoformat(timespec="seconds"))
+        return antes
 
     def _apuntar_parada(self, identificador, momento):
         """Sin que un fallo al escribirlo impida pararlo, que es lo que se ha pedido."""
@@ -1297,7 +1336,7 @@ class Panel:
         try:
             if agente["vivo"]:  # si luego no se deja borrar, se queda parado
                 self._parar_agente(proyecto, agente, herramienta)
-            herramienta.borrar_agente(proyecto, agente["id"], agente.get("rama"))
+            self._quitar_agente(proyecto, agente, herramienta)
         except FalloDeHerramienta as fallo:
             raise Fallo(409, t("No se pudo borrar el agente: {fallo}", fallo=fallo)) from fallo
         apunte = informe.leer_apunte(self.configuracion.datos, agente["id"]) or {}
@@ -1315,6 +1354,19 @@ class Panel:
         self._informes.pop(agente["id"], None)
         self.fusiones.olvidar(agente["id"])
         return {"agentes": self._como_quedan(proyecto)}
+
+    def _quitar_agente(self, proyecto, agente, herramienta):
+        """A uno que espera una respuesta sin proceso, la herramienta puede tener que pararlo para quitarlo
+        (`agentes.Agentes.borrar`): se apunta, por si luego no lo quita."""
+        sin_proceso = agente["estado"] == "esperando" and not agente["vivo"]
+        antes = self._apuntar_parada_de_ahora(agente["id"]) if sin_proceso else None
+        try:
+            herramienta.borrar_agente(proyecto, agente["id"], agente.get("rama"))
+        except Exception:
+            # Una sola mirada: casi siempre es que se ha negado, sin pararlo.
+            if sin_proceso and self._se_ha_parado(proyecto, agente, herramienta, 0) is False:
+                self._apuntar_parada(agente["id"], antes)
+            raise
 
     def _estado_del_informe(self, agente):
         return "parado" if agente.get("sesion_parada") else agente["estado"]

@@ -146,6 +146,7 @@ y la rama en el mismo sitio que los de Claude Code. Las reglas, el informe y el 
 - El tope va en la unidad (`RuntimeMaxSec`). OpenCode no se detiene con SIGTERM, así que a los 5 segundos
   systemd mata todo su grupo de procesos.
 - «Parar» envía SIGKILL directamente. Con `systemctl stop`, el final no se distinguiría del tope.
+  Si a los 5 segundos la unidad sigue activa, es un fallo y se dice.
 - `ExecStopPost` apunta en un fichero cómo acabó, porque la unidad desaparece al terminar.
 - Si al arrancar otro proceso tiene bloqueada la base de OpenCode, este muere con «database is locked»: la 1.19.6
   pone `journal_mode` antes que `busy_timeout` y no espera. La unidad lo vuelve a intentar, hasta cinco veces y

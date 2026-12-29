@@ -7,6 +7,7 @@ Toda la API exige el token de este arranque y se comprueban `Host` y `Origin`.
 """
 
 import argparse
+import contextlib
 import functools
 import hmac
 import html
@@ -1117,7 +1118,8 @@ class Panel:
             agente["fusion"] = self.fusiones.para_la_pagina(agente["id"])
             if agente["auto"] and agente["estado"] != "trabajando" and not agente["conservado"]:
                 transcripcion = self._transcripcion(agente)
-                clave = (self._estado_del_informe(agente), transcripcion.fin if transcripcion else None)
+                paro = self._la_parada(agente, *informe.lo_apuntado(self.configuracion.datos, agente["id"]), transcripcion)[2]
+                clave = (self._estado_del_informe(agente), transcripcion.fin if transcripcion else None, paro)
                 if self._informes.get(agente["id"]) == clave:
                     continue
                 try:
@@ -1278,7 +1280,7 @@ class Panel:
     def _apuntar_parada_de_ahora(self, identificador):
         """Devuelve lo que había apuntado, por si hay que deshacerlo."""
         antes = informe.lo_apuntado(self.configuracion.datos, identificador)[0].get("parado_a_mano")
-        self._apuntar_parada(identificador, datetime.now().astimezone().isoformat(timespec="seconds"))
+        self._apuntar_parada(identificador, datetime.now().astimezone().isoformat(timespec="milliseconds"))
         return antes
 
     def _apuntar_parada(self, identificador, momento):
@@ -1287,6 +1289,26 @@ class Panel:
             informe.anotar_parada(self.configuracion.datos, identificador, momento)
         except OSError as error:
             print(t("managents: no se pudo apuntar que el agente {id} se paró a mano: {error}", id=identificador, error=error), file=sys.stderr)
+
+    @contextlib.contextmanager
+    def _despertando(self, agente):
+        """Adjuntarse a uno parado lo despierta: por qué se paró antes ya no cuenta. Se apunta antes de abrirlo, para no pisar
+        lo que pase después, y se deshace si no se abre."""
+        datos = self.configuracion.datos
+
+        def apuntar(momento):
+            try:
+                informe.anotar_despertar(datos, agente["id"], momento)
+            except OSError as error:
+                print(t("managents: no se pudo apuntar que se despertó al agente {id}: {error}", id=agente["id"], error=error), file=sys.stderr)
+
+        antes = informe.lo_apuntado(datos, agente["id"])[0].get("despertado")
+        apuntar(datetime.now().astimezone().isoformat(timespec="milliseconds"))
+        try:
+            yield
+        except Exception:
+            apuntar(antes)
+            raise
 
     def _pestana_de(self, agente):
         """La pestaña viva con ese agente dentro, si la hay. Las de OpenCode se conocen por su sesión."""
@@ -1302,26 +1324,29 @@ class Panel:
         if not proyecto.existe:
             raise Fallo(409, t("La carpeta {ruta} no existe. Corrige «ruta» en la ficha.", ruta=proyecto.ruta))
         if sigue and agente["auto"]:
-            herramienta.poner_tope(agente["id"], self.configuracion.tope_agente)
+            herramienta.poner_tope(agente["id"], self.configuracion.tope_agente, self.configuracion.datos)
+        despertando = self._despertando(agente) if sigue and agente["auto"] and not agente["vivo"] else contextlib.nullcontext()
         if fuera:
-            return self._abrir(proyecto, orden)
+            with despertando:
+                return self._abrir(proyecto, orden)
         with self._apertura:
             abierta = self._pestana_de(agente)
             if abierta:
                 return {"terminal": abierta}
             try:
-                terminal = self.abiertas.abrir(
-                    proyecto.nombre,
-                    self._nombre_propuesto(agente) or agente["tarea"] or t("Sesión en segundo plano"),
-                    proyecto.ruta,
-                    orden,
-                    sesion=agente.get("sesion"),
-                    entorno=self.herramienta.entorno_de_sesion(),
-                    herramienta=herramienta.nombre,
-                    agente=agente["id"] if sigue else None,
-                    de_agente=True,
-                    nombre=self.nombres.de(agente.get("sesion")),
-                )
+                with despertando:
+                    terminal = self.abiertas.abrir(
+                        proyecto.nombre,
+                        self._nombre_propuesto(agente) or agente["tarea"] or t("Sesión en segundo plano"),
+                        proyecto.ruta,
+                        orden,
+                        sesion=agente.get("sesion"),
+                        entorno=self.herramienta.entorno_de_sesion(),
+                        herramienta=herramienta.nombre,
+                        agente=agente["id"] if sigue else None,
+                        de_agente=True,
+                        nombre=self.nombres.de(agente.get("sesion")),
+                    )
             except OSError as error:
                 raise Fallo(500, t("No se pudo abrir la terminal: {error}", error=error)) from error
         if sigue and agente["auto"]:
@@ -1382,6 +1407,7 @@ class Panel:
             if agente.get("sesion"):
                 herramienta.borrar_sesion(proyecto, self.configuracion, agente["sesion"])
             informe.borrador(self.configuracion.datos, agente["id"]).unlink(missing_ok=True)
+            informe.marca_del_tope(self.configuracion.datos, agente["id"]).unlink(missing_ok=True)
             if apunte.get("afirmaciones"):
                 Path(apunte["afirmaciones"]).unlink(missing_ok=True)
                 vivo.fichero_de_nombre(apunte["afirmaciones"]).unlink(missing_ok=True)
@@ -1408,6 +1434,13 @@ class Panel:
 
     def _estado_del_informe(self, agente):
         return "parado" if agente.get("sesion_parada") else agente["estado"]
+
+    def _la_parada(self, agente, apunte, fallo, transcripcion):
+        """(a_mano, final, quién lo paró) del último final del agente: `informe.de_la_parada` y `quien_lo_paro`."""
+        como = getattr(self._de_agentes(agente["herramienta"]), "como_se_paro", None)
+        a_mano, final = informe.de_la_parada(apunte, fallo, *(como(self.configuracion, agente["id"]) if como else (None, None)))
+        tope = apunte.get("tope") or self.configuracion.tope_agente
+        return a_mano, final, informe.quien_lo_paro(self._estado_del_informe(agente), transcripcion, tope, a_mano, final)
 
     def _ruta_del_informe(self, proyecto, agente, apunte):
         """Dónde está conservado o irá al conservarlo: la que se le dio al lanzarlo o, si no consta (es de antes, o no se
@@ -1444,7 +1477,7 @@ class Panel:
 
     def _informe(self, proyecto, agente):
         """(texto, estado): `conservado` (el de la bóveda, que ya no cambia), `trabajando` (calculado al
-        vuelo), `borrador` (en los datos de ManAgents; no se rehace mientras ni su estado, ni su sesión,
+        vuelo), `borrador` (en los datos de ManAgents; no se rehace mientras ni su estado, ni quién lo paró, ni su sesión,
         ni el idioma cambien, y si su sesión ya no está se queda el que había; al que le falta algo que no se pudo leer,
         sí: `informe.por_rehacer`) o `guardado` (uno que dejó en la bóveda el ManAgents de antes, cuando ya no queda de
         dónde rehacerlo)."""
@@ -1456,12 +1489,15 @@ class Panel:
         transcripcion = self._transcripcion(agente)
         estado = self._estado_del_informe(agente)
         trabajando = agente["estado"] == "trabajando"
+        a_mano, final, paro = self._la_parada(agente, apunte, fallo, transcripcion)
         borrador = None if trabajando else informe.borrador(self.configuracion.datos, agente["id"])
         if borrador is not None:
             previo = boveda.leer(borrador)
             cabecera = boveda.leer_cabecera(previo)[0]
             hecho_con = (cabecera.get("estado"), cabecera.get("fin"), cabecera.get("idioma", idioma.ORIGEN))
             vale = previo and not informe.por_rehacer(cabecera, transcripcion is not None, fallo)
+            # Se le despertó y volvió a pararse sin escribir nada: solo cambia quién lo paró. Uno de antes no lo lleva apuntado.
+            vale = vale and (transcripcion is None or fallo or cabecera.get("paro", paro) == paro)
             if vale and (transcripcion is None or hecho_con == (estado, transcripcion.fin or "", idioma.actual())):
                 if transcripcion is not None and "punta" not in cabecera:  # de antes de que se apuntara
                     hechos_de_git = self._hechos_de_git(proyecto, agente, transcripcion)[0]
@@ -1515,7 +1551,8 @@ class Panel:
                 boveda=str(self.configuracion.boveda),
                 bitacora=str(proyecto.notas / "Bitacora.md") if proyecto.notas else "",
                 tarea_ahora=informe.VARIAS if len(posibles) > 1 else de_la_tarea[-1] if de_la_tarea else None,
-                a_mano=bool(apunte.get("parado_a_mano")) or (None if fallo else False),
+                a_mano=a_mano,
+                final=final,
                 guardado=nombrado or (definitivo.name if definitivo is not None and not trabajando and not fallo else None),
                 sesion=agente.get("sesion"),
                 generado=datetime.now().strftime("%Y-%m-%d %H:%M"),

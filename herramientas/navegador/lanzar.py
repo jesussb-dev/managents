@@ -107,7 +107,7 @@ if modo == "falso":
         """El tope de un agente de mentira no llega a systemd: se apunta."""
         def hacer(_, *datos):
             with (raiz / "topes.log").open("a", encoding="utf-8") as registro:
-                registro.write(json.dumps([que, *datos]) + "\n")
+                registro.write(json.dumps([que, *datos], default=str) + "\n")
         return hacer
 
     agentes.Agentes.poner_tope, agentes.Agentes.renovar_tope = apuntar_tope("poner"), apuntar_tope("renovar")

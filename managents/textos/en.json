@@ -958,6 +958,7 @@
   "managents: {fichero} no se entiende; se aparta en {ruta}": "managents: {fichero} cannot be understood; it is set aside in {ruta}",
   "managents: la orden de parar el agente {id} falló, pero se ha parado: {error}": "managents: the order to stop agent {id} failed, but it has stopped: {error}",
   "managents: no se pudo apuntar que el agente {id} se paró a mano: {error}": "managents: could not record that agent {id} was stopped by hand: {error}",
+  "managents: no se pudo apuntar que se despertó al agente {id}: {error}": "managents: could not record that agent {id} was woken up: {error}",
   "managents: no se pudo guardar el nombre de la sesión: {error}": "managents: could not save the session name: {error}",
   "Ponerle nombre": "Give it a name",
   "Si lo dejas vacío, vuelve el automático.": "Leave it empty to go back to the automatic one.",

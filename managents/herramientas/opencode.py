@@ -110,6 +110,9 @@ class OpenCode:
     def transcripcion_de_agente(self, configuracion, sesion):
         return self.encargado.transcripcion(sesion)
 
+    def como_se_paro(self, configuracion, identificador):
+        return self.encargado.como_se_paro(identificador)
+
     def borrar_agente(self, proyecto, identificador, rama):
         return self.encargado.borrar(proyecto, identificador, rama)
 

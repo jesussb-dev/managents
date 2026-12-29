@@ -271,6 +271,21 @@ class AgentesDeOpenCode:
             return None, None
         return (texto.split() or [None])[0], cuando
 
+    def como_se_paro(self, identificador):
+        """(por qué, cuándo) se paró, de lo que apuntó systemd (`informe.TOPE`, `SOLO` u `OTRO`), o (None, None) si no consta."""
+        resultado, cuando = self._como_acabo(identificador)
+        if resultado is None:
+            return None, None
+        if resultado in ("signal", "success"):  # el SIGKILL de «Parar», o de otro
+            return informe.OTRO, cuando
+        if resultado != "timeout":
+            return informe.SOLO, cuando
+        # Al apagar el equipo también acaba en `timeout`, porque no se para con SIGTERM: del tope, solo si le dio tiempo.
+        apunte = self._leer(identificador) or {}
+        desde, tope = apunte.get("desde"), apunte.get("tope")
+        antes = informe._numero(desde) and informe._numero(tope) and cuando - desde < tope * 60
+        return (informe.OTRO if antes else informe.TOPE), cuando
+
     # ---------- Órdenes ----------
 
     def _correr(self, orden, directorio=None, espera=servicios.ESPERA_DE_CONSULTA):

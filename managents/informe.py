@@ -34,6 +34,10 @@ EN_CURSO = "en curso"  # pedida y sin resultado: seguía ejecutándose cuando ac
 COMPROBADA, FALLIDA, SIN_PRUEBA = "✓", "✗", "—"
 SIN_LEER, ROTO = "sin leer", "roto"  # por qué le falta algo a un informe: ahora no se puede leer, o no se entenderá nunca
 
+# Por qué paró un agente, según lo que consta en su herramienta (`como_se_paro`): su tope, un fallo suyo, u otra cosa que no es
+# el tope. None, que no consta.
+TOPE, SOLO, OTRO = "tope", "solo", "otro"
+
 _CODIGO = re.compile(r"^\s*(?:Error:\s*)?Exit code (\d+)\s*\n?")
 _COMMIT = re.compile(r"[0-9a-f]{7,40}")
 _RAMA = re.compile(r"[A-Za-z0-9._/-]{1,200}")
@@ -147,6 +151,7 @@ class Datos:
     bitacora: str
     tarea_ahora: object  # `boveda.Tarea` de Tareas.md, None si ya no está o VARIAS si no se sabe cuál es
     a_mano: bool | None  # lo pararon desde el panel; None si no se sabe, ni cuál era su tope
+    final: str | None = None  # TOPE, SOLO, OTRO o None: por qué paró, según su herramienta
     guardado: str | None = None  # nombre del fichero de este informe: la entrada de la bitácora lo nombra
     sesion: str | None = None
     generado: str = ""
@@ -636,20 +641,47 @@ def _por_tope(transcripcion, tope):
     return bool(transcripcion and transcripcion.duracion is not None and transcripcion.duracion >= tope * 60 - HOLGURA_DEL_TOPE)
 
 
-def como_acabo(estado, transcripcion, tope, a_mano):
+def de_la_parada(apunte, fallo, final, cuando):
+    """(a_mano, final) del último final: lo de antes de que se le despertara no cuenta, y entre la parada a mano y el tope,
+    lo último. `final` y `cuando`, de la herramienta (`como_se_paro`)."""
+    despertado = segundos_de(apunte.get("despertado")) or 0
+    parado = apunte.get("parado_a_mano")
+    momento = segundos_de(parado)
+    a_mano = bool(parado) and (momento is None or momento >= despertado)
+    if final == TOPE and cuando < max(despertado, momento or 0):
+        final = OTRO
+    return (None if fallo and not a_mano else a_mano), final
+
+
+def quien_lo_paro(estado, transcripcion, tope, a_mano, final=None):
+    """«panel», «tope», «nadie» o «no consta»; vacío, si no está parado."""
+    if estado != "parado":
+        return ""
+    if a_mano is None:
+        return "no consta"
+    if final == TOPE:
+        return "tope"
+    if a_mano and final != SOLO:
+        return "panel"
+    # Si no consta, se deduce de lo que duró, que con un agente al que se adjuntaron no distingue: el tope vuelve a empezar.
+    return "tope" if final is None and _por_tope(transcripcion, tope) else "nadie"
+
+
+def como_acabo(estado, transcripcion, tope, a_mano, final=None):
     """Una frase con lo que se sabe de cómo terminó, sin suponer lo que no consta."""
     if estado == "trabajando":
         return t("Sigue trabajando: este informe es de ahora y aún no se guarda.")
     if estado == "esperando":
         return t("Acabó su turno con una pregunta: Claude Code lo da por esperando una respuesta.")
     acabado = bool(transcripcion and transcripcion.turno_acabado)
-    if estado == "parado" and a_mano:
+    paro = quien_lo_paro(estado, transcripcion, tope, a_mano, final)
+    if paro == "panel":
         quien = t("la pararon desde el panel")
-    elif estado == "parado" and a_mano is None:
+    elif paro == "no consta":
         quien = t("se paró, y no consta si la pararon desde el panel o la paró el tope")
-    elif estado == "parado" and _por_tope(transcripcion, tope):
+    elif paro == "tope":
         quien = t("la paró el tope de {tope} min", tope=tope)
-    elif estado == "parado":
+    elif paro:
         quien = t("se paró sin que nadie la parara desde el panel ni llegara el tope")
     else:
         quien = None
@@ -946,6 +978,7 @@ def componer(datos):
         "tarea": datos.tarea,
         "estado": datos.estado,
         "fin": (datos.transcripcion.fin if datos.transcripcion else None) or "",
+        "paro": quien_lo_paro(datos.estado, datos.transcripcion, datos.tope, datos.a_mano, datos.final),
         "generado": datos.generado,
         "idioma": actual(),
         # Con esto se ven sus cambios aunque la rama se borre (`Panel.cambios`).
@@ -965,7 +998,7 @@ def componer(datos):
         "",
         t("## Lo que mide ManAgents"),
         "",
-        t("- **Cómo acabó:** {frase}", frase=como_acabo(datos.estado, datos.transcripcion, datos.tope, datos.a_mano)),
+        t("- **Cómo acabó:** {frase}", frase=como_acabo(datos.estado, datos.transcripcion, datos.tope, datos.a_mano, datos.final)),
         *_de_la_sesion(datos),
         *_de_la_rama(datos),
         *_de_las_reglas(datos),
@@ -1183,6 +1216,11 @@ def _apunte(datos, identificador):
     return Path(datos) / "agentes" / f"{identificador}.json"
 
 
+def marca_del_tope(datos, identificador):
+    """Lo que deja dicho el tope de un agente de Claude Code: «puesto», o «salto» si lo paró él (`tope.py`)."""
+    return Path(datos) / "agentes" / f"{identificador}.tope"
+
+
 _APUNTE = re.compile(r"[0-9a-f]{8}\.json")
 
 
@@ -1255,3 +1293,8 @@ def anotar_entrada(datos, identificador):
 def anotar_parada(datos, identificador, momento):
     """Que se paró desde el panel: así el informe no lo atribuye al tope. None, que al final no."""
     apuntar(datos, identificador, {"parado_a_mano": momento})
+
+
+def anotar_despertar(datos, identificador, momento):
+    """Que se le despertó al adjuntarse: por qué se paró antes ya no cuenta. None, que al final no."""
+    apuntar(datos, identificador, {"despertado": momento})

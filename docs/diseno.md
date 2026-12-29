@@ -63,6 +63,7 @@ Principios:
 | `managents/agentes.py`, `informe.py` | Agente autónomo de Claude Code e informe de cualquier agente |
 | `managents/aislamiento.py` | Con qué se aíslan las órdenes del agente de Claude Code |
 | `managents/adjuntados.py` | Renueva el tope de los agentes que tienen su pestaña abierta |
+| `managents/tope.py` | Lo que ejecuta el temporizador del tope: para al agente de Claude Code y deja dicho que fue él |
 | `managents/cambios.py` | Las líneas que cambió un agente en su rama, leídas de git |
 | `managents/fusion.py` | Lleva hasta la rama principal el trabajo que la persona aprueba, cuando pasa la CI |
 | `managents/guardian.py`, `reglas.py` | Hacen cumplir las reglas de las skills ([diseño](diseno-reglas.md)) |
@@ -327,11 +328,17 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
 - **Bitácora.** La entrada la escribe ManAgents, con lo que el agente deja en `hecho` y `pregunta` junto a sus
   afirmaciones: varios agentes a la vez se la pisaban al reescribir el fichero. Se apunta una vez, cuando el
   panel ve que ha acabado; con el panel cerrado, al volver a abrir el proyecto.
-- **Su apunte** (`agentes/<id>.json`, en los datos). Lo escriben el lanzamiento, la parada desde el panel y la entrada de la
-  bitácora, en cualquier orden y quizá desde dos ManAgents: cada uno añade lo suyo sobre lo que haya en el disco, con
+- **Su apunte** (`agentes/<id>.json`, en los datos). Lo escriben el lanzamiento, la parada desde el panel, adjuntarse a uno
+  parado y la entrada de la bitácora, en cualquier orden y quizá desde dos ManAgents: cada uno añade lo suyo sobre lo que haya en el disco, con
   `boveda.cambiar_json`, como los nombres de las sesiones. La parada, también la de antes de
   borrarlo, se apunta antes de parar y se deshace si no se paró: en cuanto está parado, cualquier consulta puede hacer el
-  borrador de su informe, que ya no se rehace.
+  borrador de su informe, que ya no se rehace mientras no cambie cómo acabó.
+- **Por qué se paró** es lo de su último final. Adjuntarse a uno parado lo despierta, y se apunta cuándo: lo de antes ya no
+  cuenta. Que lo paró el tope no se deduce de lo que duró, porque al adjuntarse el tope vuelve a empezar: con Claude Code lo
+  deja dicho el propio temporizador (`agentes/<id>.tope`), solo si el agente seguía en pie y aunque ManAgents esté cerrado; con
+  OpenCode lo apunta systemd, que además distingue un fallo suyo mientras se le paraba. Si no consta (es de antes, o el tope
+  no pudo preguntar cómo estaba), se deduce de lo que duró. A uno despertado con `claude attach` desde fuera de ManAgents no se
+  le nota.
 - **Si la orden de parar falla o no contesta a tiempo**, manda cómo está el agente, que se mira durante 5 segundos. Si se
   ha parado, vale como cualquier parada. Si sigue en marcha, se deshace el apunte, se le sigue vigilando y se dice que no se
   pudo. Si no se puede saber, se dice así: el apunte se queda, porque es verdad que se pidió, y se le sigue, para que el aviso
@@ -342,7 +349,8 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   como está y sí se conserva.
 - **Tope de tiempo.** 30 minutos por defecto (`tope_agente`). Lo vigila systemd, así que se cumple
   aunque el panel esté cerrado. Si no se puede poner el tope, aunque sea porque systemd falta o no contesta, el agente se
-  para; y si no se deja, el error dice que sigue trabajando y con qué orden pararlo.
+  para; y si no se deja, el error dice que sigue trabajando y con qué orden pararlo. Que esa orden se corte no dice que siga: se
+  mira cómo está.
 - **Controles.** Si el proyecto tiene activadas las [reglas](diseno-reglas.md), el agente de Claude Code las lleva
   con `--settings`; el de OpenCode solo encuentra los ganchos de git.
 - **Órdenes aisladas.** Las del agente de Claude Code solo pueden escribir en lo que necesita, y no llegan a sus controles ni al

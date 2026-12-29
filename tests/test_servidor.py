@@ -2515,6 +2515,128 @@ class Agentes(ConServidor):
         self.assertIn("disco lleno", dicho.getvalue())
         self.assertNotIn("Traceback", dicho.getvalue())
 
+    # ---- Por qué paró: cuenta el último final ----
+
+    def despierta_al_adjuntar(self):
+        self.maquina.responder(["systemctl", "--user", "restart"], servicios.Resultado(5, "", "Unit not found.\n"))
+        self.assertEqual(self.adjuntar()[0], 200)
+        self.hay(self.sesion(sessionId=OTRO_ID))
+
+    def salta_el_tope(self, como_esta, codigo=0):
+        """Ejecuta de verdad lo que ejecutaría el último temporizador, con un `claude` que da así la sesión y sale con ese código al pararla."""
+        orden = self.maquina.lanzadas(["systemd-run"])[-1]["orden"]
+        orden = [parte.replace("$$", "$") for parte in orden[orden.index("--") + 1 :]]  # como lo deja systemd
+        with tempfile.TemporaryDirectory() as carpeta:
+            claude, paradas = Path(carpeta) / "claude", Path(carpeta) / "paradas"
+            (Path(carpeta) / "lista").write_text(json.dumps(como_esta) if isinstance(como_esta, list) else como_esta, encoding="utf-8")
+            claude.write_text(
+                f'#!/bin/sh\ncd "{carpeta}"\n[ "$1" = agents ] && exec cat lista\necho "$@" >> paradas\nexit {codigo}\n', encoding="utf-8")
+            claude.chmod(0o755)
+            subprocess.run(orden, env={**os.environ, "PATH": f"{carpeta}:{os.environ['PATH']}"}, timeout=20, check=False)
+            return paradas.read_text(encoding="utf-8").splitlines()
+
+    def como_acabo(self):
+        self.listar()
+        (linea,) = [linea for linea in self.borrador().read_text(encoding="utf-8").splitlines() if "**Cómo acabó:**" in linea]
+        return linea.partition("**Cómo acabó:** ")[2]
+
+    def duro(self, minutos):
+        with self.transcripcion.open("a", encoding="utf-8") as fichero:
+            fichero.write(json.dumps({"type": "cost-state", "totalDuration": minutos * 60_000}) + "\n")
+
+    A_MANO = "No terminó su turno: la pararon desde el panel."
+    POR_EL_TOPE = "No terminó su turno: la paró el tope de 30 min."
+    SOLO = "No terminó su turno: se paró sin que nadie la parara desde el panel ni llegara el tope."
+
+    def parar_a_mano(self):
+        self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})[0], 200)
+        self.hay(self.parada())
+
+    def test_despertar_al_que_se_paro_a_mano_olvida_que_se_paro_a_mano(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.parar_a_mano()
+        self.assertEqual(self.como_acabo(), self.A_MANO)
+        self.despierta_al_adjuntar()
+        self.hay(self.parada())  # y se corta sin haber escrito nada más
+        self.assertEqual(self.como_acabo(), self.SOLO)
+
+    def test_si_se_vuelve_a_parar_a_mano_despues_de_despertarlo_consta(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.parar_a_mano()
+        self.despierta_al_adjuntar()
+        self.parar_a_mano()
+        self.assertEqual(self.como_acabo(), self.A_MANO)
+
+    def test_si_no_se_llega_a_abrir_sigue_constando_quien_lo_paro(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.parar_a_mano()
+        with mock.patch.object(self.abiertas, "abrir", side_effect=OSError(24, "Too many open files")):
+            self.assertEqual(self.adjuntar()[0], 500)
+        self.assertEqual(self.como_acabo(), self.A_MANO)
+
+    def test_adjuntarse_a_uno_en_marcha_no_borra_que_se_ha_pedido_pararlo(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        informe.anotar_parada(self.configuracion.datos, self.CORTO, "2026-12-20T10:02:00+01:00")
+        self.assertEqual(self.adjuntar()[0], 200)
+        self.hay(self.parada())
+        self.assertEqual(self.como_acabo(), self.A_MANO)
+
+    def test_el_que_se_corta_pasado_su_primer_tope_no_consta_como_parado_por_el(self):
+        """Adjuntarse le da otro tope entero: que lleve más de 30 min no dice que lo parara el tope."""
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.duro(50)
+        self.hay(self.parada())
+        self.assertEqual(self.como_acabo(), self.SOLO)
+        # El temporizador salta después, con el agente ya parado.
+        self.assertEqual(self.salta_el_tope([self.parada()]), [f"stop {self.CORTO}"])
+        self.panel._informes.clear()  # como tras reiniciar ManAgents
+        self.assertEqual(self.como_acabo(), self.SOLO)
+
+    def test_el_que_para_el_tope_consta_aunque_no_se_sepa_cuanto_duro(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.assertEqual(self.salta_el_tope([self.sesion(sessionId=OTRO_ID)]), [f"stop {self.CORTO}"])
+        self.hay(self.parada())
+        self.assertEqual(self.como_acabo(), self.POR_EL_TOPE)
+
+    def test_el_tope_que_salta_tras_despertarlo_manda_sobre_la_parada_a_mano_de_antes(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.parar_a_mano()
+        self.assertEqual(self.como_acabo(), self.A_MANO)
+        self.despierta_al_adjuntar()
+        self.salta_el_tope([self.sesion(sessionId=OTRO_ID)])
+        self.hay(self.parada())
+        self.assertEqual(self.como_acabo(), self.POR_EL_TOPE)  # sin que haya cambiado su transcripción
+
+    def test_el_tope_de_antes_de_despertarlo_ya_no_cuenta(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.salta_el_tope([self.sesion(sessionId=OTRO_ID)])
+        self.hay(self.parada())
+        self.assertEqual(self.como_acabo(), self.POR_EL_TOPE)
+        self.despierta_al_adjuntar()
+        self.hay(self.parada())
+        self.assertEqual(self.como_acabo(), self.SOLO)
+
+    def test_si_el_tope_no_pudo_saber_como_estaba_o_no_lo_paro_no_se_inventa(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        for como_esta, codigo in (("no es json", 0), ([self.sesion()], 1)):
+            with self.subTest(codigo=codigo):
+                self.assertIn(f"stop {self.CORTO}", self.salta_el_tope(como_esta, codigo))  # pararlo, siempre
+                self.hay(self.parada())
+                self.assertEqual(self.como_acabo(), self.SOLO)
+
+    def test_uno_de_antes_de_que_el_tope_dejara_su_marca_se_sigue_deduciendo_de_lo_que_duro(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        for marca in (self.configuracion.datos / "agentes").glob("*.tope"):
+            marca.unlink()
+        self.duro(30)
+        self.hay(self.parada())
+        self.assertEqual(self.como_acabo(), self.POR_EL_TOPE)
+
+    def test_al_borrarlo_se_va_la_marca_de_su_tope(self):
+        self.acabado(*self.PRUEBAS, self.FIN)
+        self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "borrar", "id": self.CORTO})[0], 200)
+        self.assertEqual(list((self.configuracion.datos / "agentes").glob("*.tope")), [])
+
     def test_un_agente_que_acaba_deja_un_borrador_fuera_de_la_boveda_con_sus_afirmaciones_cotejadas(self):
         self.lanzar()
         escribe = [

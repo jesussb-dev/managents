@@ -147,7 +147,9 @@ y la rama en el mismo sitio que los de Claude Code. Las reglas, el informe y el 
   systemd mata todo su grupo de procesos.
 - «Parar» envía SIGKILL directamente. Con `systemctl stop`, el final no se distinguiría del tope.
   Si a los 5 segundos la unidad sigue activa, es un fallo y se dice.
-- `ExecStopPost` apunta en un fichero cómo acabó, porque la unidad desaparece al terminar.
+- `ExecStopPost` apunta en un fichero cómo acabó, porque la unidad desaparece al terminar. De ahí sale por qué se paró:
+  `timeout` es el tope si le dio tiempo a cumplirse (al apagar el equipo también sale), `signal` es «Parar» si se pidió, y lo
+  demás, un fallo suyo.
 - Si al arrancar otro proceso tiene bloqueada la base de OpenCode, este muere con «database is locked»: la 1.19.6
   pone `journal_mode` antes que `busy_timeout` y no espera. La unidad lo vuelve a intentar, hasta cinco veces y
   solo si la sesión no había empezado (`CON_REINTENTO`). Se vio una vez al lanzar dos agentes seguidos.

@@ -7,10 +7,12 @@ agente deja sus afirmaciones con su prueba) y borra (`claude rm`, sin perder com
 en otra rama): revisar y mezclar la rama queda a mano.
 """
 
+import contextlib
 import hashlib
 import json
 import os
 import re
+import sys
 import time
 import unicodedata
 from datetime import datetime, timezone
@@ -242,8 +244,13 @@ def unidad_de_tope(identificador):
     return f"managents-tope-{identificador}"
 
 
-def orden_de_tope(identificador, minutos, claude, camino):
-    """Temporizador de systemd de usuario que para la sesión cuando se le acaba el tiempo."""
+TOPE = Path(__file__).with_name("tope.py")
+# Si `tope.py` no puede ni arrancar (se ha actualizado ManAgents mientras tanto) o no lo para, se insiste, sin marca.
+_PARAR_AL_TOPE = '"$1" -I -S "$2" "$3" "$4" "$5" || { rm -f "$5"; exec "$3" stop "$4"; }'
+
+
+def orden_de_tope(identificador, minutos, claude, camino, marca):
+    """Temporizador de systemd de usuario que para la sesión cuando se le acaba el tiempo, y lo deja dicho en `marca`."""
     return [
         "systemd-run",
         "--user",
@@ -255,9 +262,9 @@ def orden_de_tope(identificador, minutos, claude, camino):
         "--timer-property=AccuracySec=1s",
         *([f"--setenv=PATH={camino}"] if camino else []),
         "--",
-        claude,
-        "stop",
-        identificador,
+        "/bin/sh",
+        "-c",
+        *servicios.tal_cual([_PARAR_AL_TOPE, "sh", sys.executable, str(TOPE), claude, identificador, str(marca)]),
     ]
 
 
@@ -469,7 +476,7 @@ class Agentes:
 
         minutos = configuracion.tope_agente
         try:
-            tope = self._correr(orden_de_tope(identificador, minutos, self.claude, self.camino))
+            tope = self._crear_tope(identificador, minutos, configuracion.datos)
             motivo = servicios.motivo(tope) if tope.codigo != 0 else None
         except Fallo as error:  # systemd-run no está o no contesta
             motivo = str(error).rstrip(".")
@@ -494,22 +501,49 @@ class Agentes:
                 return self.parar(proyecto, identificador)
             except Fallo as error:
                 fallo = error
+                if self._ya_no_trabaja(proyecto, identificador):
+                    return
         raise Fallo(
             t(
                 "No se pudo poner el tope de tiempo ({motivo}) y el agente no se deja parar ({fallo}): SIGUE TRABAJANDO sin tope. "
                 "Páralo desde tu terminal: {orden}", motivo=motivo, fallo=str(fallo).rstrip("."), orden=f"claude stop {identificador}")
         )
 
+    def _ya_no_trabaja(self, proyecto, identificador):
+        """Que la orden de pararlo falle o no conteste a tiempo no dice que siga: manda cómo está. Si no se sabe, no."""
+        try:
+            suyo = next((agente for agente in self.listar(proyecto) if agente["id"] == identificador), None)
+        except Fallo:
+            return False
+        return suyo is not None and not suyo["vivo"] and suyo["estado"] != "esperando"
+
+    def _crear_tope(self, identificador, minutos, datos):
+        marca = informe.marca_del_tope(datos, identificador)
+        with contextlib.suppress(OSError):  # sin ella, el informe lo deduce de lo que duró
+            if not marca.exists():
+                marca.parent.mkdir(parents=True, exist_ok=True)
+                marca.write_text("puesto\n", encoding="utf-8")
+        return self._correr(orden_de_tope(identificador, minutos, self.claude, self.camino, marca))
+
+    def como_se_paro(self, configuracion, identificador):
+        """(`informe.TOPE`, cuándo) si lo paró su tope, (`informe.OTRO`, None) si no, o (None, None) si no consta: es de
+        antes de que el tope dejara su marca, o al saltar no supo cómo estaba el agente."""
+        marca = informe.marca_del_tope(configuracion.datos, identificador)
+        try:
+            return (informe.TOPE, marca.stat().st_mtime) if marca.read_text(encoding="utf-8").strip() == "salto" else (informe.OTRO, None)
+        except (OSError, ValueError):
+            return None, None
+
     def renovar_tope(self, identificador):
         """Su tope empieza a contar de nuevo. Dice si lo tenía: si no (saltó, o se paró al agente), no lo crea."""
         _exigir_id(identificador)
         return self._correr(["systemctl", "--user", "restart", f"{unidad_de_tope(identificador)}.timer"]).codigo == 0
 
-    def poner_tope(self, identificador, minutos):
+    def poner_tope(self, identificador, minutos, datos):
         """Tope entero desde ahora, lo tuviera o no: al adjuntar uno parado, despierta sin ninguno."""
         if self.renovar_tope(identificador):
             return
-        tope = self._correr(orden_de_tope(identificador, minutos, self.claude, self.camino))
+        tope = self._crear_tope(identificador, minutos, datos)
         if tope.codigo != 0:
             raise Fallo(t("no se pudo poner el tope de tiempo ({motivo})", motivo=servicios.motivo(tope)))
 

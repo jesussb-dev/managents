@@ -19,7 +19,7 @@ node $H/falso-1-abrir.mjs $T        # abrir, teclas, pegado largo, tamaño, reca
 node $H/falso-2-pestanas.mjs $T     # cabina ↔ sesiones, reanudar, «Volver», pestañas, fin, cierre, Konsole
 node $H/falso-3-vivo.mjs $T         # «En vivo» y la órbita: vacía, trabajando, fin de turno, ancha, recarga, cabina
 node $H/falso-4-tareas.mjs $T       # «Tareas» en la columna, marcar desde el modo sesión, buscador en los dos modos
-node $H/tareas-con-detalle.mjs $T   # una tarea entera, con lo que lleva debajo: en la cabina, al buscar y archivada (cambia las notas: el último; código 1 si algo va mal)
+node $H/tareas-con-detalle.mjs $T   # una tarea y «Por dónde seguir», enteros, con lo que llevan debajo: en la cabina, al buscar y archivada (cambia las notas: el último; código 1 si algo va mal)
 node $H/un-planeta.mjs $T           # con `/clear` el planeta sigue siendo el mismo, y el número del proyecto es el de planetas (código 1 si no)
 # Ponerle nombre a una sesión y a un agente (otro ManAgents)
 AGENTE_DE_MENTIRA=1 RUTA_DEL_PROYECTO=$T/repo python3 $H/lanzar.py falso 8791 $T/datos-falso > $T/managents-falso.log 2>&1 &

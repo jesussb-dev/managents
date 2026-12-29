@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { conectar } from './cdp.mjs';
 
 // Una tarea se ve entera: su texto aunque la nota lo parta, y lo que lleva debajo; también archivada y al buscar.
+// Y «Por dónde seguir», igual: con la lista y el código que lleva dentro, o solo con una lista.
 // Con el ManAgents de `lanzar.py falso`, al que le cambia las notas de la bóveda desechable. Código 1 si algo va mal.
 const P = process.argv[2]; // carpeta de trabajo: registros de ManAgents y capturas
 if (!P) throw new Error('Falta la carpeta de trabajo (ver LEEME.md)');
@@ -31,6 +32,23 @@ writeFileSync(NOTA, `# Tareas — ManAgents
   - ni \`<!--\` aquí
 - [ ] La última, con \`-->\`
 `);
+const seguir = (paso) => writeFileSync(NOTA.replace('Tareas.md', 'Bitacora.md'), `# Bitácora — ManAgents
+
+## 2026-12-20 · Una sesión
+
+- Hecho: algo
+- Seguir por:${paso}
+- Rama y commit: \`main\`
+`);
+seguir(` el paso
+  de siempre
+  - primero, \`cola.py\`
+    - más hondo
+  - después
+
+  \`\`\`
+  otra_orden_muy_larga ${'--y-otra '.repeat(30)}
+  \`\`\``);
 let mal = 0;
 const exigir = (bien, que) => { if (!bien) mal += 1; console.log(`${bien ? 'bien' : 'MAL '} ${que}`); };
 
@@ -51,16 +69,28 @@ exigir(await c.evaluar(`!${filas}[3].querySelector('.debajo')`), 'sin nada debaj
 const nombra = await leer(`${filas}[4]`);
 exigir(nombra.includes('Nombrar un <!-- no esconde nada') && nombra.includes('ni <!-- aquí') && !nombra.includes('esto sí'), `la que nombra un comentario: ${nombra}`);
 exigir((await leer(`${filas}[5]`)).includes('La última, con -->'), 'y la de debajo');
+const tarjeta = `[...document.querySelectorAll('h2')].find((h) => h.textContent === 'Por dónde seguir')?.parentElement`;
+const paso = await leer(tarjeta);
+exigir(['el paso de siempre |', 'primero, cola.py | más hondo | después', 'otra_orden_muy_larga'].every((parte) => paso.includes(parte)) && !paso.includes('Rama y commit'), `«Por dónde seguir», entero: ${paso.slice(0, 110)}`);
 for (const ancho of [1500, 820, 390]) {
   await c.tamano(ancho, 950);
   await c.dormir(400);
-  const sobra = await c.evaluar(`Math.max(document.documentElement.scrollWidth - innerWidth, ...${filas}.map((f) => f.scrollWidth - f.clientWidth))`);
+  const sobra = await c.evaluar(`Math.max(document.documentElement.scrollWidth - innerWidth, ...[...${filas}, ${tarjeta}].map((f) => f.scrollWidth - f.clientWidth))`);
   exigir(sobra <= 0, `a ${ancho} px nada se sale (${sobra})`);
   await c.evaluar(`${filas}[0].scrollIntoView({ block: 'start' })`);
   await c.dormir(200);
   await c.captura(`${P}/detalle-${ancho}.png`);
+  await c.evaluar(`${tarjeta}.scrollIntoView({ block: 'center' })`);
+  await c.dormir(200);
+  await c.captura(`${P}/seguir-${ancho}.png`);
 }
 await c.tamano(1500, 950);
+seguir('\n  - solo una lista\n  - y otra cosa');
+await c.evaluar('location.reload()');
+await c.hasta(`(${tarjeta})?.innerText.includes('solo una lista')`, 20000, '«Por dónde seguir» con solo una lista');
+exigir(await c.evaluar(`${tarjeta}.querySelectorAll('.debajo li').length === 2 && !${tarjeta}.querySelector(':scope > p')`), 'solo una lista: sin hueco para un texto que no hay');
+await c.captura(`${P}/seguir-lista.png`);
+await c.hasta(`${filas}.length === 6`, 20000, 'las tareas otra vez');
 
 await c.evaluar(`${filas}[1].querySelector('.debajo li').click()`);
 await c.dormir(400);

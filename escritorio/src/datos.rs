@@ -268,7 +268,11 @@ pub struct Arranque {
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct SeguirPor {
+    /// Vacío si en la nota es solo una lista: entonces todo está en `debajo`.
     pub texto: String,
+    /// El Markdown que lleva dentro tras su texto.
+    #[serde(default)]
+    pub debajo: String,
     pub entrada: String,
 }
 

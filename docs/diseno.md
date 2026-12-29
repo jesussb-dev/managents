@@ -156,7 +156,7 @@ tareas abiertas, la última entrada de la bitácora y las reglas de uso. El tope
 primero. El resto se reparte entre la ficha, las tareas y la entrada, y lo que una no gasta pasa a las
 otras; así una nota larga se recorta ella y no echa a las demás. Lo recortado dice dónde está entero: las
 tareas se acortan, empezando por lo que llevan debajo, pero siguen estando las cinco, y de la entrada se conserva
-«Seguir por». Detrás van las
+«Seguir por» (si es más largo que la mitad de su sitio, se acorta lo que lleva debajo). Detrás van las
 lecciones de proceso, con un tope propio de 4.500 caracteres. El resto de la bóveda se lee solo cuando
 hace falta.
 
@@ -491,8 +491,9 @@ Una ventana cuyo reinicio ya pasó se muestra sin datos: su porcentaje ya no es 
 
 La **cabina** ocupa una sola pantalla. A la izquierda, qué es el proyecto, «Nueva sesión», por dónde
 seguir, los servicios y los agentes; en el centro, una escena 3D y la lista de sesiones; a la derecha,
-tareas, bitácora y ficha; arriba, los proyectos y el buscador. «Por dónde seguir» es la línea «Seguir
-por» de la última entrada de la bitácora o, si no la hay, la primera tarea abierta.
+tareas, bitácora y ficha; arriba, los proyectos y el buscador. «Por dónde seguir» es el punto «Seguir
+por» de la última entrada de la bitácora, entero y con lo que Markdown pinta dentro de él (una lista, otro
+párrafo, código), como una tarea; o, si no lo hay, la primera tarea abierta.
 
 **La escena** (`managents/web/escena.js`, con three.js) es otra vista de la lista de sesiones. El proyecto
 es un astro y sus sesiones lo orbitan:

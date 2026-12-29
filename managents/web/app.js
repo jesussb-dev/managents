@@ -413,7 +413,7 @@ function pintarIdentidad() {
   const primera = d.tareas.find((tarea) => !tarea.hecha);
   let siguiente = null;
   if (d.seguir_por) {
-    siguiente = { titulo: t('Por dónde seguir'), texto: d.seguir_por.texto, pie: d.seguir_por.entrada, pestana: 'bitacora' };
+    siguiente = { titulo: t('Por dónde seguir'), texto: d.seguir_por.texto, debajo: d.seguir_por.debajo, pie: d.seguir_por.entrada, pestana: 'bitacora' };
   } else if (primera) {
     siguiente = { titulo: t('Lo primero de la lista'), texto: sinEtiquetas(primera.texto).split(' → ')[0], pie: t('Ver todas las tareas'), pestana: 'tareas' };
   }
@@ -449,7 +449,8 @@ function pintarIdentidad() {
     arranque,
     siguiente && h('div', { clase: 'mt-5 rounded-xl border border-oro/30 bg-linear-to-br from-oro/14 via-oro/4 to-transparent p-4' },
       h('h2', { clase: 'flex items-center gap-2 text-sm font-semibold text-oro' }, icono(BRUJULA, 16), siguiente.titulo),
-      h('p', { clase: 'mt-2 leading-snug' }, enLinea(siguiente.texto)),
+      siguiente.texto && h('p', { clase: 'mt-2 leading-snug' }, enLinea(siguiente.texto)),
+      loDeDebajo(siguiente, 'mt-2'),
       h('button', {
         clase: 'mt-2.5 inline-flex items-center gap-1 text-left text-xs text-enlace underline decoration-enlace/40 underline-offset-4 hover:decoration-enlace',
         type: 'button', on: { click: () => cambiarPestana(siguiente.pestana) },
@@ -1492,7 +1493,7 @@ function partesDeTarea(texto, hecha, ...etiquetas) {
   ];
 }
 
-// Lo que la tarea lleva dentro tras su texto: notas, listas, código…
+// Lo que una tarea (o «Por dónde seguir») lleva dentro tras su texto: notas, listas, código…
 const loDeDebajo = ({ debajo }, clase = '') => debajo && h('div', { clase: `debajo ${clase}` }, markdown(debajo));
 
 const numero = (n) => h('span', { clase: 'mt-0.5 grid size-5.5 shrink-0 place-items-center rounded-full bg-oro/15 text-xs font-bold text-oro ring-1 ring-oro/40' }, n);

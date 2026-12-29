@@ -549,7 +549,7 @@ class Comentarios(CarpetaTemporal):
         entradas = boveda.leer_bitacora(nota)
         self.assertEqual([entrada.titulo for entrada in entradas], ["Dos", "Una"])
         self.assertEqual(entradas[0].cuerpo, "- Hecho: x\n- Seguir por: un `<!--` suelto")
-        self.assertEqual(boveda.seguir_por(entradas[0].cuerpo), "un `<!--` suelto")
+        self.assertEqual(boveda.seguir_por(entradas[0].cuerpo), ("un `<!--` suelto", ""))
         self.assertEqual(entradas[1].cuerpo, "```\n## no\n```")
 
     def test_en_un_titulo_no_pasa_de_su_linea(self):
@@ -655,22 +655,40 @@ class AnadirABitacora(unittest.TestCase):
 class SeguirPor(unittest.TestCase):
     def test_saca_el_paso_siguiente_de_la_entrada(self):
         entrada = boveda.leer_bitacora(BITACORA, 1)[0]
-        self.assertEqual(boveda.seguir_por(entrada.cuerpo), "`fichero.py`")
+        self.assertEqual(boveda.seguir_por(entrada.cuerpo), ("`fichero.py`", ""))
 
     def test_une_las_lineas_de_continuacion(self):
         cuerpo = "- Hecho: algo\n- Seguir por: fase 3, empezando por\n  `managents/servicios.py` y sus pruebas.\n- Rama y commit: `main`"
         self.assertEqual(
-            boveda.seguir_por(cuerpo), "fase 3, empezando por `managents/servicios.py` y sus pruebas."
+            boveda.seguir_por(cuerpo), ("fase 3, empezando por `managents/servicios.py` y sus pruebas.", "")
         )
 
     def test_lo_encuentra_escrito_en_cualquiera_de_los_idiomas(self):
         for ahora in ("es", "en"):  # unas notas de antes de cambiar de idioma siguen valiendo
             with self.subTest(ahora), mock.patch("managents.idioma._actual", ahora):
-                self.assertEqual(boveda.seguir_por("- Done: algo\n- Next step: `a.py`\n- Pending: b"), "`a.py`")
-                self.assertEqual(boveda.seguir_por("- Hecho: algo\n- Seguir por: `a.py`"), "`a.py`")
+                self.assertEqual(boveda.seguir_por("- Done: algo\n- Next step: `a.py`\n- Pending: b"), ("`a.py`", ""))
+                self.assertEqual(boveda.seguir_por("- Hecho: algo\n- Seguir por: `a.py`"), ("`a.py`", ""))
 
-    def test_una_entrada_sin_paso_siguiente_da_cadena_vacia(self):
-        self.assertEqual(boveda.seguir_por("- Hecho: lo primero"), "")
+    def test_una_entrada_sin_paso_siguiente_no_da_nada(self):
+        for cuerpo in ("- Hecho: lo primero", "- Seguir por:\n- Rama y commit: `main`", ""):
+            with self.subTest(cuerpo):
+                self.assertEqual(boveda.seguir_por(cuerpo), ("", ""))
+
+    def test_sale_entero_lo_que_lleva_dentro_y_nada_del_punto_siguiente(self):
+        casos = {
+            "lista": ("esto\n  - uno\n    - más adentro\n  - dos", "esto", "- uno\n  - más adentro\n- dos"),
+            "solo una lista": ("\n  - uno\n  - dos", "", "- uno\n- dos"),
+            "numerada": ("esto\n  1. uno\n  2. dos", "esto", "1. uno\n2. dos"),
+            "otro párrafo": ("esto\n\n  y lo\n  otro", "esto", "y lo\notro"),
+            "código": ("esto\n\n  ```\n  - Rama y commit: no\n  ```", "esto", "```\n- Rama y commit: no\n```"),
+        }
+        for cual, (nota, texto, debajo) in casos.items():
+            for detras in ("\n- Rama y commit: `main`", "\n\n- Rama y commit: `main`", "\n\nSuelto", "\n### Otra cosa", ""):
+                with self.subTest(cual, detras=detras):
+                    self.assertEqual(boveda.seguir_por(f"- Hecho: algo\n- Seguir por: {nota}{detras}"), (texto, debajo))
+
+    def test_el_que_se_nombra_en_un_bloque_de_codigo_no_es_el_suyo(self):
+        self.assertEqual(boveda.seguir_por("- Hecho: esto\n  ```\n  - Seguir por: no\n  ```\n- Seguir por: sí"), ("sí", ""))
 
 
 class ConstruirResumen(CarpetaTemporal):
@@ -744,6 +762,21 @@ class ConstruirResumen(CarpetaTemporal):
         self.assertIn("2026-11-12 · Larga", resumen)
         self.assertIn("- Seguir por: `fichero.py`\n", resumen)
         self.assertIn(str(self.carpeta / "Bitacora.md"), resumen)
+
+    def test_por_donde_seguir_se_conserva_con_lo_que_lleva_debajo(self):
+        hecho = "## 2026-11-12 · Larga\n\n- Hecho: " + "palabra " * 1500 + "\n- Seguir por:"
+        for paso in (" esto\n  - `fichero.py`\n    - más adentro\n", "\n  - `fichero.py`\n  - otro\n"):
+            with self.subTest(paso):
+                self.assertIn(f"\n- Seguir por:{paso}\n", self.resumen_con(bitacora=f"{hecho}{paso}- Rama: main\n"))
+
+    def test_si_lo_de_debajo_no_cabe_se_acorta_pero_el_paso_sigue_estando(self):
+        paso = "- Seguir por: `fichero.py`\n  - primero esto\n" + "  - detalle\n" * 400
+        hecho = "- Hecho: " + "palabra " * 1500 + "\n"
+        detras = self.resumen_con(bitacora=f"## 2026-11-12 · Larga\n\n{hecho}{paso}")
+        self.assertIn("\n- Seguir por: `fichero.py`\n  - primero esto\n  - detalle\n", detras)
+        self.assertLessEqual(len(detras), 3000)
+        delante = self.resumen_con(bitacora=f"## 2026-11-12 · Larga\n\n{paso}{hecho}")
+        self.assertEqual(delante.count("fichero.py"), 1)  # ya se ve más de lo que se repetiría
 
     def test_por_donde_seguir_no_se_repite_si_ya_se_ve(self):
         enorme = "## 2026-11-12 · Larga\n\n- Seguir por: `fichero.py`\n- Hecho: " + "palabra " * 1500 + "\n"

@@ -25,7 +25,7 @@ import shlex
 import subprocess
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 ESPERA = 15  # segundos para cada orden de git o de gh que lanza una comprobación
@@ -50,6 +50,9 @@ MENSAJES = {
         "fusion_local": "Aquí faltan {faltan} de {total} órdenes de prueba. Con ese commit puesto y sin cambios: managents reglas probar",
         "fusion_otra_via": "se fusiona y se sube con una PR y «gh pr merge», que es donde se miran las pruebas.",
         "fusion_proteccion": "la protección de «{principal}» y las reglas del repo (rulesets) las cambia la persona, desde su terminal o en la web de GitHub, no el agente.",
+        "proteccion": "En {repo} están puestas las reglas de ManAgents: {motivo}",
+        "proteccion_sin_principal": "la protección de sus ramas y las reglas del repo (rulesets) las cambia la persona, desde su terminal o en la web de GitHub, no el agente. No consta cuál es la rama principal, y por eso cuentan todas: lo apunta la persona con «managents reglas activar».",
+        "proteccion_sin_saber": "No se sabe a qué repo o a qué rama va «{orden}», y puede cambiar la protección de la rama principal de uno con las reglas de ManAgents puestas, que es cosa de la persona. Si no es ese, repítela con la ruta entera escrita, también la rama: «gh api … repos/dueño/repo/…».",
         "ci_nada": "no ha corrido sobre ese commit",
         "ci_mal": "sin acabar o en rojo ({cuales})",
         "ci_saltada": "no ha llegado a probar nada",
@@ -79,6 +82,9 @@ MENSAJES = {
         "fusion_local": "Here, {faltan} of {total} test commands are missing. With that commit checked out and no changes: managents reglas probar",
         "fusion_otra_via": "merging and uploading go through a PR and “gh pr merge”, which is where the tests are checked.",
         "fusion_proteccion": "the protection of “{principal}” and the repo's rulesets are changed by the person, from their terminal or on GitHub's website, not by the agent.",
+        "proteccion": "The ManAgents rules are on in {repo}: {motivo}",
+        "proteccion_sin_principal": "the protection of its branches and the repo's rulesets are changed by the person, from their terminal or on GitHub's website, not by the agent. Its main branch is not on record, so all of them count: the person records it with “managents reglas activar”.",
+        "proteccion_sin_saber": "It is not known which repo or which branch “{orden}” goes to, and it may change the protection of the main branch of one with the ManAgents rules on, which is up to the person. If it is not that one, repeat it with the full path written out, the branch too: “gh api … repos/owner/repo/…”.",
         "ci_nada": "it has not run on that commit",
         "ci_mal": "unfinished or failed ({cuales})",
         "ci_saltada": "it did not get to test anything",
@@ -1514,7 +1520,7 @@ class Apagadas:
         self.base, self.fichero = Path(propia) / "apagadas", None
         repo = _repo_comun(carpeta) if carpeta else None
         if repo:
-            self.fichero = self.base / f"{hashlib.sha256(repo.encode()).hexdigest()[:32]}.json"
+            self.fichero = _su_fichero(self.base, repo)
         self.repo = repo
 
     @classmethod
@@ -1543,6 +1549,11 @@ class Apagadas:
 
     def _guardar(self, ids):
         _escribir(self.fichero, json.dumps({"repo": self.repo, "reglas": sorted(ids)}, ensure_ascii=False, indent=2))
+
+
+def _su_fichero(base, repo):
+    """El de un repo de este equipo, por su carpeta de git."""
+    return base / f"{hashlib.sha256(repo.encode()).hexdigest()[:32]}.json"
 
 
 def _repo_comun(carpeta):
@@ -1889,6 +1900,79 @@ def puerta_de_repo(propia, repo):
             if suyo.endswith(f"/{puerta.repo}") and Puerta(propia, suyo).activa:
                 return Puerta(propia, suyo)
     return puerta if puerta.activa else None
+
+
+class Activados:
+    """A qué repos de GitHub van los proyectos con las reglas puestas, y cuál es su rama principal, para que tampoco se les cambie la
+    protección desde otra carpeta. No es una puerta: no exige nada para fusionar ni para subir.
+
+    Un fichero por proyecto (su repo, el mismo en todos sus worktrees): `carpeta`, `repos` y `principal`, vacía si no se sabe."""
+
+    def __init__(self, propia):
+        self.propia, self.base = Path(propia), Path(propia) / "activados"
+
+    def todos(self):
+        return [json.loads(fichero.read_text(encoding="utf-8")) for fichero in sorted(self.base.glob("*.json"))]
+
+    def apuntar(self, carpeta, repos, principal):
+        repo = _repo_comun(carpeta)
+        if repo:
+            with _en_exclusiva(self.base):
+                self._guardar(repo, repos, principal)
+
+    def anadir(self, carpeta, repos):
+        """Lo que se ve sin preguntar a GitHub, sobre lo que hubiera. Un remoto lo cambia cualquiera: no quita el de antes, y con uno
+        nuevo deja de saberse cuál es la rama principal."""
+        repo = _repo_comun(carpeta)
+        if not repo:
+            return
+        with _en_exclusiva(self.base):
+            try:
+                habia = json.loads(_su_fichero(self.base, repo).read_text(encoding="utf-8"))
+                antes, principal = set(habia["repos"]), habia["principal"]
+            except (FileNotFoundError, ValueError, KeyError, TypeError):  # roto, se rehace
+                antes, principal = set(), ""
+            if antes | set(repos):
+                self._guardar(repo, antes | set(repos), principal if set(repos) <= antes else "")
+
+    def _guardar(self, repo, repos, principal):
+        datos = {"carpeta": repo, "repos": sorted(repos), "principal": principal}
+        _escribir(_su_fichero(self.base, repo), json.dumps(datos, ensure_ascii=False, indent=2))
+
+    def quitar(self, carpeta):
+        repo = _repo_comun(carpeta)
+        if repo:
+            _su_fichero(self.base, repo).unlink(missing_ok=True)
+
+    def limpiar(self):
+        """Quita los de los proyectos que ya no están o ya no tienen las reglas, y los que no se entienden."""
+        for fichero in self.base.glob("*.json"):
+            try:
+                carpeta = json.loads(fichero.read_text(encoding="utf-8"))["carpeta"]
+                sigue = os.path.isdir(carpeta) and activado(self.propia / "guardian.py", carpeta)
+            except (ValueError, KeyError, TypeError):
+                sigue = False
+            if not sigue:
+                fichero.unlink(missing_ok=True)
+
+    def de_repo(self, repo):
+        """(cómo se llama, rama principal) si algún proyecto con las reglas va a ese repo; si no, None. Sin servidor, vale el de
+        cualquiera, como en `puerta_de_repo`. Si dos copias no dicen la misma rama, no se sabe."""
+        suyos = [
+            (suyo, uno["principal"]) for uno in self.todos() for suyo in uno["repos"]
+            if suyo == repo or repo.count("/") == 1 and suyo.endswith(f"/{repo}")
+        ]
+        ramas = {principal for _, principal in suyos}
+        return (suyos[0][0], ramas.pop() if len(ramas) == 1 else "") if suyos else None
+
+    def de_carpeta(self, carpeta):
+        """Lo mismo, del proyecto de esa carpeta. Si las reglas están puestas lo dice su git: el apunte puede faltar."""
+        if not os.path.isdir(carpeta) or not activado(self.propia / "guardian.py", carpeta):
+            return None
+        repo = _repo_comun(carpeta)
+        suyos = [(uno["repos"][0], uno["principal"]) for uno in self.todos() if uno["carpeta"] == repo and uno["repos"]]
+        nombre = os.path.basename(os.path.dirname(repo) if os.path.basename(repo) == ".git" else repo)
+        return suyos[0] if suyos else (nombre, "")
 
 
 _EJECUCION = re.compile(r"/actions/runs/(\d+)")
@@ -2286,7 +2370,7 @@ class Guardian:
             # También tal como está escrita: una variable no quita la puerta de la carpeta.
             for lectura in [sabida] if carpeta is None or sabida == escrita else [sabida, escrita]:
                 try:
-                    suyo = self._no_deja_la_puerta(orden, *lectura, carpeta)
+                    suyo = self._no_deja_la_puerta(orden, *lectura, carpeta) or self._no_deja_la_proteccion(orden, *lectura, carpeta)
                 except SinPuerta as error:
                     return "deny", self._di("sin_puerta", ruta=error)
                 except SinSaber as error:
@@ -2305,26 +2389,19 @@ class Guardian:
         dicho = opciones.get("-R") or opciones.get("--repo") or puestas.get("GH_REPO") or ""
         if fusiona and _puede_ser_direccion(palabras[2:3]):  # con la dirección de una PR, `gh` no mira nada más
             dicho = palabras[2]
-        servidor = opciones.get("--hostname") or puestas.get("GH_HOST") or os.environ.get("GH_HOST", "")
+        servidor = self._servidor(opciones, puestas)
         en_graphql = not fusiona and palabras[1:2] == ["graphql"]
         por_ruta = False  # si no se sabe el repo porque no se sabe ni la ruta
         if fusiona:
             palabras = [palabra.removesuffix(_SIN_SABER) for palabra in palabras]
             repo = repo_de(dicho.removesuffix(_SIN_SABER), servidor) if dicho else None
-            sin_saber = not repo and dicho.endswith(_SIN_SABER)
-        elif en_graphql:
-            suyo, sin_saber = _repo_de_la_mutacion(orden.texto), False
-            repo = _con_su_servidor(servidor, suyo) if suyo else None
+            sin_saber = not repo and dicho.endswith(_SIN_SABER) or servidor.endswith(_SIN_SABER)
         else:
-            ruta = _con_su_repo(" ".join(palabras[1:]), puestas.get("GH_REPO") or "")
-            en_ruta = re.search(r"(?:^|https?://([^/:\s]+)\S*/|/)repos/([\w.-]+/[\w.-]+)", ruta)
-            repo = _con_su_servidor(en_ruta[1] or servidor, en_ruta[2]) if en_ruta else None
-            por_ruta = _SIN_SABER in _con_huecos(palabras[1:]).split("/")[0]
-            sin_saber = por_ruta or bool(re.search(r"(?:^|/)repos/[^/\s]*(?:/[^/\s]*)?[$`]", ruta))
+            repo, sin_saber, por_ruta = self._repo_de_la_api(orden, palabras, puestas, servidor)
         if repo and "$" in repo:  # `https://$H/yo/demo/pull/7`
             repo, sin_saber = None, True
         hay_puertas = any((self.propia / "puertas").glob("*.json"))  # sin ninguna puesta, da igual a cuál vaya
-        if sin_saber or servidor.endswith(_SIN_SABER):
+        if sin_saber:
             if hay_puertas and (fusiona or self._escribe_en_la_principal(palabras, opciones, orden)):
                 raise SinSaber("ruta" if por_ruta else "repo")
             return None
@@ -2344,6 +2421,59 @@ class Guardian:
             return motivo and f"{self._di('fusion', repo=puerta.repo, motivo=motivo)}\n{self._di('excepcion', id='puerta-fusion')}"
         motivo = self._escribe_en_la_principal(palabras, opciones, orden, puerta.principal)
         return motivo and self._otra_via(puerta, motivo)[1]
+
+    @staticmethod
+    def _servidor(opciones, puestas):
+        return opciones.get("--hostname") or puestas.get("GH_HOST") or os.environ.get("GH_HOST", "")
+
+    @staticmethod
+    def _repo_de_la_api(orden, palabras, puestas, servidor):
+        """(repo que nombra una orden de `gh api` o None, si no se sabe cuál es, si es porque no se sabe ni la ruta)."""
+        if palabras[1:2] == ["graphql"]:
+            suyo = _repo_de_la_mutacion(orden.texto)
+            return _con_su_servidor(servidor, suyo) if suyo else None, servidor.endswith(_SIN_SABER), False
+        ruta = _con_su_repo(" ".join(palabras[1:]), puestas.get("GH_REPO") or "")
+        en_ruta = re.search(r"(?:^|https?://([^/:\s]+)\S*/|/)repos/([\w.-]+/[\w.-]+)", ruta)
+        repo = _con_su_servidor(en_ruta[1] or servidor, en_ruta[2]) if en_ruta else None
+        por_ruta = _SIN_SABER in _con_huecos(palabras[1:]).split("/")[0]
+        return repo, por_ruta or servidor.endswith(_SIN_SABER) or bool(re.search(r"(?:^|/)repos/[^/\s]*(?:/[^/\s]*)?[$`]", ruta)), por_ruta
+
+    def _no_deja_la_proteccion(self, orden, partes, puestas, carpeta):
+        """Por qué no puede cambiar una orden de `gh api` lo que protege un repo que tiene las reglas y no la puerta, o None: GitHub
+        exige ahí las pruebas mientras nadie se lo quite. Lo demás, fusionar incluido, lo decide GitHub. `SinSaber` si depende de
+        algo que no se sabe."""
+        palabras, opciones = _de_gh(partes)
+        if palabras[:1] != ["api"]:
+            return None
+
+        def la_cambia(principal=None):
+            try:
+                return self._escribe_en_la_principal(palabras, opciones, orden, principal, solo_proteccion=True)
+            except SinSaber as error:
+                raise SinSaber("proteccion_sin_saber") from error
+
+        with suppress(SinSaber):  # lo primero, que no pregunta nada a nadie: casi ninguna orden pasa de aquí
+            if not la_cambia():
+                return None
+        activados = Activados(self.propia)
+        repo, sin_saber, _ = self._repo_de_la_api(orden, palabras, puestas, self._servidor(opciones, puestas))
+        if sin_saber:  # si lo que no se sabe es la carpeta, ya se ha rechazado por eso
+            suyo = None
+        elif puerta_de_repo(self.propia, repo) if repo else puerta_de_carpeta(self.propia, carpeta):
+            return None  # ya lo ha mirado la puerta
+        else:
+            suyo = activados.de_repo(repo) if repo else activados.de_carpeta(carpeta)
+            if suyo is None and (repo or palabras[1:2] != ["graphql"]):
+                return None
+        if suyo is None:  # puede ir a cualquiera
+            if activados.todos():
+                raise SinSaber("proteccion_sin_saber")
+            return None
+        nombre, principal = suyo
+        if not la_cambia(principal):
+            return None
+        motivo = self._di("fusion_proteccion" if principal else "proteccion_sin_principal", principal=principal)
+        return self._di("proteccion", repo=nombre, motivo=motivo)
 
     def _no_se_fusiona(self, puerta, pr, opciones, orden, carpeta):
         """Por qué no se puede fusionar esa PR, o None si las pruebas de su commit constan en verde."""
@@ -2372,21 +2502,22 @@ class Guardian:
         return " ".join(dicho)
 
     @staticmethod
-    def _escribe_en_la_principal(palabras, opciones, orden, principal=None):
+    def _escribe_en_la_principal(palabras, opciones, orden, principal=None, solo_proteccion=False):
         """La clave de por qué no puede ir una llamada a la API: fusiona o mueve la rama principal sin pasar por `gh pr merge`, o
-        cambia lo que la protege. None si no hace nada de eso. Sin saber cuál es la principal, cualquiera.
+        cambia lo que la protege. None si no hace nada de eso. Sin saber cuál es la principal, cualquiera. Con `solo_proteccion`, lo
+        segundo, y de las rutas que no se saben enteras solo cuentan las que a la vista ya van de eso.
         `SinSaber` si depende de un trozo de la ruta que no se sabe."""
         if palabras[1:2] == ["graphql"]:
             mutaciones = _MUTACIONES.findall(orden.texto)  # de cada una, lo que cambia de la protección, o vacío
-            if not mutaciones:
+            if not any(mutaciones) if solo_proteccion else not mutaciones:
                 return None
-            return "fusion_proteccion" if all(mutaciones) else "fusion_otra_via"
+            return "fusion_proteccion" if solo_proteccion or all(mutaciones) else "fusion_otra_via"
         metodo = (opciones.get("-X") or opciones.get("--method") or "").upper()
         con_datos = {"-f", "-F", "--field", "--raw-field", "--input"} & set(opciones)
         if metodo == "GET" or not metodo and not con_datos:
             return None
         ruta, escrita = "".join(palabras[1:2]), re.escape(principal) if principal else ".+"
-        if re.search(rf"/pulls/[^/]*/merge$|/merges$|/git/refs/heads/{escrita}$|/contents/|/merge-upstream$", ruta.removesuffix(_SIN_SABER).split("?")[0]):
+        if not solo_proteccion and re.search(rf"/pulls/[^/]*/merge$|/merges$|/git/refs/heads/{escrita}$|/contents/|/merge-upstream$", ruta.removesuffix(_SIN_SABER).split("?")[0]):
             return "fusion_otra_via"
         ruta = _con_huecos(palabras[1:])
         if "%" in ruta:  # `branches/version%2F1/protection`: una rama con barra se escribe así
@@ -2396,7 +2527,12 @@ class Guardian:
         # De unas reglas no se ve a qué ramas afectan. Y solo colgando del repo: `heads/rulesets` es una rama.
         if re.match(rf"(?:[^/]*/){{1,3}}(?:branches/{escrita}/protection(?:/|$)|rulesets(?:/[^/]*)?$)", ruta):
             return "fusion_proteccion"
-        if _puede_ser_una_via(ruta, metodo or "POST", principal or "main"):
+        if solo_proteccion and not re.search(r"/branches/|/rulesets|/protection(?:/|$)", ruta):
+            return None  # `repos/yo/demo/$RESTO` puede ser cualquier cosa
+        if not principal:
+            a_la_vista = re.search(rf"/branches/([^/{_SIN_SABER}]+)", ruta)
+            principal = a_la_vista[1] if a_la_vista else "main"
+        if _puede_ser_una_via(ruta, metodo or "POST", principal):
             raise SinSaber("ruta")
         return None
 

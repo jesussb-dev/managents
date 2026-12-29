@@ -69,8 +69,8 @@ desde su terminal: `managents reglas apagar <regla> [proyecto]`; `encender` la d
 `lectura:<skill>`. Lo nota también una sesión ya abierta, porque el guardián lo mira en cada acción.
 
 - **Dónde se guarda.** En `apagadas/` de la carpeta del guardián, un fichero por repo: es parte de los controles, así
-  que al agente se le pregunta o se le rechaza, y la orden se la rechaza B. Lo que cambia ese fichero, o el de la puerta de
-  fusión (`puertas/`), lo relee y lo escribe con el turno de su carpeta cogido (`_en_exclusiva`, un `flock`): el panel y la
+  que al agente se le pregunta o se le rechaza, y la orden se la rechaza B. Lo que cambia ese fichero, el de la puerta de
+  fusión (`puertas/`) o el de los [proyectos activados](#la-protección-que-ya-tiene-github) (`activados/`), lo relee y lo escribe con el turno de su carpeta cogido (`_en_exclusiva`, un `flock`): el panel y la
   terminal pueden cambiarlo a la vez. Un temporal propio para cada uno quitaría el error, pero no el cambio perdido.
 - **De qué proyecto es.** El repo donde se abrió la sesión (`CLAUDE_PROJECT_DIR`), no la carpeta de ahora: con un `cd` a
   otro que la tenga apagada se apagaría también en este. En git, el repo que lanza el gancho. Un worktree cuenta como su
@@ -116,7 +116,8 @@ Un guion nuevo, aparte de `gancho.py`, que es solo de apuntar y sale siempre con
     `…/git/refs/heads/$B`. Leer pasa siempre.
   - **Una mutación de `gh api graphql` no va al repo de la carpeta**, sino al del identificador que lleva, que no se entiende sin
     preguntar a GitHub. Solo `createCommitOnBranch` puede nombrarlo, y entonces se mira ese (`_repo_de_la_mutacion`). Con las demás
-    que fusionan, mueven ramas o cambian su protección se rechaza si la carpeta tiene puerta o hay alguna puesta en el equipo.
+    que fusionan, mueven ramas o cambian su protección se rechaza si la carpeta tiene puerta o hay alguna puesta en el equipo;
+    con las de protección, también si hay un [proyecto con las reglas](#la-protección-que-ya-tiene-github).
   - Con `gh -R $R`, lo mismo si hay alguna puerta puesta en el equipo. También con `gh pr merge $N`, aunque lleve `-R`: si la variable
     trae la dirección de una PR, `gh` va a su repo y no mira ni la carpeta ni `-R` (visto en 2.103.3).
   - Se rechaza escribir o quitar, en una carpeta que no se sabe, algo que sería un control si fuera la suya.
@@ -234,11 +235,9 @@ cualquiera de los dos, siempre del commit que se fusiona:
   agente puede lanzarlo; no puede cambiar la lista ni el apunte.
 
 **Dónde se decide.** Al fusionar, B: exige `--match-head-commit` con el commit entero, y rechaza las otras vías
-conocidas (`gh api` y las herramientas MCP de GitHub). Tampoco deja cambiar con `gh api` lo que GitHub tenga puesto para proteger la
-rama principal: su protección y lo que cuelga de ella (`_DE_LA_PROTECCION`), y las reglas del repo (`rulesets`), también para añadirlas
-o apretarlas y sin mirar a qué ramas afectan. Eso lo hace la persona; leerlo, y la protección de otra rama, pasan. Al
-subir, un gancho `pre-push` en la configuración de git (`hook.managents-puerta`), junto al que tenga el proyecto. Estrenar la rama
-principal en un remoto vacío sí se puede.
+conocidas (`gh api` y las herramientas MCP de GitHub), y [cambiar la protección](#la-protección-que-ya-tiene-github). Al subir, un gancho
+`pre-push` en la configuración de git (`hook.managents-puerta`), junto al que tenga el proyecto. Estrenar la rama principal en un
+remoto vacío sí se puede.
 
 **De qué repo es.** Va por `dueño/repo`, con su servidor delante si no es github.com: en dos servidores puede haber uno igual. Si la
 orden no dice el servidor, o dice github.com, y ahí no hay puerta, vale la del repo de igual nombre en otro: sin servidor no se sabe a
@@ -246,11 +245,32 @@ cuál irá `gh`.
 
 **Sus excepciones:** `managents reglas permitir puerta-fusion` o `puerta-subida`.
 
-**Lo que no cubre:** la web y otros equipos; la protección de un repo sin esta puerta, que es el caso de los que GitHub ya protege;
-cambiar cuál es la rama principal, su nombre o la visibilidad del repo; las reglas de una organización desde una carpeta sin puerta;
-`git push --no-verify` desde la terminal de la persona (al agente se lo rechaza B); una fusión hecha a mano por la
-persona, que no pasa por B; y que la rama esté al día con la principal: las pruebas son del commit de la PR, no del resultado de fusionarlo. Tampoco vigila que un commit no cambie las propias
+**Lo que no cubre:** la web y otros equipos; `git push --no-verify` desde la terminal de la persona (al agente se lo
+rechaza B); una fusión hecha a mano por la persona, que no pasa por B; y que la rama esté al día con la principal: las
+pruebas son del commit de la PR, no del resultado de fusionarlo. Tampoco vigila que un commit no cambie las propias
 pruebas, igual que una CI cuyo flujo está en el repo.
+
+### La protección que ya tiene GitHub
+
+Donde GitHub protege la rama no hay puerta: las pruebas las exige el servidor, mientras nadie se lo quite. Por eso, en todo proyecto con
+las reglas puestas, tenga puerta o no, B rechaza cambiar con `gh api` la protección de la rama principal y lo que cuelga de ella
+(`_DE_LA_PROTECCION`), y las reglas del repo (`rulesets`), con la API REST o con las mutaciones de graphql. También para añadirlas o
+apretarlas, y sin mirar a qué ramas afecta un ruleset, que por la ruta no se ve. Lo hace la persona, y no hay excepción que dar. Pasan
+leerlo, la protección de otra rama y, sin puerta, todo lo demás: fusionar, subir o mover ramas lo decide GitHub.
+
+- **Cómo se sabe qué repo tiene las reglas.** Desde su carpeta o un worktree, por su git (`activado`). Desde otra, por lo apuntado en
+  `activados/` de la carpeta del guardián (`Activados`): un fichero por proyecto con sus repos de GitHub y su rama principal. No es
+  una puerta: no exige nada para fusionar ni sale en `estado`. Como es parte de los controles, el agente no lo cambia.
+- **Quién lo apunta.** `activar`, con lo que contesta GitHub; `desactivar` lo quita. Los activados con una versión que no lo apuntaba se
+  apuntan al copiar el guardián, que es al arrancar ManAgents o al activar otro (`_poner_al_dia_los_activados`), sin salir a la red: el
+  repo sale de sus remotos (si no se sabe cuál es, todos) y la rama principal queda sin saber. Ahí se quitan los que ya no tienen reglas.
+- **Sin saber la rama principal, cuenta cualquiera**, hasta que la persona repita `managents reglas activar`. No se toma de
+  `origin/HEAD`, que lo cambia cualquiera. Un remoto cambiado tampoco quita el repo que ya estaba apuntado.
+- **Si no se sabe a qué repo o a qué rama va**, se rechaza y se pide la ruta escrita, si hay algún proyecto apuntado. Sin puerta solo
+  cuentan las rutas que a la vista ya van de esto (`branches/$B/protection`, `branches/$X`, `repos/$R/rulesets/12`): `repos/yo/demo/$RESTO` o
+  `$RUTA` pueden ser cualquier cosa y pasan, para no estorbar a lo que decide GitHub.
+- **Lo que no cubre:** cambiar cuál es la rama principal, su nombre o la visibilidad del repo; y las reglas de una organización, salvo
+  desde la carpeta de un proyecto con reglas.
 
 ## El panel
 

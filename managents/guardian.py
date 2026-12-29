@@ -164,6 +164,7 @@ _SOLO_PEGADO = {"xargs": "eil"}  # las letras que pueden ir sin valor: lo que si
 # Lo que va suelto entre las opciones y la orden: la duración, el fichero, los procesadores o la prioridad, que puede faltar.
 _DELANTE = {"timeout": ".*", "flock": ".*", "taskset": ".*", "chrt": r"\d+|\$.*"}
 _CAMBIA_DE_CARPETA = {"env": "C", "sudo": "D"}
+_ESCRIBE_EN = {"time": "o"}  # el fichero en el que escribe quien ejecuta la orden, y no ella
 # Opciones de git y de gh que van antes del subcomando y llevan un valor detrás.
 _GLOBALES = {"git": {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--exec-path"}, "gh": {"-R", "--repo"}}
 
@@ -897,6 +898,8 @@ def _orden(trozos):
                 limpia = limpia or previa == "env" and letra not in ("C", "S")
                 if letra and letra == _CAMBIA_DE_CARPETA.get(previa):
                     suya = [valor]  # si se repite, vale la última
+                elif valor and letra == _ESCRIBE_EN.get(previa):
+                    salidas.append(_ES_SUSTITUCION.sub("", valor))
                 elif letra == "S":  # `env -S 'git push'`: sus palabras son las que siguen
                     try:
                         partes[:0] = shlex.split(valor)

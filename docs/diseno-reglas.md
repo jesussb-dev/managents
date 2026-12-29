@@ -114,7 +114,8 @@ Un guion nuevo, aparte de `gancho.py`, que es solo de apuntar y sale siempre con
   - Se rechaza escribir o quitar, en una carpeta que no se sabe, algo que sería un control si fuera la suya.
 - **Lo que ejecuta otra orden no la esconde.** De `env`, `sudo`, `exec`, `time`, `timeout`, `xargs`, `nice`, `ionice`, `chrt`,
   `taskset`, `stdbuf`, `setsid` y `flock` se sabe qué opciones llevan un valor detrás y qué va suelto antes de la orden
-  (`_DE_QUIEN_EJECUTA`, `_SOLO_PEGADO`, `_DELANTE`). Sale de su `--help`; el de `time`, de su manual.
+  (`_DE_QUIEN_EJECUTA`, `_SOLO_PEGADO`, `_DELANTE`). Sale de su `--help`; el de `time`, de su manual. De ellos, solo `time` escribe en
+  un fichero que se le diga, con `-o` o `--output` (`_ESCRIBE_EN`): cuenta como una redirección de la orden.
 - **Excepciones.** Las da la persona desde su terminal con `managents reglas permitir <regla>`, para una sola
   vez. Es la misma orden para B y para D, y B se la prohíbe al agente.
 - **Dónde.** En `.claude/settings.local.json` del proyecto, conservando lo que haya, y anotado en

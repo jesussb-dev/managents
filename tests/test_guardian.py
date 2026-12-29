@@ -458,10 +458,16 @@ class LasOrdenes(unittest.TestCase):
             ("echo x | tee -a A.java", "A.java"),
             ("sed -i s/a/b/ A.java", "A.java"),
             ("cp /tmp/x A.java", "A.java"),
+            # Las que ejecutan otra orden y escriben ellas en un fichero.
+            ("/usr/bin/time -o A.java ls", "A.java"), ("command time -oA.java ls", "A.java"), ("env time --output=A.java ls", "A.java"), ("\\time --output A.java ls", "A.java"), ("/usr/bin/time --out A.java ls", "A.java"),
+            ("/usr/bin/time -a -o A.java ls", "A.java"), ("/usr/bin/time -vao A.java ls", "A.java"), ("/usr/bin/time -f %e -o A.java ls", "A.java"), ("timeout 5 /usr/bin/time -o A.java nice ls > B.java", "A.java"),
+            ("/usr/bin/time -o A.java", "A.java"), ("bash -c '/usr/bin/time -o A.java ls'", "A.java"),
         ):
             with self.subTest(linea):
                 self.assertIn(ruta, [r for orden in guardian.ordenes(linea) for r in guardian.escritos(orden)])
-        self.assertEqual([r for orden in guardian.ordenes("cat A.java | sed s/a/b/") for r in guardian.escritos(orden)], [])
+        for linea in ("cat A.java | sed s/a/b/", "/usr/bin/time -f A.java ls", "/usr/bin/time -p cat A.java", "time ls -o A.java", "stdbuf -o L ls", "flock -o A.java ls", "/usr/bin/time -o"):
+            with self.subTest(linea):
+                self.assertEqual([r for orden in guardian.ordenes(linea) for r in guardian.escritos(orden)], [])
 
 
 class ConSkills(unittest.TestCase):
@@ -670,6 +676,7 @@ class LosControles(ConSkills):
             "rsync -a otro/ ./", "rsync -a --delete sub/ .claude/", "ln -sf /tmp/settings.local.json .claude/", "find .claude/settings.local.json -delete",
             "find .claude -type f -delete", "find . -name 'settings*' -exec rm {} +", "find . -name .claude -exec rm -rf {} +", "chmod -R 000 .claude",
             f"rm -rf {self.propia}", f"rm -rf {self.skills}/git-github", f"cd {self.propia} && rm guardian.py", "dd if=/dev/null of=.claude/settings.local.json",
+            "/usr/bin/time -o .claude/settings.local.json ls", "/usr/bin/time --output=.claude/settings.local.json ls", "cd .claude && command time -ao settings.local.json ls",
         ):
             for modo, esperado in (("claude", "ask"), ("agente", "deny")):
                 with self.subTest(orden, modo=modo):
@@ -682,7 +689,7 @@ class LosControles(ConSkills):
             "cd .claude && ls", "cat .claude/settings.local.json", "find . -name '*.pyc' -delete", "find . -name __pycache__ -exec rm -rf {} +",
             "find .claude -name '*.md' -exec cat {} +", "find . -type f -exec grep x {} +", "rm -rf sub", "rm -rf .claude/worktrees/x", "mv sub sub2", "cp -r sub otro",
             "cp a.txt .", "cp -r sub .", "cp notas.md .claude/", "rsync -a sub/ copia/", f"rm -rf {self.raiz}/lejos", f"rm -rf {self.raiz}/lejos/.git", "mkdir -p .claude/worktrees/y",
-            "(cd .claude && ls); rm config", 'D=$(mktemp -d); cd "$D" && git init -q .; cd - && rm -rf "$D"', "cd .claude && for d in *; do ls $d; done", "cp -r . /tmp/copia", "git add .", "python3 -m unittest discover -s tests -t .", "tar czf /tmp/x.tgz .",
+            "(cd .claude && ls); rm config", 'D=$(mktemp -d); cd "$D" && git init -q .; cd - && rm -rf "$D"', "cd .claude && for d in *; do ls $d; done", "cp -r . /tmp/copia", "git add .", "python3 -m unittest discover -s tests -t .", "/usr/bin/time -o tiempos.txt cat .claude/settings.local.json", "tar czf /tmp/x.tgz .",
         ):
             with self.subTest(orden):
                 self.assertEqual(self.bash(orden, modo="agente"), (None, ""))

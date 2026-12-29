@@ -1634,6 +1634,21 @@ def _con_huecos(palabras):
     return re.sub(r"^(?:.*?/)??(?=repos/)|^https?://[^/]*/(?:api/v3/)?|^/", "", ruta, count=1)
 
 
+def _encaja(trozos, texto):
+    """Si `texto` puede salir de `trozos`, con cualquier cosa entre uno y otro. Sin expresión regular: con una docena de `.*`
+    seguidos tarda segundos, y con alguno más se pasa del tope del gancho, que rechaza la orden sin decir por qué."""
+    primero, *otros, ultimo = trozos
+    if len(texto) < len(primero) + len(ultimo) or not (texto.startswith(primero) and texto.endswith(ultimo)):
+        return False
+    desde, hasta = len(primero), len(texto) - len(ultimo)
+    for trozo in otros:
+        donde = texto.find(trozo, desde, hasta)
+        if donde < 0:
+            return False
+        desde = donde + len(trozo)
+    return True
+
+
 def _puede_ser_una_via(ruta, metodo, principal):
     """Si una ruta de `_con_huecos` puede ser una de `_VIAS`, según lo que valga lo que no se sabe de ella."""
     tramos = ruta.split("/")
@@ -1648,10 +1663,8 @@ def _puede_ser_una_via(ruta, metodo, principal):
             ruta = f"repos/{_SIN_SABER}"
     if _SIN_SABER not in ruta:
         return False
-    forma = ".*".join(map(re.escape, re.sub(r"\bpulls/\d+", "pulls/7", ruta).split(_SIN_SABER)))
-    return any(
-        (metodo in suyos.split() or "$" in metodo) and re.fullmatch(forma, f"repos/yo/x/{via.format(principal)}") for suyos, via in _VIAS
-    )
+    trozos = re.sub(r"\bpulls/\d+", "pulls/7", ruta).split(_SIN_SABER)
+    return any((metodo in suyos.split() or "$" in metodo) and _encaja(trozos, f"repos/yo/x/{via.format(principal)}") for suyos, via in _VIAS)
 
 
 def _repo_de_la_mutacion(texto):

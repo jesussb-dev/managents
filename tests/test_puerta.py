@@ -6,6 +6,7 @@ import os
 import socket
 import subprocess
 import threading
+import time
 import unittest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -316,6 +317,13 @@ class AlFusionar(ConSkills):
             'gh api "repos/yo/demo/issues/$(cat a/n)/comments" -f body=x', 'gh api "repos/yo/demo/issues/$(f $(g a/n))/labels" -f a=b',
             "gh api -X PUT repos/yo/demo/pulls/$(cat a/pr)/update-branch", "gh api -X PUT repos/yo/demo/pulls/`cat a/pr`/update-branch", "gh api repos/$(cat repo)/issues -f title=x", "cat lista | xargs gh api repos/yo/demo/issues -f title=x",
         ), aqui)
+
+    def test_la_api_con_muchas_variables_seguidas_no_tarda(self):
+        """Con una expresión regular, doce eran unos 8 segundos, y cada una más lo multiplicaba."""
+        orden = "gh api -X PUT " + "".join(f"$V{i}" for i in range(12)) + "/zz"
+        antes = time.monotonic()
+        self._pasan([orden], self._otra_carpeta())
+        self.assertLess(time.monotonic() - antes, 3)
 
     def test_la_api_con_la_rama_en_la_que_se_este(self):
         """`gh` pone en `{branch}` y `:branch` la rama de la carpeta (visto en 2.103.3)."""

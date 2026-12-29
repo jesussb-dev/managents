@@ -127,10 +127,11 @@ def orden_de_lanzamiento(
     escribe systemd lo que sale (sus sucesos y sus errores) y cómo acabó (`fin`). Todo el disco es de solo
     lectura menos `escribibles`: los permisos de OpenCode no ven las redirecciones ni lo que hace un guion."""
     variables = [f"--setenv={clave}={entorno[clave]}" for clave in ("PATH", *ENTORNO) if entorno.get(clave)]
-    # `$$` es un `$` para el shell: así la ruta del fichero viaja en una variable, sin comillas que escapar.
-    al_parar = "/bin/sh -c 'echo \"$$SERVICE_RESULT $$EXIT_CODE $$EXIT_STATUS\" > \"$$MANAGENTS_FIN\"'"
+    # Sin ningún `$`: escritos `$$`, systemd 255 los dobla al guardar la unidad, y tras un `daemon-reload` el shell leía su
+    # PID en vez de la variable y no apuntaba nada. El prefijo `:` lo evita ahí, pero en la 249 se pierde la orden entera.
+    al_parar = "/bin/sh -c 'echo `printenv SERVICE_RESULT EXIT_CODE EXIT_STATUS` > \"`printenv MANAGENTS_FIN`\"'"
     # systemd se salta el aislamiento sin avisar si no puede ponerlo: si la carpeta personal sigue siendo
-    # escribible, la unidad no arranca.
+    # escribible, la unidad no arranca. `$$` es un `$` para el shell.
     antes = "/bin/sh -c '! test -w \"$$MANAGENTS_CASA\"'"
     return [
         "systemd-run",

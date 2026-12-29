@@ -148,6 +148,8 @@ y la rama en el mismo sitio que los de Claude Code. Las reglas, el informe y el 
 - «Parar» envía SIGKILL directamente. Con `systemctl stop`, el final no se distinguiría del tope.
   Si a los 5 segundos la unidad sigue activa, es un fallo y se dice.
 - `ExecStopPost` apunta en un fichero cómo acabó, porque la unidad desaparece al terminar.
+  Su orden no lleva ningún `$`: escapados como `$$`, systemd los dobla al guardar la unidad (visto en 255 y 263), y tras un
+  `systemctl --user daemon-reload` el final no se apuntaba. El prefijo `:` no sirve: en la 249 se pierde la orden.
 - Si al arrancar otro proceso tiene bloqueada la base de OpenCode, este muere con «database is locked»: la 1.19.6
   pone `journal_mode` antes que `busy_timeout` y no espera. La unidad lo vuelve a intentar, hasta cinco veces y
   solo si la sesión no había empezado (`CON_REINTENTO`). Se vio una vez al lanzar dos agentes seguidos.

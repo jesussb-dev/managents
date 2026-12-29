@@ -197,7 +197,13 @@ class Lanzar(Base):
     def test_al_pararse_systemd_apunta_como_acabo_en_su_carpeta(self):
         self.lanzar()
         (orden,) = self.lanzadas("systemd-run")
-        self.assertIn("ExecStopPost=/bin/sh -c 'echo \"$$SERVICE_RESULT $$EXIT_CODE $$EXIT_STATUS\" > \"$$MANAGENTS_FIN\"'", orden)
+        (al_parar,) = [o.split("=", 1)[1] for o in orden if o.startswith("ExecStopPost=")]
+        self.assertNotIn("$", al_parar)  # systemd los dobla al guardar la unidad: tras un `daemon-reload` no valdrían
+        fin = self.raiz / "con espacio y $X" / "fin"
+        fin.parent.mkdir()
+        entorno = {"PATH": os.environ["PATH"], "MANAGENTS_FIN": str(fin), "SERVICE_RESULT": "exit-code", "EXIT_CODE": "exited", "EXIT_STATUS": "7"}
+        subprocess.run(shlex.split(al_parar), env=entorno, check=True, timeout=20)
+        self.assertEqual(fin.read_text(encoding="utf-8"), "exit-code exited 7\n")
 
     def test_lleva_el_entorno_que_necesita_opencode_y_nada_mas(self):
         self.lanzar()

@@ -113,7 +113,14 @@ _BUCLES = {"while", "until", "for", "select"}
 _MUEVEN = {"cd", "pushd", "popd"}
 # De las `_PREVIAS`, las que siguen en este mismo shell: con las demás, un `cd` no mueve nada.
 _DE_ESTE_SHELL = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "time", "command", "builtin"}
-_EXPORTAN = {"export", "declare", "typeset", "readonly", "local"}  # las que pueden dejar una variable a lo que se ejecute después
+# Las que pueden dejar una variable a lo que se ejecute después.
+_EXPORTAN = {"export", "declare", "typeset", "readonly", "local"}
+# Si la exportan, según sus opciones: None es que la dejan como estaba. De las demás maneras, no se sabe cómo queda.
+_EXPORTA = {
+    "export": True, "export-n": False, "declare-x": True, "typeset-x": True, "declare+x": False, "typeset+x": False, "declare": None, "typeset": None,
+    "unset": False, "unset-v": False,
+}
+_CAMBIAN_SIN_VERSE = {"eval", "source", ".", "function"}  # con una de estas, no se sabe si una variable sigue como se dejó
 # Con una de estas en la línea, una variable puede cambiar sin que se vea su nombre.
 _CAMBIAN_VALORES = {"eval", "source", ".", "read", "mapfile", "readarray", "declare", "typeset", "local", "readonly", "getopts", "let", "alias", "trap"}
 # `$(…)` o `…`, sin mirar en qué comillas están: solo para lo que `_recorre` no sabe seguir. Una comilla invertida
@@ -131,14 +138,31 @@ _ESCAPE = re.compile(r"\\(?:([0-7]{1,3})|x(?:\{([0-9a-fA-F]*)\}?|([0-9a-fA-F]{1,
 _ENTERA = re.compile(r"[a-z!{}]+(?=[\s;&|()]|$)")
 _SIGUEN = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "time", "fi", "done", "esac"}
 _FIN_DE_CASO = re.compile(r";;&|;;|;&")
-# Opciones de lo que ejecuta otra orden que llevan un valor detrás: las letras, y las largas con la suya.
+# Lo que ejecuta otra orden, con sus opciones que llevan un valor detrás: las letras, y las largas con la suya (la que no
+# tiene, con cualquiera de ellas).
 _DE_QUIEN_EJECUTA = {
     "env": ("uCSa", {"unset": "u", "chdir": "C", "split-string": "S", "argv0": "a", "env0-from": "a"}),
     "sudo": ("CDghpRrTtUu", {
         "close-from": "C", "chdir": "D", "group": "g", "host": "h", "prompt": "p", "chroot": "R", "role": "r", "command-timeout": "T", "type": "t",
         "other-user": "U", "user": "u",
     }),
+    "exec": ("a", {}),
+    "time": ("fo", {"format": "f", "output": "o"}),
+    "timeout": ("ks", {"kill-after": "k", "signal": "s"}),
+    "xargs": ("adEeIiLlnPs", {
+        "arg-file": "a", "delimiter": "d", "max-args": "n", "max-procs": "P", "max-chars": "s", "process-slot-var": "s",
+    }),
+    "nice": ("n", {"adjustment": "n"}),
+    "ionice": ("cnpPu", {"class": "c", "classdata": "n", "pid": "p", "pgid": "P", "uid": "u"}),
+    "chrt": ("TPD", {"sched-runtime": "T", "sched-period": "P", "sched-deadline": "D"}),
+    "taskset": ("", {}),
+    "stdbuf": ("ioe", {"input": "i", "output": "o", "error": "e"}),
+    "setsid": ("", {}),
+    "flock": ("wE", {"timeout": "w", "wait": "w", "conflict-exit-code": "E", "start": "w", "length": "w"}),
 }
+_SOLO_PEGADO = {"xargs": "eil"}  # las letras que pueden ir sin valor: lo que sigue ya no es suyo
+# Lo que va suelto entre las opciones y la orden: la duración, el fichero, los procesadores o la prioridad, que puede faltar.
+_DELANTE = {"timeout": ".*", "flock": ".*", "taskset": ".*", "chrt": r"\d+|\$.*"}
 _CAMBIA_DE_CARPETA = {"env": "C", "sudo": "D"}
 # Opciones de git y de gh que van antes del subcomando y llevan un valor detrás.
 _GLOBALES = {"git": {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--exec-path"}, "gh": {"-R", "--repo"}}
@@ -166,6 +190,7 @@ class Orden:
         self.asignadas = self.en_otra = ()  # ver `_orden`
         self.leida = False  # si le llega a un shell por su entrada: no se sabe a cuál de los de la línea
         self.git_dir = ""  # el `GIT_DIR` que le llega; None si no se sabe
+        self.de_gh = {}  # lo mismo con las variables que dicen a `gh` a qué repo va, si le llega alguna
         self.cadena, self.cierta, self.a_la_vez, self.define, self.de_la_linea = None, True, False, False, False
 
     def situar(self, pieza, de_la_linea):
@@ -828,7 +853,7 @@ def _lee_ordenes(orden):
 
 
 def _opcion(previa, partes):
-    """Quita de `partes` la primera opción de `env` o de `sudo`, con su valor, y los da: ("", …) si no lleva."""
+    """Quita de `partes` la primera opción de lo que ejecuta otra orden, con su valor, y los da: ("", …) si no lleva."""
     opcion = partes.pop(0)
     letras, largas = _DE_QUIEN_EJECUTA.get(previa, ("", {}))
     if opcion.startswith("--"):  # las largas se pueden abreviar
@@ -838,8 +863,8 @@ def _opcion(previa, partes):
     else:  # y las cortas, juntar: `-iC /x`
         donde = next((n for n, letra in enumerate(opcion) if n and letra in letras), 0)
         letra, pegado = opcion[donde] if donde else "", donde + 1 if donde + 1 < len(opcion) else 0
-    if pegado or not letra:
-        return letra, _cola(opcion, pegado)
+    if pegado or not letra or letra in _SOLO_PEGADO.get(previa, ""):
+        return letra, _cola(opcion, pegado or len(opcion))
     return letra, partes.pop(0) if partes else ""
 
 
@@ -858,17 +883,19 @@ def _orden(trozos):
             pendiente = trozo
         else:
             partes.append(trozo)
-    asignaciones, sueltas, ajena, en_otra = [], len(partes), False, []
+    asignaciones, sueltas, ajena, en_otra, limpia = [], len(partes), False, [], False
     while partes:
         if _ASIGNACION.match(partes[0]):
             asignaciones.append(partes.pop(0))
-        elif os.path.basename(partes[0]) in _PREVIAS:
-            previa = os.path.basename(partes.pop(0))
+        elif (previa := os.path.basename(partes[0])) in _PREVIAS or previa in _DE_QUIEN_EJECUTA:
+            partes.pop(0)
             ajena = ajena or previa not in _DE_ESTE_SHELL
+            limpia = limpia or previa == "sudo"
             suya = []
             while partes and partes[0].startswith("-"):
                 letra, valor = _opcion(previa, partes)
-                if letra and letra == _CAMBIA_DE_CARPETA[previa]:
+                limpia = limpia or previa == "env" and letra not in ("C", "S")
+                if letra and letra == _CAMBIA_DE_CARPETA.get(previa):
                     suya = [valor]  # si se repite, vale la última
                 elif letra == "S":  # `env -S 'git push'`: sus palabras son las que siguen
                     try:
@@ -876,11 +903,10 @@ def _orden(trozos):
                     except ValueError:
                         partes[:0] = valor.split()
             en_otra += suya
-        elif os.path.basename(partes[0]) in ("timeout", "xargs", "nice"):
-            partes.pop(0)
-            ajena = True
-            while partes and (partes[0].startswith("-") or re.fullmatch(r"[\d.]+[smhd]?|\{\}", partes[0])):
+            if partes and previa in _DELANTE and re.fullmatch(_DELANTE[previa], partes[0], re.S):
                 partes.pop(0)
+            if previa == "flock" and partes and partes[0] in ("-c", "--command"):  # se la da a un shell
+                partes[:1] = ["sh", "-c"]
         else:
             break
     orden = Orden([_ES_SUSTITUCION.sub("", p) for p in partes], [_ES_SUSTITUCION.sub("", a) for a in asignaciones], salidas)
@@ -889,6 +915,7 @@ def _orden(trozos):
     orden.en_otra = en_otra  # a qué carpetas la lleva, una tras otra, quien la ejecuta: `env -C`
     orden.asigna = asignaciones if len(asignaciones) == sueltas else []  # solas; delante de una orden, valen para ella
     orden.asignadas = asignaciones
+    orden.limpia = limpia  # si quien la ejecuta puede quitarle variables: `env -i`, `sudo`
     return orden
 
 
@@ -1012,8 +1039,8 @@ def con_carpetas(linea, carpeta):
     perdida = bool(mueven) and ("CDPATH" in linea or any(o.define or o.programa == "function" for o in halladas))
     # Si a un shell lo lleva otro a otra carpeta o a otro repo, no se sabe si es él quien lee lo que llega por su entrada.
     lejos = any(_lee_ordenes(orden) and (orden.en_otra or any(a.startswith("GIT_DIR=") for a in orden.asignadas)) for orden in halladas)
-    exportada = any(o.programa in _EXPORTAN and any(re.match(r"GIT_DIR(=|$)", p) for p in o.partes[1:]) for o in halladas)
     valores = _Valores(linea, halladas)
+    git_dir, *de_gh = (_Exportada(nombre, valores.linea, halladas) for nombre in ("GIT_DIR", "GH_REPO", "GH_HOST"))
     estados, vistas = {(): _Estado((_si_existe(carpeta),))}, []
     for orden in halladas:
         desde = _estado_de(orden, estados, vistas)
@@ -1021,7 +1048,8 @@ def con_carpetas(linea, carpeta):
             desde = (None,)
         vistas = _juntas(vistas, desde)
         orden.desde, orden.valores = desde, valores.para(orden)
-        orden.git_dir = _git_dir(orden, exportada)
+        orden.git_dir = git_dir.para(orden)
+        orden.de_gh = {una.nombre: valor for una in de_gh if (valor := una.para(orden)) != ""}
         orden.aqui = desde
         for cruda in orden.en_otra:
             adonde = _lo_que_vale(cruda, orden.valores)
@@ -1038,17 +1066,6 @@ def con_carpetas(linea, carpeta):
                 if not orden.cierta:
                     estado.luego, estado.cadena = _juntas(estado.luego, desde), orden.cadena
                 estado.ahora = nuevas
-
-
-def _git_dir(orden, exportada):
-    """El `GIT_DIR` que le llega a una orden, puesto delante de ella o de un shell en el que va: "" si ninguno, None si no
-    se sabe. Tampoco se sabe si la línea lo exporta, porque valdría desde ahí."""
-    for quien in (orden, *reversed(orden.dentro)):
-        for cruda in reversed(quien.asignadas if isinstance(quien, Orden) else ()):
-            nombre, valor = _asignada(cruda, quien.valores)
-            if nombre == "GIT_DIR":
-                return valor
-    return None if exportada else ""
 
 
 def _juntas(unas, otras):
@@ -1098,6 +1115,80 @@ def _asignada(cruda, valores):
     return hallada[1], _lo_que_vale(palabra, valores)
 
 
+def _nombrada(nombre, linea):
+    """Cuántas veces nombra una línea a una variable, sin contar las que la usan. `printf -vR` la cambia; `gh -R`, no."""
+    return len(re.findall(rf"(?:(?<![\w-])|-\w+?){nombre}\b", linea)) - len(re.findall(rf"\${nombre}\b|\$\{{{nombre}\}}", linea))
+
+
+class _Exportada:
+    """Lo que vale una variable del entorno para cada orden de una línea, si es la línea quien se la pone."""
+
+    def __init__(self, nombre, linea, halladas):
+        self.nombre, self.turno = nombre, {orden: n for n, orden in enumerate(halladas)}
+        self.cambios = [(orden, *cambio) for orden in halladas for cambio in self._cambios(orden)]
+        delante = [orden for orden in halladas if not orden.asigna for cruda in orden.asignadas if self._es(cruda)]
+        # Si está exportada antes de que la línea diga nada: con `set -a`, lo que se ponga puede quedarlo.
+        self.de_antes = None if any(o.programa == "set" and re.search(r" -\w*a|allexport", o.texto) for o in halladas) else False
+        if self.de_antes is False and not any(sale for _, _, sale in self.cambios):
+            self.cambios = []  # sin exportarla, ninguna otra la ve
+        # Si algo más la nombra o puede cambiarla, no se sabe.
+        self.perdida = _nombrada(nombre, linea) != len(self.cambios) + len(delante) or any(o.define or o.programa in _CAMBIAN_SIN_VERSE for o in halladas)
+        self.de_un_shell = any(_lee_ordenes(orden) for orden in delante)
+
+    def _es(self, cruda):
+        return re.match(rf"{self.nombre}(\+?=|$)", cruda)
+
+    def _cambios(self, orden):
+        """Lo que le hace una orden: (lo que le da, o None si nada, y si la exporta, o None si la deja como estaba)."""
+        for cruda in orden.asigna:
+            if self._es(cruda):
+                yield cruda, None
+        if orden.programa not in _EXPORTAN | {"unset"}:
+            return
+        crudas, letras = orden.crudas[1:], ""
+        while crudas and re.match("[-+]", crudas[0]):
+            letras, crudas = letras + crudas[0], crudas[1:]
+        for cruda in filter(self._es, crudas):
+            dada = "" if orden.programa == "unset" else cruda if "=" in cruda else None
+            yield dada, _EXPORTA.get(orden.programa + letras.replace("--", ""), "?")
+
+    def para(self, orden):
+        """Su valor: "" si la línea no le deja ninguno, y None si no se sabe."""
+        valor, sale = self._al_llegar(orden, con_lo_suyo=True)
+        return "" if valor == "" or sale is False else valor if sale else None
+
+    def _al_llegar(self, orden, con_lo_suyo=False):
+        """(valor, si está exportada) en el shell de una orden cuando le toca, de fuera adentro; None es que no se sabe."""
+        dentro, estado, desde = orden.dentro, ("", self.de_antes), 0
+        for n, shell in enumerate(dentro):
+            if isinstance(shell, _Aparte):  # empieza como estuviera quien lo lleva
+                desde = n + 1
+                estado = self._al_llegar(shell.quien) if shell.quien else (None, None) if self.cambios else estado
+        for n in range(desde, len(dentro) + 1):
+            suyos = [cambio for cambio in self.cambios if cambio[0].dentro == dentro[:n]]
+            # Si la cambia algo que no se ve, o se cambió en la vuelta de antes.
+            if any(self.perdida or self.turno[otra] >= self.turno[orden] and set(otra.bucles) & set(orden.rodean) for otra, _, _ in suyos):
+                estado = None, None
+            for otra, cruda, sale in suyos if not self.perdida else ():
+                if self.turno[otra] < self.turno[orden]:
+                    estado = self._tras(estado, otra, cruda, sale, orden)
+            quien = dentro[n] if n < len(dentro) else orden if con_lo_suyo else None
+            if isinstance(quien, Orden):
+                if quien.limpia and estado[0] != "" or quien.leida and self.de_un_shell:
+                    estado = None, None
+                for cruda in quien.asignadas:
+                    if self._es(cruda):
+                        estado = _asignada(cruda, quien.valores)[1], True
+        return estado
+
+    def _tras(self, estado, otra, cruda, sale, orden):
+        """Cómo queda tras un cambio, visto desde una orden que va después."""
+        if sale == "?" or otra.a_la_vez or not (otra.cierta or otra.cadena in orden.rodean):
+            return None, None
+        valor = estado[0] if cruda is None else cruda and _asignada(cruda, otra.valores)[1]
+        return valor, estado[1] if sale is None else sale
+
+
 class _Valores:
     """Las variables que se sabe lo que valen: las que se ponen una sola vez en la línea, a la vista, y nada más las nombra."""
 
@@ -1122,9 +1213,7 @@ class _Valores:
             return
         for cruda in orden.asigna:
             nombre, valor = _asignada(cruda, self.para(orden))
-            nombrada = len(re.findall(rf"(?:(?<![\w-])|-\w+?){nombre}\b", self.linea))  # `printf -vR` la cambia; `gh -R`, no
-            usada = len(re.findall(rf"\${nombre}\b|\$\{{{nombre}\}}", self.linea))
-            if valor and nombrada - usada == 1 and not re.search(r"[\s*?\[]", valor):  # sin comillas, se partiría
+            if valor and _nombrada(nombre, self.linea) == 1 and not re.search(r"[\s*?\[]", valor):  # sin comillas, se partiría
                 self.puestos[nombre] = valor, None if orden.cierta else orden.cadena
 
 
@@ -2066,8 +2155,9 @@ class Guardian:
     # ------------------------------------------------------------ la puerta local de fusión
 
     def _mirar_gh(self, orden, posibles):
-        escrita = [*orden.globales, *orden.partes[1:]], dict(a.split("=", 1) for a in orden.asignaciones if "=" in a)
-        sabida = [s or p + _SIN_SABER for p, s in zip(escrita[0], orden.sabidas())], {
+        exportadas = {nombre: valor for nombre, valor in orden.de_gh.items() if valor}
+        escrita = [*orden.globales, *orden.partes[1:]], exportadas | dict(a.split("=", 1) for a in orden.asignaciones if "=" in a)
+        sabida = [s or p + _SIN_SABER for p, s in zip(escrita[0], orden.sabidas())], {n: v or _SIN_SABER for n, v in orden.de_gh.items()} | {
             nombre: valor or _SIN_SABER for nombre, valor in (_asignada(a, orden.valores) for a in orden.asignadas) if nombre
         }
         motivo = None

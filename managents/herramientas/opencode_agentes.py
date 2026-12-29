@@ -292,12 +292,16 @@ class AgentesDeOpenCode:
         return apunte
 
     def _como_acabo(self, identificador):
-        """(resultado de systemd, cuándo acabó en segundos), o (None, None) si no consta."""
+        """(resultado de systemd, cuándo acabó en segundos), o (None, None) si no consta. De un `fin` vacío o que no es texto
+        solo consta cuándo: se escribe una vez, al pararse la unidad."""
         fin = self._suya(identificador) / "fin"
         try:
-            texto, cuando = fin.read_text(encoding="utf-8"), fin.stat().st_mtime
+            cuando = fin.stat().st_mtime
+            texto = fin.read_text(encoding="utf-8")
         except OSError:
             return None, None
+        except ValueError:
+            return None, cuando
         return (texto.split() or [None])[0], cuando
 
     def como_se_paro(self, identificador):
@@ -451,7 +455,7 @@ class AgentesDeOpenCode:
                 estado = "trabajando"
             elif resultado == "success":
                 estado = "terminado"
-            else:  # el tope, «Parar», un fallo, o una unidad que desapareció sin decir cómo
+            else:  # el tope, «Parar», un fallo, o una unidad que ya no está y de la que no consta cómo acabó
                 estado = "parado"
             sesion = self._sesion_de(apunte)
             lista.append({

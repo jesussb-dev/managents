@@ -1182,10 +1182,14 @@ def cuando_de(nombre):
 
 
 def lista(notas):
-    """Los informes de `Informes/` del proyecto, el más reciente primero."""
+    """Los informes de `Informes/` del proyecto, el más reciente primero. El que no se puede leer sale con el motivo en
+    `ilegible` y lo que se sabe por su nombre."""
     hallados = []
     for ruta in _informes(notas):
-        cabecera = boveda.leer_cabecera(boveda.leer(ruta))[0]
+        try:
+            cabecera, ilegible = boveda.leer_cabecera(boveda.leer(ruta))[0], None
+        except boveda.NotaIlegible as error:
+            cabecera, ilegible = {}, str(error)
         hallados.append(
             {
                 "fichero": ruta.name,
@@ -1193,7 +1197,8 @@ def lista(notas):
                 "estado": cabecera.get("estado"),
                 "cuando": cuando_de(ruta.name),
                 "conservado": cabecera.get("conservado") or None,
-                "registro": del_registro(ruta).is_file(),
+                "registro": os.path.isfile(del_registro(ruta)),  # `Path.is_file` falla sin permiso en la carpeta hasta Python 3.13
+                "ilegible": ilegible,
             }
         )
     return sorted(hallados, key=lambda hallado: (hallado["cuando"] or "", hallado["fichero"]), reverse=True)
@@ -1204,11 +1209,11 @@ def _nombre_valido(nombre):
 
 
 def leer_guardado(notas, nombre):
-    """El texto de un informe guardado, o None si ese nombre no es el de uno."""
+    """El texto de un informe guardado, o None si ese nombre no es el de uno. Si está y no se puede leer, `NotaIlegible`."""
     if not (notas and _nombre_valido(nombre)):
         return None
     ruta = Path(notas) / CARPETA / nombre
-    return boveda.leer(ruta) if ruta.is_file() else None
+    return boveda.leer(ruta) or ("" if ruta.is_file() else None)
 
 
 def leer_registro(notas, nombre):

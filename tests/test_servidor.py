@@ -4170,6 +4170,28 @@ class NotasQueNoSeLeen(ConServidor):
         self.assertEqual(estado, 500)
         self.assertIn(ruta, datos["error"])  # el motivo, y no «Error interno»
 
+    def test_un_informe_guardado_que_no_se_puede_leer_no_esconde_los_demas(self):
+        carpeta = self.notas / "Informes"
+        carpeta.mkdir()
+        (carpeta / "2026-12-20-0905-auto-x.md").write_text("---\ntarea: X\n---\n", encoding="utf-8")
+        nombres = [f"2026-12-2{dia}-0905-auto-roto.md" for dia in (2, 1)]
+        for nombre in nombres:
+            (carpeta / nombre).touch()
+        primera, segunda = (self.romper(f"Informes/{nombre}") for nombre in nombres)
+        datos = self.detalle()
+        self.assertEqual([uno["fichero"] for uno in datos["informes"]], [*nombres, "2026-12-20-0905-auto-x.md"])
+        self.assertIn(primera, datos["informes"][0]["ilegible"])
+        self.assertIn(segunda, datos["informes"][1]["ilegible"])
+        self.assertIsNone(datos["informes"][2]["ilegible"])
+        (aviso,) = datos["aviso_sesiones"]  # uno solo por muchos que sean
+        self.assertIn("2 de los informes guardados", aviso)
+        estado, abierto = self.pedir("GET", f"/api/informe?nombre=Demo&fichero={nombres[0]}")
+        self.assertEqual(estado, 500)
+        self.assertIn(primera, abierto["error"])
+        Path(segunda).rmdir()
+        (aviso,) = self.detalle()["aviso_sesiones"]
+        self.assertEqual(aviso, datos["informes"][0]["ilegible"])  # si es uno, cuál y por qué
+
 
 if __name__ == "__main__":
     unittest.main()

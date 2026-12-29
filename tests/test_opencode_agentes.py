@@ -46,6 +46,7 @@ ESTROPICIOS = {
     "de otro agente": (lambda ruta: ruta.write_text(ruta.read_text().replace("0a1b2c3d", "ffffffff")), "no son los suyos"),
     "sin proyecto": (lambda ruta: ruta.write_text('{"id": "0a1b2c3d"}'), "no son los suyos"),
 }
+FIN_ROTO = "success exited 0\n".encode("utf-16")  # un `fin` que no es lo que escribe systemd, ni UTF-8
 NO_ES_ROOT = unittest.skipIf(os.geteuid() == 0, "root lee también lo que no tiene permiso")
 
 
@@ -119,7 +120,7 @@ class Base(unittest.TestCase):
 
     def acabo(self, identificador, texto, cuando=DESDE + 600):
         fin = self.carpeta / identificador / "fin"
-        fin.write_text(texto, encoding="utf-8")
+        fin.write_bytes(texto if isinstance(texto, bytes) else texto.encode())
         os.utime(fin, (cuando, cuando))
 
     def activos(self, *estados):
@@ -430,6 +431,16 @@ class Lista(Base):
         (orden,) = self.lanzadas("systemctl", "--user", "is-active")
         self.assertEqual(orden[3:], [f"managents-opencode-aaaa000{n}" for n in (1, 2, 3, 4)])
 
+    def test_si_no_se_entiende_como_acabo_uno_salen_todos_y_no_se_da_por_terminado(self):
+        self.apuntado("aaaa0001")
+        self.apuntado("aaaa0002")
+        self.acabo("aaaa0001", FIN_ROTO)
+        self.acabo("aaaa0002", "success exited 0\n")
+        self.activos("inactive", "inactive")
+        estados = {agente["id"]: agente["estado"] for agente in self.agentes.listar(self.proyecto)}
+        self.assertEqual(estados, {"aaaa0001": "parado", "aaaa0002": "terminado"})
+        self.assertEqual(self.agentes.como_se_paro("aaaa0001"), (None, None))
+
     def test_lo_que_el_panel_pinta_de_cada_uno(self):
         self.apuntado()
         crear_base(self.datos_opencode, [{"id": SES, "directory": str(self.worktree)}], esquema=ESQUEMA_1_19_6 + PARTES)
@@ -592,6 +603,7 @@ class Ilegible(Base):
         for unidad, fin, estado in (
             ("active", None, "trabajando"), ("inactive", None, "desconocido"),
             ("inactive", "success exited 0", "terminado"), ("inactive", "signal killed KILL", "parado"),
+            ("inactive", FIN_ROTO, "desconocido"),
         ):
             with self.subTest(unidad=unidad, fin=fin):
                 self.activos(unidad)
@@ -733,6 +745,11 @@ class LoQueHizo(Base):
         self.assertEqual([(e.orden, e.resultado) for e in t.ordenes], [("python3 -m unittest", informe.BIEN), ("git push", informe.ERROR)])
         self.assertEqual((t.base, t.rama, t.worktree, t.rama_original), (BASE, RAMA, str(self.worktree), "main"))
         self.assertEqual((t.duracion, t.coste, t.turno_acabado), (7.0, 0.1, True))
+
+    def test_lo_que_duro_se_sabe_aunque_no_se_entienda_como_acabo(self):
+        self.apuntado()
+        self.acabo("0a1b2c3d", FIN_ROTO, cuando=DESDE + 7)
+        self.assertEqual(self.agentes.transcripcion(SES).duracion, 7.0)
 
     def test_sin_lo_apuntado_queda_lo_de_la_base(self):
         t = self.agentes.transcripcion(SES)
@@ -1060,6 +1077,17 @@ class ElPanel(ConServidor):
                 os.utime(fin, (DESDE + minutos * 60,) * 2)
                 informe.anotar_parada(self.configuracion.datos, "0a1b2c3d", parado)
                 self.assertIn(dice, self.pedir("GET", "/api/informe?nombre=Demo&id=0a1b2c3d")[1]["informe"])
+
+    def test_si_no_se_entiende_como_acabo_hay_lista_e_informe_y_cuenta_lo_que_consta(self):
+        self.de_opencode()
+        ms = int(DESDE * 1000)
+        poner_partes(self.datos_opencode, [("m1", "assistant", ms, ms + 1000, {"type": "text", "text": "Voy."})])
+        fin = self.carpeta / "0a1b2c3d" / "fin"
+        fin.write_bytes(FIN_ROTO)
+        os.utime(fin, (DESDE + 600,) * 2)
+        informe.anotar_parada(self.configuracion.datos, "0a1b2c3d", "2026-12-21T17:30:00+01:00")
+        self.assertEqual(self.suyo()["estado"], "parado")
+        self.assertIn("la pararon desde el panel", self.pedir("GET", "/api/informe?nombre=Demo&id=0a1b2c3d")[1]["informe"])
 
     def test_su_registro_y_su_informe_salen_de_su_base(self):
         self.de_opencode()

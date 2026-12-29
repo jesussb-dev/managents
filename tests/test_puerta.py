@@ -133,6 +133,35 @@ class AlFusionar(ConSkills):
         self.assertEqual(self.bash(f"cd {otro} && gh pr merge 7"), (None, ""))
         self.assertIn("yo/demo", self.bash(f"cd {self.repo} && gh pr merge 7", cwd=str(otro))[1])
 
+    def test_sin_saber_en_que_carpeta_o_a_que_repo_va_no_pasa(self):
+        libre = self.raiz / "libre"
+        libre.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=libre, check=True)
+        merge = f"gh pr merge 7 --match-head-commit {SHA}"
+        self.contesta([comprobacion("FAILURE")])
+        for orden, dicho in (
+            (f"cd $N && {merge}", "No se sabe en qué carpeta"), (f'cd "$(git rev-parse --show-toplevel)"; {merge}', "No se sabe en qué carpeta"), (f"cd nada; {merge}", "No se sabe en qué carpeta"),
+            ("cd $N; gh api -X PUT repos/{owner}/{repo}/pulls/7/merge", "No se sabe en qué carpeta"), ("cd $N; gh api graphql -f query='mutation { mergePullRequest }'", "No se sabe en qué carpeta"),
+            (f"gh -R $R pr merge 7 --match-head-commit {SHA}", "No se sabe a qué repo"), (f"{merge} --repo=yo/$R", "No se sabe a qué repo"), (f'GH_REPO="$R" {merge}', "No se sabe a qué repo"),
+            ("gh api -X PUT repos/$R/pulls/7/merge", "No se sabe a qué repo"), ("gh api -X PUT repos/yo/de$R/pulls/7/merge", "No se sabe a qué repo"),
+            ("cd $N; gh pr merge -R yo/demo", "No se sabe en qué carpeta"), ("gh api --hostname $H -X PUT repos/yo/demo/pulls/7/merge", "No se sabe a qué repo"),
+            (f"S={self.repo}; cd $S; {merge}", "Puerta de fusión de yo/demo"), (f"R=yo/demo; {merge} -R $R", "Puerta de fusión de yo/demo"), (f"cd $N; {merge} -R yo/demo", "Puerta de fusión de yo/demo"),
+            ("R=yo/demo; gh api -X PUT repos/$R/pulls/7/merge", "Puerta de fusión de yo/demo"), (f"cd {self.repo}; R=yo/otro; {merge} -R $R", "Puerta de fusión de yo/demo"),
+            (f"cd {self.repo} && false && cd {libre}; {merge}", "Puerta de fusión de yo/demo"),
+        ):
+            with self.subTest(orden):
+                decision, motivo = self.bash(orden, cwd=str(libre))
+                self.assertEqual(decision, "deny")
+                self.assertTrue(motivo.startswith(dicho), motivo)
+        for orden in (
+            "cd $N; gh pr view 7", "cd $N; gh api repos/{owner}/{repo}/issues", "gh api repos/$R/issues", "gh -R $R pr view 7", f"S={libre}; cd $S; {merge}", f"R=yo/otro; {merge} -R $R",
+            f"cd $N; {merge} -R yo/otro",
+        ):
+            with self.subTest(orden):
+                self.assertEqual(self.bash(orden, cwd=str(libre)), (None, ""))
+        self.puerta.fichero.unlink()  # sin ninguna puerta en el equipo, da igual a qué repo vaya
+        self.assertEqual(self.bash(f"{merge} -R $R", cwd=str(libre)), (None, ""))
+
     def test_la_de_un_enterprise_es_la_suya(self):
         """Con otra igual en github.com: cada orden, con la de su servidor."""
         self.contesta([])

@@ -94,6 +94,16 @@ Un guion nuevo, aparte de `gancho.py`, que es solo de apuntar y sale siempre con
   añadir una regla; al agente autónomo, eso también se le rechaza. La pregunta, sin comprobar en vivo.
 - **Un control cuenta aunque no se nombre.** La ruta se mira desde la carpeta a la que haya ido la orden (`cd .claude && …`), con
   sus comodines, y también si se toca entera una carpeta que lo lleva dentro (`rm -rf .claude`, `mv`, `cp -r`, `find … -delete`).
+- **En qué carpeta va cada orden.** Hay reglas que dependen de ella: a qué rama se sube, qué worktree se quita, qué puerta tiene
+  el repo. Se siguen los `cd` de la línea y `git -C` (`con_carpetas`) con dos normas. **Una que no se sabe cuál es no se da por
+  buena:** se rechaza lo que dependa de ella, diciendo que se repita con la ruta entera, y lo demás pasa. **Si puede ser más de
+  una, se mira en todas:** un `cd` detrás de `&&`, con `&` o dentro de un `if` puede no hacerse, y deja también la de antes.
+  - **Se sabe** si la carpeta ya existe y está escrita, con `~`, con `$HOME` o con una variable que la propia línea pone una sola
+    vez, a la vista (`S=/ruta; cd $S/wt`), y que nada más nombra. Entre comillas simples o escapado, `$S` es texto.
+  - **No se sabe** con una variable del entorno, `$(…)`, un comodín, `cd -`, `popd`, una carpeta que se crea en la misma línea, ni
+    con un `cd` dentro de un bucle o en una línea que define una función.
+  - Con `gh -R $R`, lo mismo si hay alguna puerta puesta en el equipo. Y se rechaza escribir o quitar, en una carpeta que no se
+    sabe, algo que sería un control si fuera la suya.
 - **Excepciones.** Las da la persona desde su terminal con `managents reglas permitir <regla>`, para una sola
   vez. Es la misma orden para B y para D, y B se la prohíbe al agente.
 - **Dónde.** En `.claude/settings.local.json` del proyecto, conservando lo que haya, y anotado en
@@ -234,10 +244,12 @@ terminal, donde B se los rechaza al agente. La ventana da las órdenes de desact
 - Por lo mismo, no se puede asegurar que «Aprobar y fusionar» lo haya pulsado la persona: un agente que consiguiera la
   llave del panel podría pedirlo. Las pruebas se le exigirían igual.
 - Un patrón ve la forma que busca, no la intención: el mismo error escrito de otro modo pasa.
-- El guardián mira cada línea de terminal por separado y no sigue valores: no ve lo que un shell ejecuta desde una
-  variable (`x='…'; bash -c "$x"`) ni desde un fichero (`echo '…' > f; bash f`). Es a propósito: en 12 415 órdenes
-  reales salieron 37 así y ninguna escondía una orden vigilada, y un guion creado con otra herramienta se escaparía
-  igual. Lo que mueve una rama lo sigue mirando D.
+- El guardián mira cada línea de terminal por separado y solo sigue los valores que dicen en qué carpeta o en qué repo
+  actúa una orden: no ve lo que un shell ejecuta desde una variable (`x='…'; bash -c "$x"`) ni desde un fichero
+  (`echo '…' > f; bash f`). Es a propósito: en 12 415 órdenes reales salieron 37 así y ninguna escondía una orden
+  vigilada, y un guion creado con otra herramienta se escaparía igual. Lo que mueve una rama lo sigue mirando D.
+- De la carpeta, no ve lo que cambia un fichero que se carga (`. entorno.sh` con un `cd` dentro) ni `git --git-dir`; y
+  `gh pr merge $URL`, con una variable que no se sabe, se mira como si fuera de la carpeta.
 - Tampoco ve dos formas raras con `$(…)`: un documento abierto dentro, con el cuerpo después de cerrarlo y otro
   documento detrás; y un shell de dentro, en otra línea, que lee el documento de la orden de fuera.
 - Una sesión abierta a mano dentro de un worktree puede no llevar A y B; D sí está.

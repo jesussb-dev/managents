@@ -1062,10 +1062,25 @@ class Panel:
     def _reconocer(self, proyecto, agente):
         """Si lo lanzó ManAgents, para qué tarea y en qué rama, de lo que apuntó al lanzarlo: el nombre de su sesión, del que
         se deducía, lleva la tarea recortada y se puede cambiar desde dentro (`/rename`)."""
-        apunte, _ = informe.lo_apuntado(self.configuracion.datos, agente["id"])
+        apunte, fallo = informe.lo_apuntado(self.configuracion.datos, agente["id"])
+        if not fallo and "proyecto" not in apunte and agente["rama"]:
+            apunte = self._recuperar_apunte(proyecto, agente) or apunte
         if apunte.get("tarea") and apunte.get("proyecto") == proyecto.nombre:
             rama = informe.rama_apuntada(apunte) or agente["rama"] or agentes.rama_de_antes(apunte["tarea"])
             agente.update(auto=True, tarea=apunte["tarea"], rama=rama)
+
+    def _recuperar_apunte(self, proyecto, agente):
+        """El de un agente que se lanzó sin que llegara a escribirse con su identificador (ManAgents se cerró entre medias, o
+        falló la escritura): lo que se apuntó antes de lanzar en su rama. Vacío si no hay nada."""
+        datos = self.configuracion.datos
+        apunte = informe.lanzamiento_a_medias(datos, proyecto.nombre, agente["rama"])
+        if apunte:
+            try:
+                informe.apuntar(datos, agente["id"], apunte)
+                informe.olvidar_lanzamiento(datos, proyecto.nombre, agente["rama"])
+            except OSError:  # se vuelve a intentar en la siguiente consulta, y en esta ya se sabe
+                pass
+        return apunte
 
     @staticmethod
     def _tareas_de(agente, tareas):
@@ -1158,6 +1173,23 @@ class Panel:
         if tarea.hecha or not tarea.auto:
             raise Fallo(409, t("El agente solo toma tareas abiertas marcadas con #auto."))
         rama = agentes.rama_de_tarea(tarea.primera)
+        apunte = {}
+
+        def apuntar(lo_suyo):
+            """Antes de lanzarlo: si después falla algo, `_recuperar_apunte` sabe de quién es el que quedó en marcha."""
+            nuevo = {
+                "proyecto": proyecto.nombre,
+                "herramienta": herramienta.nombre,
+                "tarea": agentes.titulo(tarea.primera),
+                "lanzado": datetime.now().astimezone().isoformat(timespec="seconds"),
+                **lo_suyo,
+            }
+            try:
+                informe.apuntar_lanzamiento(self.configuracion.datos, nuevo)
+            except OSError as error:
+                raise FalloDeHerramienta(t("no se pudo apuntar qué tarea lleva. {error}", error=error)) from error
+            apunte.update(nuevo)
+
         suyo = (proyecto.nombre, rama)
         with self._lanzamiento:
             if suyo in self._lanzando:
@@ -1171,29 +1203,33 @@ class Panel:
                     raise Fallo(409, t(
                         "Hay un agente en la rama `{rama}` que puede ser el de esta tarea o el de otra que empieza igual. Revísalo y "
                         "bórralo antes de lanzar otro.", rama=agente["rama"]))
-            lanzado = herramienta.lanzar_agente(proyecto, self.configuracion, tarea, modelo=modelo)
+            try:
+                lanzado = herramienta.lanzar_agente(proyecto, self.configuracion, tarea, modelo=modelo, apuntar=apuntar)
+            except Exception as fallo:
+                if apunte and not isinstance(fallo, agentes.SinRespuesta):  # si se cortó, puede salir en la lista más tarde
+                    self._deshacer_lanzamiento(proyecto, rama, tareas)
+                raise
         except FalloDeHerramienta as fallo:
             raise Fallo(500, t("No se pudo lanzar el agente: {fallo}", fallo=fallo)) from fallo
         finally:
             with self._lanzamiento:
                 self._lanzando.discard(suyo)
         self.vigia_de_agentes.seguir(proyecto.nombre, lanzado["id"])
-        # Qué ficheros son de este lanzamiento: con eso se encuentra después su informe.
-        informe.apuntar(
-            self.configuracion.datos,
-            lanzado["id"],
-            {
-                "proyecto": proyecto.nombre,
-                "herramienta": herramienta.nombre,
-                "tarea": agentes.titulo(tarea.primera),
-                "lanzado": datetime.now().astimezone().isoformat(timespec="seconds"),
-                "tope": lanzado["tope"],
-                "modelo": lanzado.get("modelo"),
-                "afirmaciones": lanzado.get("afirmaciones"),
-                "informe": lanzado.get("informe"),
-            },
-        )
+        try:  # qué ficheros son de este lanzamiento: con eso se encuentra después su informe
+            informe.apuntar(self.configuracion.datos, lanzado["id"], apunte)
+            informe.olvidar_lanzamiento(self.configuracion.datos, proyecto.nombre, rama)
+        except OSError as error:  # ya está en marcha, y queda lo que se apuntó antes: `_recuperar_apunte`
+            print(t("managents: se lanzó el agente {id}, pero aún no se pudo completar su apunte: {error}", id=lanzado["id"], error=error), file=sys.stderr)
         return {**lanzado, "agentes": self._como_quedan(proyecto)}
+
+    def _deshacer_lanzamiento(self, proyecto, rama, tareas):
+        """Quita lo apuntado antes de un lanzamiento que falló, salvo que haya quedado un agente (sin tope se para, pero sigue en
+        la lista, y puede no dejarse parar) o que no se pueda saber: entonces es suyo."""
+        try:
+            if not any(rama in self._tareas_de(agente, tareas) for agente in self._agentes(proyecto)):
+                informe.olvidar_lanzamiento(self.configuracion.datos, proyecto.nombre, rama)
+        except (Fallo, OSError):
+            pass
 
     def _como_quedan(self, proyecto):
         """La lista de `agentes` después de hacer algo con uno. None si ahora no se puede leer: lo pedido ya está
@@ -1490,7 +1526,7 @@ class Panel:
             try:
                 if not trabajando:
                     self._apuntar_en_bitacora(proyecto, agente, fin, hechos_de_git)
-            except boveda.NotaIlegible as error:
+            except OSError as error:  # tampoco si no se deja escribir: el informe sale igual
                 if not falta:
                     sin_entrada = t("Su entrada en la bitácora no se pudo apuntar. {error}", error=error)
                     falta, problema = informe.SIN_LEER, f"{problema} {sin_entrada}" if problema else sin_entrada
@@ -1533,7 +1569,8 @@ class Panel:
     def _apuntar_en_bitacora(self, proyecto, agente, fin, rama):
         """Escribe, una sola vez, la entrada de un agente que ya no trabaja, con lo que dejó para ella. La escribe
         ManAgents y no el agente: varios a la vez leían el fichero y lo reescribían entero, y se perdían entradas.
-        Si no se puede leer lo que dejó o si ya está puesta, `NotaIlegible`: no se sabe si toca escribirla."""
+        Si no se puede leer lo que dejó o si ya está puesta, `NotaIlegible`: no se sabe si toca escribirla. Si lo que no se puede
+        es escribirla, otro `OSError`."""
         datos = self.configuracion.datos
         with self._bitacora:
             apunte = informe.leer_apunte(datos, agente["id"]) or {}

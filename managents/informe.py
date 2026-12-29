@@ -843,7 +843,24 @@ def _de_la_rama(datos):
     return lineas
 
 
-def _de_las_reglas(datos):
+def _de_la_bitacora(datos):
+    """(lo que dice el informe de su entrada en la bitácora, si es que no se pudo leer)."""
+    escritos = datos.transcripcion.escritos if datos.transcripcion else []
+    tocada = any(os.path.normpath(datos.bitacora) == ruta for ruta in escritos)
+    if not datos.guardado:  # un agente de antes del informe: solo se sabe lo que apuntó la herramienta
+        return t("  - Bitácora: la escribió.") if tocada else t("  - Bitácora: no consta que la escribiera."), False
+    try:
+        texto = boveda.leer(datos.bitacora)
+    except boveda.NotaIlegible as error:
+        return t("  - Bitácora: no se sabe si tiene una entrada que apunte a este informe. {error}", error=error), True
+    if datos.guardado in texto:
+        return t("  - Bitácora: tiene una entrada que apunta a este informe."), False
+    if tocada:
+        return t("  - Bitácora: ninguna entrada apunta a este informe, aunque la escribió."), False
+    return t("  - Bitácora: ninguna entrada apunta a este informe."), False
+
+
+def _de_las_reglas(datos, bitacora):
     lineas = [t("- **Reglas:**")]
     if datos.worktree:
         fuera = fuera_de_sitio(datos.transcripcion, datos.worktree, datos.boveda, [datos.ruta_de_afirmaciones])
@@ -863,18 +880,7 @@ def _de_las_reglas(datos):
         + ("" if firmas else " " + (t("no se pudieron mirar.") if firmas is None else t("ninguna.")))
     )
     lineas += [f"    - {_codigo(hash_[:8])}: {_codigo(_una_linea(linea, 200))}" for hash_, linea in firmas or []]
-    escritos = datos.transcripcion.escritos if datos.transcripcion else []
-    tocada = any(os.path.normpath(datos.bitacora) == ruta for ruta in escritos)
-    if not datos.guardado:  # un agente de antes del informe: solo se sabe lo que apuntó la herramienta
-        lineas.append(t("  - Bitácora: la escribió.") if tocada else t("  - Bitácora: no consta que la escribiera."))
-    elif datos.guardado in boveda.leer(datos.bitacora):
-        lineas.append(t("  - Bitácora: tiene una entrada que apunta a este informe."))
-    else:
-        lineas.append(
-            t("  - Bitácora: ninguna entrada apunta a este informe, aunque la escribió.")
-            if tocada
-            else t("  - Bitácora: ninguna entrada apunta a este informe.")
-        )
+    lineas.append(bitacora)
     tarea = datos.tarea_ahora
     if tarea is None:
         lineas.append(t("  - Tarea: ya no está en Tareas.md."))
@@ -953,8 +959,9 @@ def componer(datos):
         "base": datos.rama.base or "",
         "punta": datos.rama.punta or "",
     }
-    if datos.falta:  # con esto se sabe que hay que rehacerlo (`por_rehacer`)
-        cabecera["falta"] = datos.falta
+    bitacora, sin_leer = _de_la_bitacora(datos)
+    if datos.falta or sin_leer:  # con esto se sabe que hay que rehacerlo (`por_rehacer`)
+        cabecera["falta"] = SIN_LEER if sin_leer else datos.falta
     lineas = ["---", *(f"{clave}: {' '.join(str(valor).split())}" for clave, valor in cabecera.items()), "---", ""]
     lineas += [
         t("# Informe del agente · {tarea}", tarea=datos.tarea),
@@ -968,7 +975,7 @@ def componer(datos):
         t("- **Cómo acabó:** {frase}", frase=como_acabo(datos.estado, datos.transcripcion, datos.tope, datos.a_mano)),
         *_de_la_sesion(datos),
         *_de_la_rama(datos),
-        *_de_las_reglas(datos),
+        *_de_las_reglas(datos, bitacora),
         "",
         t("## Dice el agente"),
         "",
@@ -1245,6 +1252,31 @@ def apuntar(datos, identificador, apunte):
     """Añade eso a su apunte. Lo demás se queda: los que escriben (el lanzamiento, la parada, la entrada) no van en orden, que
     a un agente se le puede parar antes de que se apunte su lanzamiento, y desde otro ManAgents."""
     boveda.cambiar_json(_apunte(datos, identificador), lambda hay: {**hay, **apunte})
+
+
+def _lanzamiento(datos, proyecto, rama):
+    return Path(datos) / "agentes" / f"{proyecto}-{rama.removeprefix('worktree-')}.lanzando.json"
+
+
+def apuntar_lanzamiento(datos, apunte):
+    """El apunte de un agente que se va a lanzar, cuando aún no se sabe su identificador: por su proyecto y su rama. Uno que
+    quedara de otro lanzamiento de la misma tarea se cambia por este."""
+    ruta = _lanzamiento(datos, apunte["proyecto"], rama_apuntada(apunte))
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    boveda._escribir(ruta, json.dumps(apunte, ensure_ascii=False, indent=1) + "\n")
+
+
+def lanzamiento_a_medias(datos, proyecto, rama):
+    """Lo que se apuntó antes de lanzar en esa rama y no llegó a pasar al apunte de su agente; vacío si no hay nada que valga."""
+    try:
+        apunte = boveda.leer_json(_lanzamiento(datos, proyecto, rama))
+    except (OSError, ValueError):
+        return {}
+    return apunte if (apunte.get("proyecto"), rama_apuntada(apunte)) == (proyecto, rama) else {}
+
+
+def olvidar_lanzamiento(datos, proyecto, rama):
+    _lanzamiento(datos, proyecto, rama).unlink(missing_ok=True)
 
 
 def anotar_entrada(datos, identificador):

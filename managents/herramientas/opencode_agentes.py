@@ -308,7 +308,7 @@ class AgentesDeOpenCode:
 
     # ---------- Lo que pide el panel ----------
 
-    def lanzar(self, proyecto, configuracion, tarea, modelo):
+    def lanzar(self, proyecto, configuracion, tarea, modelo, apuntar=lambda lo_suyo: None):
         if tarea.hecha or not tarea.auto:
             raise Fallo(t("El agente solo toma tareas abiertas marcadas con #auto."))
         if not modelo:
@@ -377,19 +377,17 @@ class AgentesDeOpenCode:
                 ),
                 afirmaciones,
             )
+            lo_suyo = {
+                "tope": configuracion.tope_agente, "modelo": modelo, "afirmaciones": str(afirmaciones), "informe": str(guardado),
+            }
+            apuntar(lo_suyo)
             resultado = self._correr(orden, directorio=str(worktree), espera=ESPERA_DE_LANZAMIENTO)
             if resultado.codigo != 0:
                 raise Fallo(t("No se pudo arrancar su unidad de systemd: {motivo}", motivo=servicios.motivo(resultado)))
         except BaseException:
             self._deshacer(proyecto, identificador, suya, worktree, rama)
             raise
-        return {
-            "id": identificador,
-            "tope": configuracion.tope_agente,
-            "modelo": modelo,
-            "afirmaciones": str(afirmaciones),
-            "informe": str(guardado),
-        }
+        return {"id": identificador, **lo_suyo}
 
     def listar(self, proyecto):
         """Los agentes de OpenCode del proyecto, también los que ya acabaron; el más reciente, primero."""

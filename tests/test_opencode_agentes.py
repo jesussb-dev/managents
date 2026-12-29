@@ -732,6 +732,26 @@ class ElPanel(ConServidor):
         self.assertEqual((apunte["herramienta"], apunte["modelo"], apunte["tarea"]), ("opencode", MODELO, "Tercera, para el agente"))
         self.assertEqual([a["herramienta"] for a in datos["agentes"]], ["opencode", "claude-code"])
 
+    def test_si_managents_se_cae_con_el_de_opencode_ya_en_marcha_se_sabe_que_tarea_lleva(self):
+        class SeCae(BaseException):
+            pass
+
+        self.maquina.responder(["systemctl", "--user", "is-active"], servicios.Resultado(0, "active\n", ""))
+        with mock.patch.object(informe, "apuntar", side_effect=SeCae), self.assertRaises(SeCae):
+            self.panel.lanzar_agente("Demo", self.linea, self.AUTO, herramienta="opencode")
+        self.assertIsNone(informe.leer_apunte(self.configuracion.datos, "0a1b2c3d"))
+        self.pedir("GET", "/api/agentes?nombre=Demo")
+        apunte = informe.leer_apunte(self.configuracion.datos, "0a1b2c3d")
+        self.assertEqual((apunte["herramienta"], apunte["tarea"]), ("opencode", "Tercera, para el agente"))
+        self.assertIn(self.WORKTREE, apunte["afirmaciones"])
+
+    def test_si_no_se_puede_apuntar_el_de_opencode_no_se_lanza_y_no_deja_nada(self):
+        with mock.patch.object(informe, "apuntar_lanzamiento", side_effect=OSError("disco lleno")):
+            estado, datos = self.lanzar(herramienta="opencode")
+        self.assertEqual((estado, self.maquina.lanzadas(["systemd-run"])), (500, []))
+        self.assertIn("disco lleno", datos["error"])
+        self.assertFalse((self.carpeta / "0a1b2c3d").exists())
+
     def test_sin_decir_herramienta_lo_lanza_la_de_siempre(self):
         estado, _ = self.lanzar()
         self.assertEqual(estado, 200)

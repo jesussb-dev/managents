@@ -51,6 +51,10 @@ class Fallo(FalloDeHerramienta):
     """Algo que no ha salido, con el motivo en palabras para quien mira el panel."""
 
 
+class SinRespuesta(Fallo):
+    """Una orden que se cortó por tiempo: no se sabe si llegó a hacer lo que se le pidió."""
+
+
 _CARPETA_SIN_CONFIANZA = re.compile(r"Added folder not trusted: (\S+?)\.? ")
 
 
@@ -393,7 +397,7 @@ class Agentes:
         except OSError as error:
             raise Fallo(t("No se pudo ejecutar «{orden}»: {error}.", orden=orden[0], error=error.strerror or error)) from error
         if resultado.codigo is None:
-            raise Fallo(t("«{orden}» no ha contestado a tiempo.", orden=f"{Path(orden[0]).name} {orden[1]}"))
+            raise SinRespuesta(t("«{orden}» no ha contestado a tiempo.", orden=f"{Path(orden[0]).name} {orden[1]}"))
         return resultado
 
     def listar(self, proyecto):
@@ -420,7 +424,7 @@ class Agentes:
         ]
         return sorted(agentes, key=lambda agente: agente["desde"], reverse=True)
 
-    def lanzar(self, proyecto, configuracion, tarea, modelo=None):
+    def lanzar(self, proyecto, configuracion, tarea, modelo=None, apuntar=lambda lo_suyo: None):
         if tarea.hecha or not tarea.auto:
             raise Fallo(t("El agente solo toma tareas abiertas marcadas con #auto."))
         modelo = _modelo(configuracion, modelo)
@@ -458,6 +462,9 @@ class Agentes:
         orden = orden_de_lanzamiento(
             proyecto, configuracion, tarea, fichero, claude=self.claude, modelo=modelo, ajustes=ajustes
         )
+        minutos = configuracion.tope_agente
+        lo_suyo = {"tope": minutos, "modelo": modelo, "afirmaciones": str(afirmaciones), "informe": str(guardado)}
+        apuntar(lo_suyo)
         resultado = self._correr(orden, directorio=proyecto.ruta, espera=ESPERA_DE_LANZAMIENTO)
         if resultado.codigo != 0:
             raise Fallo(explicar(resultado))
@@ -467,7 +474,6 @@ class Agentes:
             # Claude puede negarse sin fallar (código 0): entonces el motivo ya es la explicación.
             raise Fallo(motivo if motivo != servicios.motivo(resultado) else t("claude no ha dicho qué sesión ha abierto: {motivo}", motivo=motivo))
 
-        minutos = configuracion.tope_agente
         try:
             tope = self._correr(orden_de_tope(identificador, minutos, self.claude, self.camino))
             motivo = servicios.motivo(tope) if tope.codigo != 0 else None
@@ -477,13 +483,7 @@ class Agentes:
             # Sin tope no hay agente: nada lo pararía si se queda dando vueltas.
             self._parar_como_sea(proyecto, identificador, motivo)
             raise Fallo(t("No se pudo poner el tope de tiempo ({motivo}), así que el agente se ha parado.", motivo=motivo))
-        return {
-            "id": identificador,
-            "tope": minutos,
-            "modelo": modelo,
-            "afirmaciones": str(afirmaciones),
-            "informe": str(guardado),
-        }
+        return {"id": identificador, **lo_suyo}
 
     def _parar_como_sea(self, proyecto, identificador, motivo):
         """Para a uno que se ha quedado sin tope. Si no se deja, lo dice: que nadie crea que no hay ninguno en marcha."""

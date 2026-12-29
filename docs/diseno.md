@@ -332,6 +332,12 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   `boveda.cambiar_json`, como los nombres de las sesiones. La parada, también la de antes de
   borrarlo, se apunta antes de parar y se deshace si no se paró: en cuanto está parado, cualquier consulta puede hacer el
   borrador de su informe, que ya no se rehace.
+- **Se apunta antes de lanzarlo.** El identificador de una sesión de Claude Code solo se sabe después, así que primero se
+  escribe `agentes/<proyecto>-<worktree>.lanzando.json`, con su tarea y sus ficheros; si no se puede, no se lanza. Con el
+  agente en marcha pasa a su apunte. Si ManAgents se cierra entre medias o falla la escritura, lo completa la primera
+  consulta en la que sale un agente sin apunte en esa rama. Por sí solo no es un agente ni impide lanzar la tarea: el
+  siguiente lanzamiento lo cambia. Si el lanzamiento falla se quita, salvo que haya quedado un agente en la lista o que la
+  orden se cortara por tiempo, que puede salir después.
 - **Si la orden de parar falla o no contesta a tiempo**, manda cómo está el agente, que se mira durante 5 segundos. Si se
   ha parado, vale como cualquier parada. Si sigue en marcha, se deshace el apunte, se le sigue vigilando y se dice que no se
   pudo. Si no se puede saber, se dice así: el apunte se queda, porque es verdad que se pidió, y se le sigue, para que el aviso
@@ -340,6 +346,9 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   paró, que no consta quién lo hizo. Lo apunta en su cabecera (`falta`) y se rehace en la siguiente consulta, con la entrada de la
   bitácora, hasta que esté entero; mientras tanto no se puede conservar. Un apunte roto no se arregla solo: ese informe se queda
   como está y sí se conserva.
+- **Si no se puede leer `Bitacora.md`**, también hay informe: dice que no se sabe si tiene su entrada, y por qué, y se
+  rehace igual. No es lo mismo que no tenerla, ni que no haya bitácora, que entonces se crea: una que no se puede leer no se
+  reescribe.
 - **Tope de tiempo.** 30 minutos por defecto (`tope_agente`). Lo vigila systemd, así que se cumple
   aunque el panel esté cerrado. Si no se puede poner el tope, aunque sea porque systemd falta o no contesta, el agente se
   para; y si no se deja, el error dice que sigue trabajando y con qué orden pararlo.

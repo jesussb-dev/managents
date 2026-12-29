@@ -310,10 +310,11 @@ ManAgents, la web y la aplicación esperan 20 segundos y lo dicen en el bloque. 
 estado ya sabido, un fallo suelto no se enseña: hacen falta tres seguidos, salvo si docker o systemd dan un error, que se ve
 enseguida.
 
-En la web, la ventana de un registro (o de un informe, o de los cambios de una rama) pregunta aparte: si su consulta no
-contesta, los servicios se siguen mirando. Espera 20 segundos por el registro de un servicio y 60 por lo de un agente, sin
-lanzar otra mientras tanto, y sigue preguntando. Si aún no se ha leído nada, el motivo sale al primer fallo; si ya se leía
-algo, al tercero seguido y sin quitarlo. Al cerrar la ventana o abrir otra cosa en ella, la consulta se corta.
+La ventana de un registro (o de un informe, o de los cambios de una rama), en la web y en la aplicación, pregunta aparte: si
+su consulta no contesta, los servicios se siguen mirando. Espera 20 segundos por el registro de un servicio y 60 por lo de un
+agente, sin lanzar otra mientras tanto, y sigue preguntando. Si aún no se ha leído nada, el motivo sale al primer fallo; si
+ya se leía algo, al tercero seguido y sin quitarlo. Al pasar a otro proyecto se cierra. Al cerrarla o abrir otra cosa en ella,
+lo que llegue tarde no se pinta: la web corta la consulta y la aplicación la deja acabar.
 
 ## Agente autónomo
 

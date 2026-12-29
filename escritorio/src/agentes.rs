@@ -93,20 +93,14 @@ impl Marcha {
     /// Ha fallado la consulta de servicios: se queda lo que se sabía. Dice si cambia lo que se ve.
     pub fn sin_servicios(&mut self, motivo: String) -> bool {
         let se_decia = self.sin_noticias_de_servicios();
-        let veces = self.servicios_sin_contestar.as_ref().map_or(0, |(veces, _)| *veces) + 1;
-        self.servicios_sin_contestar = Some((veces, motivo));
+        otro_fallo(&mut self.servicios_sin_contestar, motivo);
         self.sin_noticias_de_servicios() != se_decia
     }
 
     /// Por qué no se sabe cómo van los servicios, si hay que decirlo: como con los agentes, enseguida si nunca se ha sabido, o
     /// cuando el fallo dura.
     pub fn sin_noticias_de_servicios(&self) -> Option<String> {
-        let (veces, motivo) = self.servicios_sin_contestar.as_ref()?;
-        match &self.servicios {
-            Some(_) if *veces < FALLOS_SEGUIDOS => None,
-            Some(servicios) if !servicios.is_empty() => Some(t("Esto es lo último que se supo.") + " " + motivo),
-            _ => Some(motivo.clone()),
-        }
+        sin_noticias_de(&self.servicios_sin_contestar, self.servicios.as_ref().map(|servicios| !servicios.is_empty()))
     }
 
     /// Pone lo que han contestado las herramientas; de las que fallan se queda lo que se sabía. Devuelve lo que había y si
@@ -231,6 +225,23 @@ impl Marcha {
                     && ahora.iter().any(|agente| agente.auto && !agente.trabaja())
             }
         }
+    }
+}
+
+/// Ha vuelto a fallar una consulta que se repite: las veces que lleva seguidas y el motivo de la última.
+pub fn otro_fallo(fallos: &mut Option<(u32, String)>, motivo: String) {
+    let veces = fallos.as_ref().map_or(0, |(veces, _)| *veces) + 1;
+    *fallos = Some((veces, motivo));
+}
+
+/// Lo que hay que decir de esos fallos, si hay que decirlo: enseguida si nunca se ha sabido nada (`sabido`, `None`), o cuando
+/// duran. `sabido` dice si se ve algo de lo de antes.
+pub fn sin_noticias_de(fallos: &Option<(u32, String)>, sabido: Option<bool>) -> Option<String> {
+    let (veces, motivo) = fallos.as_ref()?;
+    match sabido {
+        Some(_) if *veces < FALLOS_SEGUIDOS => None,
+        Some(true) => Some(t("Esto es lo último que se supo.") + " " + motivo),
+        _ => Some(motivo.clone()),
     }
 }
 

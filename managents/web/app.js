@@ -96,6 +96,7 @@ const bloqueAgentes = h('section', { clase: 'mt-5', 'aria-label': t('Agentes'), 
 // El registro de un servicio se lee en una ventana aparte, que se crea una sola vez.
 const tituloRegistro = h('h2', { id: 'titulo-registro', clase: 'font-titulo text-2xl leading-tight' });
 const pieRegistro = h('p', { clase: 'mt-0.5 text-xs text-tinta-3' });
+const faltaRegistro = h('p', { clase: 'mt-0.5 text-xs wrap-anywhere text-coral', role: 'status', hidden: true });
 const textoRegistro = h('pre', {
   clase: 'h-[min(36rem,68vh)] overflow-auto px-5 py-4 font-mono text-xs leading-relaxed whitespace-pre-wrap wrap-anywhere text-tinta-2',
   tabindex: '0',
@@ -109,10 +110,10 @@ const dialogo = h('dialog', {
   'aria-labelledby': 'titulo-registro',
 },
   h('div', { clase: 'flex items-start justify-between gap-4 border-b border-niebla/15 px-5 py-3.5' },
-    h('div', { clase: 'min-w-0' }, tituloRegistro, pieRegistro),
+    h('div', { clase: 'min-w-0' }, tituloRegistro, pieRegistro, faltaRegistro),
     h('button', { clase: BOTON, type: 'button', on: { click: () => dialogo.close() } }, t('Cerrar'))),
   navRegistro, textoRegistro, cuerpoInforme);
-dialogo.addEventListener('close', () => { estado.registro = null; });
+dialogo.addEventListener('close', () => ponerRegistro(null));
 dialogo.addEventListener('click', (suceso) => { if (suceso.target === dialogo) dialogo.close(); });
 document.body.append(dialogo);
 const panelSesiones = h('section', { clase: `${PANEL} @container animate-entrar [animation-delay:0.15s]`, 'aria-label': t('Sesiones') });
@@ -155,15 +156,15 @@ function leerLlave() {
 
 class SinLlave extends Error {}
 
-// Con `tope` (ms), lo que no llegue entero a tiempo cuenta como que ManAgents no responde.
-async function api(ruta, cuerpo, tope) {
+// Con `tope` (ms), lo que no llegue entero a tiempo cuenta como que ManAgents no responde. `corte` la deja antes.
+async function api(ruta, cuerpo, tope, corte) {
   const opciones = { headers: { 'X-ManAgents-Token': estado.llave || '', 'X-ManAgents-Tamano': tamanoDelHueco() } };
   if (cuerpo) {
     opciones.method = 'POST';
     opciones.headers['Content-Type'] = 'application/json';
     opciones.body = JSON.stringify(cuerpo);
   }
-  if (tope) opciones.signal = AbortSignal.timeout(tope);
+  if (tope) opciones.signal = corte ? AbortSignal.any([AbortSignal.timeout(tope), corte]) : AbortSignal.timeout(tope);
   const noResponde = () => new Error(t('ManAgents no responde. Comprueba que sigue en marcha en su terminal.'));
   let respuesta;
   try {
@@ -883,13 +884,12 @@ async function vigilar() {
     }
     if (turno === turnoServicios && proyectoALaVista() === d.nombre) hacer();
   };
+  if (dialogo.open) leerRegistro(); // sin esperarla: que no conteste no retiene lo demás
   try {
     await Promise.all([
       d.servicios ? preguntar('/api/servicios', TOPE_DE_SERVICIOS, (datos) => ponerServicios(datos.servicios), apuntarFalloDeServicios) : null,
       tocaAgentes ? preguntar('/api/agentes', TOPE_DE_AGENTES, ponerAgentes, apuntarFalloDeAgentes, '&parcial=1') : null,
     ]);
-    if (turno !== turnoServicios) return;
-    if (dialogo.open) await leerRegistro();
   } catch (error) {
     if (error instanceof SinLlave) {
       fallo(error);
@@ -923,10 +923,21 @@ async function accionar(servicio, accion) {
   }
 }
 
+// Lo que se lee en la ventana. La consulta de lo que hubiera antes se corta: su respuesta ya no vale, y colgada le quitaría
+// sitio a las demás, que el navegador solo deja unas pocas a la vez.
+function ponerRegistro(registro) {
+  estado.registro?.corte.abort();
+  estado.registro = registro && { ...registro, corte: new AbortController(), leyendo: false, fallos: null };
+  faltaRegistro.hidden = true;
+}
+
 // El registro de un servicio o de una sesión en segundo plano, en la misma ventana.
 function abrirRegistro({ titulo, pie, url, informe = false, agente = false, cambios = false, nav = null }) {
   // De los cambios se recuerda lo abierto y lo ya leído, que entre los mismos commits no cambia.
-  estado.registro = { url, informe, agente, pie, cambios: cambios && { abiertos: null, leidos: new Map(), confirmando: null, ocupado: false, fallo: null } };
+  ponerRegistro({
+    url, informe, agente, pie, tope: informe || agente || cambios ? TOPE_DE_AGENTES : TOPE_DE_SERVICIOS,
+    cambios: cambios && { abiertos: null, leidos: new Map(), confirmando: null, ocupado: false, fallo: null },
+  });
   const desdeNav = navRegistro.contains(document.activeElement);
   tituloRegistro.textContent = titulo;
   pieRegistro.textContent = pie;
@@ -940,7 +951,6 @@ function abrirRegistro({ titulo, pie, url, informe = false, agente = false, camb
   cuerpoInforme.replaceChildren(h('p', { clase: 'text-sm text-tinta-3' }, t('Leyendo…')));
   delete cuerpoInforme.dataset.texto;
   if (!dialogo.open) dialogo.showModal();
-  leerRegistro(true).catch(fallo);
   vigilar();
 }
 
@@ -975,7 +985,7 @@ async function ponerCambios(datos) {
   const leer = (ruta) => {
     const clave = JSON.stringify([datos.base, datos.punta, ruta]);
     if (!cambios.leidos.has(clave)) {
-      cambios.leidos.set(clave, api(`${url}&${new URLSearchParams({ ruta, base: datos.base, punta: datos.punta })}`)
+      cambios.leidos.set(clave, api(`${url}&${new URLSearchParams({ ruta, base: datos.base, punta: datos.punta })}`, undefined, registro.tope, registro.corte.signal)
         .then((leido) => { cambios.leidos.set(clave, leido); return leido; })
         .catch((error) => { cambios.leidos.delete(clave); throw error; }));
     }
@@ -1053,25 +1063,50 @@ function pintarRegistroDeAgente(texto) {
         entrada.nombre && h('strong', {}, entrada.nombre), entrada.clase === 'error' && h('strong', {}, '✗'), ' ', entrada.texto))));
 }
 
-async function leerRegistro(primera = false) {
-  if (!estado.registro) return; // la lista de informes guardados no se vuelve a pedir
-  const { url } = estado.registro;
-  const datos = await api(url);
-  if (!estado.registro || estado.registro.url !== url) return;
-  if (estado.registro.informe) {
-    ponerInforme(datos);
+// Mientras una consulta espera no se hace otra. Lo que llega cuando la ventana ya enseña otra cosa no se pinta.
+async function leerRegistro() {
+  const { registro } = estado;
+  if (!registro || registro.leyendo) return; // la lista de informes guardados no se vuelve a pedir
+  registro.leyendo = true;
+  try {
+    const datos = await api(registro.url, undefined, registro.tope, registro.corte.signal);
+    if (estado.registro !== registro) return;
+    registro.fallos = null;
+    faltaRegistro.hidden = true;
+    if (registro.informe) ponerInforme(datos);
+    else if (registro.cambios) await ponerCambios(datos);
+    else ponerTextoDeRegistro(datos.registro);
+  } catch (error) {
+    if (estado.registro !== registro) return;
+    if (error instanceof SinLlave) fallo(error);
+    else apuntarFalloDelRegistro(error.message);
+  } finally {
+    registro.leyendo = false;
+  }
+}
+
+// Como en los servicios: si aún no se ha leído nada se dice enseguida, en su sitio; si ya se leía algo se queda, y se dice
+// encima cuando el fallo dura.
+function apuntarFalloDelRegistro(motivo) {
+  const { registro } = estado;
+  registro.fallos = { veces: (registro.fallos?.veces || 0) + 1, motivo };
+  const caja = textoRegistro.hidden ? cuerpoInforme : textoRegistro;
+  if (caja.dataset.texto === undefined) {
+    caja.replaceChildren(h('p', { clase: 'text-sm wrap-anywhere text-coral' }, motivo));
     return;
   }
-  if (estado.registro.cambios) {
-    await ponerCambios(datos);
-    return;
-  }
-  const vacio = !datos.registro.trim();
-  const texto = vacio ? t('Todavía no ha escrito nada.') : datos.registro;
+  const falta = sinNoticiasDe([registro], registro.fallos);
+  faltaRegistro.hidden = !falta;
+  faltaRegistro.textContent = falta || '';
+}
+
+function ponerTextoDeRegistro(registro) {
+  const vacio = !registro.trim();
+  const texto = vacio ? t('Todavía no ha escrito nada.') : registro;
   const caja = estado.registro.agente ? cuerpoInforme : textoRegistro;
   if (caja.dataset.texto === texto) return;
   // Si se estaba leyendo el final, se sigue al final; si se había subido, no se mueve.
-  const alFinal = primera || caja.scrollTop + caja.clientHeight >= caja.scrollHeight - 30;
+  const alFinal = caja.dataset.texto === undefined || caja.scrollTop + caja.clientHeight >= caja.scrollHeight - 30;
   const arriba = caja.scrollTop;
   caja.dataset.texto = texto;
   caja.replaceChildren(vacio || !estado.registro.agente ? texto : pintarRegistroDeAgente(texto));
@@ -1254,7 +1289,7 @@ const botonDeNav = (foco, trazos, texto, accion) => h('button', { clase: `${BOTO
 
 function abrirInformesGuardados() {
   const d = estado.detalle;
-  estado.registro = null;
+  ponerRegistro(null);
   tituloRegistro.textContent = t('Informes guardados');
   pieRegistro.textContent = t('Los de {proyecto}, en Informes/ de su carpeta de la bóveda. Llegan con «Conservar», en cada agente.', { proyecto: d.nombre });
   navRegistro.hidden = true;
@@ -1681,7 +1716,7 @@ function pieDeTareas(d, hechas) {
 async function abrirArchivadas() {
   const { nombre } = estado.detalle;
   const leyendo = h('p', { clase: 'text-sm text-tinta-3' }, t('Leyendo…'));
-  estado.registro = null;
+  ponerRegistro(null);
   tituloRegistro.textContent = t('Tareas archivadas');
   pieRegistro.textContent = t('Las de {proyecto}, en Tareas-hechas.md de su carpeta de la bóveda. Llegan con «Archivar» o con /bitacora.', { proyecto: nombre });
   navRegistro.hidden = true;

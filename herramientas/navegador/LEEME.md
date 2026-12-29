@@ -1,6 +1,7 @@
 # Comprobar la interfaz con un navegador sin ventana
 
-La web no tiene pruebas automáticas. Estos guiones arrancan el ManAgents de verdad con una bóveda
+De la web solo tienen pruebas automáticas los textos y el registro de un servicio que no contesta (`tests/test_pagina.py`).
+Estos guiones arrancan el ManAgents de verdad con una bóveda
 desechable sobre este repo, lo manejan con Chrome por el protocolo de depuración y dejan
 capturas. No tocan `~/Boveda` ni `~/.config/managents`.
 
@@ -219,7 +220,8 @@ node herramientas/navegador/botones-del-anterior.mjs $T
 
 Igual, con la demostración recién arrancada, en cualquiera de los dos idiomas y con cualquier Chrome. La página recibe
 respuestas de mentira (nada, a medias, un error, docker sin contestar, lentas o de otro proyecto) y las esperas duran la
-décima parte. Falla si el bloque «Servicios» no lo dice, no se recupera solo, parpadea o enseña lo de otro proyecto:
+décima parte. Falla si el bloque «Servicios» no lo dice, no se recupera solo, parpadea o enseña lo de otro proyecto. Lo mismo
+con la ventana del registro de un servicio, que además no puede parar la vigilancia de los servicios ni acumular consultas:
 
 ```bash
 node herramientas/navegador/servicios-sin-respuesta.mjs $T   # capturas en $T

@@ -48,6 +48,50 @@ class ElTituloDeUnaTarea(ConNode):
 
 
 class ElMarkdown(ConNode):
+    def listas(self, texto):
+        """Los elementos de sus listas, como «nivel número texto»; igual que en las pruebas de `escritorio/src/md.rs`."""
+        guion = """
+globalThis.Node = class { constructor() { this.hijos = []; this.className = ''; this.atributos = {}; }
+  append(...h) { this.hijos.push(...h); } setAttribute(k, v) { this.atributos[k] = v; }
+  get childNodes() { return this.hijos; } get textContent() { return this.hijos.map((h) => h.textContent ?? h).join(''); } };
+const nodo = (etiqueta) => Object.assign(new Node(), { etiqueta });
+globalThis.document = { createElement: nodo, createDocumentFragment: nodo, createTextNode: (t) => t };
+const { markdown } = await import(process.argv[1]);
+const items = (n) => (n.etiqueta === 'li' ? [n] : (n.hijos ?? []).flatMap(items));
+console.log(JSON.stringify(items(markdown(process.argv[2])).map((li) => {
+  const numero = li.atributos['data-numero'];
+  return `${li.className.replace('nivel-', '') || 0} ${numero === undefined ? '-' : `${numero}.`} ${li.textContent}`;
+})));"""
+        resultado = subprocess.run(
+            [shutil.which("node"), "--input-type=module", "-e", guion, MD.as_uri(), texto], capture_output=True, text=True, timeout=30
+        )
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+        return json.loads(resultado.stdout)
+
+    def test_el_nivel_de_una_lista_no_depende_de_como_se_sangre(self):
+        for sangria in ("  ", "    ", "\t"):
+            with self.subTest(sangria):
+                texto = "- a\n>- b\n>>- c\n>>>- d\n>- [ ] e\n>  sigue\n- [x] f".replace(">", sangria)
+                self.assertEqual(self.listas(texto), ["0 - a", "1 - b", "2 - c", "3 - d", "1 - [ ] e sigue", "0 - [x] f"])
+        # Lo que sigue a un texto sin sangría empieza de nuevo; tras una línea en blanco, no.
+        self.assertEqual(self.listas("- a\n\n  - b\n\n    texto\n\n  - c\n\nFin\n\n  - d"), ["0 - a", "1 - b", "1 - c", "0 - d"])
+        self.assertEqual(self.listas("".join("  " * n + "- x\n" for n in range(8)))[7], "5 - x")
+
+    def test_cada_lista_anidada_lleva_su_cuenta(self):
+        texto = "1. a\n   - b\n   - c\n2. d\n   1. e\n   2. f\n\n3. g\n- h\n  7. i\n  7. j"
+        self.assertEqual(self.listas(texto), [
+            "0 1. a", "1 - b", "1 - c", "0 2. d", "1 1. e", "1 2. f", "0 3. g", "0 - h", "1 7. i", "1 8. j"])
+
+    def test_las_sublistas_de_una_entrada_de_la_bitacora_van_aparte(self):
+        def elementos(texto):
+            leidos = self.llamar("elementosDeLista", texto)
+            return leidos and [(e["texto"], e["debajo"]) for e in leidos]
+
+        self.assertEqual(elementos("- Hecho: x\n  y\n- Pendiente: z"), [("Hecho: x y", ""), ("Pendiente: z", "")])
+        self.assertEqual(elementos("- Hecho:\n\t- a\n\t  sigue\n\n\t\t1. b\n - Pendiente: z"),
+                         [("Hecho:", "\t- a\n\t  sigue\n\t\t1. b\n"), ("Pendiente: z", "")])
+        self.assertIsNone(elementos("- a\nsuelto"))
+
     def test_nombrar_un_comentario_no_esconde_nada(self):
         """Un informe con `<!--` en una afirmación y `-->` en otra enseñaba las dos sin lo de en medio."""
         guion = """

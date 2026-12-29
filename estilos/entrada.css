@@ -253,12 +253,19 @@
   .texto-md h4, .texto-md h5 { margin-top: 1.2rem; color: var(--color-tinta); font-size: 1rem; font-weight: 600; }
   .texto-md li { position: relative; padding-left: 1.1rem; }
   .texto-md li + li { margin-top: 0.35rem; }
-  .texto-md ul > li::before { content: ""; position: absolute; left: 0.15rem; top: 0.62em; width: 0.32rem; height: 0.32rem; border-radius: 50%; background: var(--color-tinta-3); }
-  .texto-md ol { counter-reset: paso; }
-  .texto-md ol > li { padding-left: 1.6rem; counter-increment: paso; }
-  .texto-md ol > li::before { content: counter(paso) "."; position: absolute; left: 0; color: var(--color-tinta-3); }
-  .texto-md li.nivel-1 { margin-left: 1.2rem; }
-  .texto-md li.nivel-2 { margin-left: 2.4rem; }
+  .texto-md li::before { content: ""; position: absolute; left: 0.15rem; top: 0.62em; width: 0.32rem; height: 0.32rem; border-radius: 50%; background: var(--color-tinta-3); }
+  .texto-md li[data-numero] { padding-left: 1.6rem; }
+  .texto-md li[data-numero]::before {
+    content: attr(data-numero) "."; position: static; display: inline-block; width: auto; min-width: 1.6rem; height: auto;
+    margin-left: -1.6rem; padding-right: 0.2rem; background: none; color: var(--color-tinta-3);
+  }
+  /* Los niveles de una lista, hasta el que ponen `md.js` y `md.rs`. */
+  .texto-md .nivel-1 { --nivel: 1; }
+  .texto-md .nivel-2 { --nivel: 2; }
+  .texto-md .nivel-3 { --nivel: 3; }
+  .texto-md .nivel-4 { --nivel: 4; }
+  .texto-md .nivel-5 { --nivel: 5; }
+  .texto-md li[class*="nivel-"] { margin-left: calc(var(--nivel) * 1.2rem); }
 
   .texto-md pre {
     padding: 0.8rem 1rem;
@@ -283,7 +290,8 @@
 
   .informe h3 { margin-top: 2.2rem; }
   .informe ul > li { padding-left: 0; }
-  .informe ul > li:not([class*="nivel-"])::before { content: none; }
+  .informe ul > li[data-numero] { padding-left: 1.6rem; }
+  .informe ul > li:not([class*="nivel-"], [data-numero])::before { content: none; }
   .informe li.con-rotulo, .informe li.sin-rotulo { margin-top: 0; padding-block: 0.6rem; }
   .informe li + li:is(.con-rotulo, .sin-rotulo) { border-top: 1px solid rgb(168 184 255 / 0.14); }
   .informe li.con-rotulo > strong:first-child { display: block; }
@@ -294,8 +302,7 @@
   @media (min-width: 48rem) {
     .informe li.con-rotulo { display: flow-root; padding-left: 13rem; }
     .informe li.con-rotulo > strong:first-child { float: left; width: 12rem; margin-left: -13rem; }
-    .informe li.del-rotulo { margin-left: 13rem; }
-    .informe li.del-rotulo.nivel-2 { margin-left: 14.2rem; }
+    .informe li.del-rotulo[class*="nivel-"] { margin-left: calc(13rem + (var(--nivel) - 1) * 1.2rem); }
   }
 
   .registro > li { display: grid; grid-template-columns: 4.6rem minmax(0, 1fr); align-items: baseline; }

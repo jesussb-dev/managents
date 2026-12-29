@@ -1653,9 +1653,11 @@ const ASPECTO_DE_CAMPO = {
 const CAMPOS = Object.fromEntries(Object.entries(CAMPOS_DE_BITACORA)
   .flatMap(([campo, nombres]) => nombres.map((nombre) => [plano(nombre), ASPECTO_DE_CAMPO[campo]])));
 
-function campoDeBitacora(texto) {
-  const partes = texto.match(/^([^:`*]{2,40}):\s+([\s\S]*)$/);
-  if (!partes) return h('div', { clase: 'pl-7 text-sm text-tinta-2' }, enLinea(texto));
+function campoDeBitacora(elemento) {
+  const sublistas = elemento.debajo && h('div', { clase: 'mt-1.5 wrap-anywhere' }, markdown(elemento.debajo));
+  // Un campo puede llevar solo su sublista.
+  const partes = elemento.texto.match(elemento.debajo ? /^([^:`*]{2,40}):(?:\s+([\s\S]*))?$/ : /^([^:`*]{2,40}):\s+([\s\S]*)$/);
+  if (!partes) return h('div', { clase: 'pl-7 text-sm text-tinta-2' }, enLinea(elemento.texto), sublistas);
   // «Comprobado con datos reales» cuenta como «Comprobado».
   const nombre = plano(partes[1]);
   const clave = Object.keys(CAMPOS).find((campo) => nombre === campo || nombre.startsWith(`${campo} `));
@@ -1665,7 +1667,7 @@ function campoDeBitacora(texto) {
     icono(conocido ? conocido.trazos : PUNTO, 15, `mt-0.5 ${tono}`),
     h('div', { clase: 'min-w-0' },
       h('dt', { clase: `text-xs font-semibold ${tono}` }, partes[1]),
-      h('dd', { clase: 'text-sm text-tinta-2' }, enLinea(partes[2]))));
+      h('dd', { clase: 'text-sm text-tinta-2' }, enLinea(partes[2] || ''), sublistas)));
 }
 
 function vistaBitacora(d) {

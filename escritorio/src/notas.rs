@@ -12,7 +12,7 @@ use crate::datos::{Archivada, Detalle, Sesion, Tarea};
 use crate::dialogo::copiar;
 use crate::escena::color_de_proyecto;
 use crate::idioma::{self, coincide, dicho_del_contexto, el_contexto, en_miles, plano, t, t_con};
-use crate::md::{self, Bloque};
+use crate::md::{self, Bloque, Elemento};
 use crate::piezas::{
     bajado, boton, color, columna, con_alfa, con_pastillas, cuenta, etiqueta, fila, icono, luz, parrafo, pintar_redondo,
     raya_dorada, recortada, rombo, trazos, Lienzo, Renglones, NIEBLA, ORO, TINTA_3, VERDE,
@@ -345,6 +345,13 @@ fn hilo(ultima: bool) -> Lienzo {
     hecho
 }
 
+/// Las sublistas de un elemento, bajo su texto.
+fn poner_debajo(todo: &gtk::Box, debajo: &str) {
+    if !debajo.is_empty() {
+        todo.append(&bajado(6, markdown(debajo, false, None)));
+    }
+}
+
 pub fn bitacora(detalle: &Detalle) -> gtk::Widget {
     if detalle.bitacora.is_empty() {
         return vacio(&t("Todavía no hay entradas. Escribe /bitacora al cerrar una sesión y aparecerá aquí."));
@@ -359,9 +366,13 @@ pub fn bitacora(detalle: &Detalle) -> gtk::Widget {
         }
         cuerpo.append(&parrafo(&md::en_linea(titulo), &["texto", "negrita"]));
         match md::elementos_de_lista(&entrada.cuerpo) {
-            Some(elementos) => elementos.iter().for_each(|elemento| {
+            Some(elementos) => elementos.iter().for_each(|(elemento, debajo)| {
+                // Un campo puede llevar solo su sublista.
                 let campo = elemento
                     .split_once(": ")
+                    .or_else(|| {
+                        Some((elemento.strip_suffix(':').filter(|nombre| !debajo.is_empty() && !nombre.contains(':'))?, ""))
+                    })
                     .filter(|(nombre, _)| (2..=40).contains(&nombre.chars().count()) && !nombre.contains(['`', '*']));
                 let suyo = match campo {
                     Some((nombre, valor)) => {
@@ -369,18 +380,17 @@ pub fn bitacora(detalle: &Detalle) -> gtk::Widget {
                         let marca = bajado(2, icono(trazo, 15));
                         marca.set_valign(gtk::Align::Start);
                         marca.add_css_class(tono);
-                        let textos = columna(
-                            0,
-                            &[
-                                etiqueta(nombre, &["chico", "negrita", tono]).upcast_ref(),
-                                parrafo(&md::en_linea(valor), &["mediano", "secundario"]).upcast_ref(),
-                            ],
-                        );
+                        let textos = columna(0, &[etiqueta(nombre, &["chico", "negrita", tono]).upcast_ref()]);
+                        if !valor.is_empty() {
+                            textos.append(&parrafo(&md::en_linea(valor), &["mediano", "secundario"]));
+                        }
+                        poner_debajo(&textos, debajo);
                         textos.set_hexpand(true);
                         fila(12, &[marca.upcast_ref(), textos.upcast_ref()])
                     }
                     None => {
-                        let suelto = parrafo(&md::en_linea(elemento), &["mediano", "secundario"]);
+                        let suelto = columna(0, &[parrafo(&md::en_linea(elemento), &["mediano", "secundario"]).upcast_ref()]);
+                        poner_debajo(&suelto, debajo);
                         suelto.set_margin_start(27);
                         fila(0, &[suelto.upcast_ref()])
                     }
@@ -419,6 +429,19 @@ pub fn markdown(texto: &str, sin_titulo: bool, acciones: Option<&Acciones>) -> g
         }
     }
     todo.upcast()
+}
+
+/// Un elemento de una lista, con su número o su punto delante.
+pub fn con_su_marca(elemento: &Elemento) -> gtk::Box {
+    let marca: gtk::Widget = match elemento.numero {
+        Some(numero) => etiqueta(&format!("{numero}."), &["texto", "apagado", "cifras"]).upcast(),
+        None => Lienzo::nuevo(9, 24, |_, foto, _, alto| pintar_redondo(foto, 2.0, alto / 2.0 - 2.5, 5.0, 5.0, &color(TINTA_3)))
+            .upcast(),
+    };
+    marca.set_valign(gtk::Align::Start);
+    let contenido = parrafo(&md::en_linea(&elemento.texto), &["texto", "secundario"]);
+    contenido.set_hexpand(true);
+    fila(8, &[&marca, contenido.upcast_ref()])
 }
 
 pub fn poner_bloque(todo: &gtk::Box, bloque: Bloque, acciones: Option<&Acciones>) {
@@ -462,22 +485,11 @@ pub fn poner_bloque(todo: &gtk::Box, bloque: Bloque, acciones: Option<&Acciones>
             }
             todo.append(&marco);
         }
-        Bloque::Lista(numerada, elementos) => {
+        Bloque::Lista(_, elementos) => {
             let lista = columna(6, &[]);
-            for (n, (nivel, elemento)) in elementos.iter().enumerate() {
-                let marca: gtk::Widget = if numerada {
-                    etiqueta(&format!("{}.", n + 1), &["texto", "apagado", "cifras"]).upcast()
-                } else {
-                    let punto = Lienzo::nuevo(9, 24, |_, foto, _, alto| {
-                        pintar_redondo(foto, 2.0, alto / 2.0 - 2.5, 5.0, 5.0, &color(TINTA_3))
-                    });
-                    punto.upcast()
-                };
-                marca.set_valign(gtk::Align::Start);
-                let contenido = parrafo(&md::en_linea(elemento), &["texto", "secundario"]);
-                contenido.set_hexpand(true);
-                let entera = fila(8, &[&marca, contenido.upcast_ref()]);
-                entera.set_margin_start(16 * *nivel as i32);
+            for elemento in &elementos {
+                let entera = con_su_marca(elemento);
+                entera.set_margin_start(16 * elemento.nivel as i32);
                 lista.append(&entera);
             }
             todo.append(&lista);

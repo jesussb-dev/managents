@@ -150,6 +150,8 @@ def orden_de_lanzamiento(
         "-p",
         f"StandardError=file:{Path(carpeta) / 'errores.txt'}",
         "-p",
+        "PrivateUsers=yes",  # sin él, un systemd de usuario anterior al 254 no puede montar nada; desde el 254 ya va incluido
+        "-p",
         "ProtectSystem=strict",
         "-p",
         "ProtectHome=read-only",  # `strict` no toca /home

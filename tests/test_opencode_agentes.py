@@ -239,6 +239,8 @@ class Lanzar(Base):
         # Sin ProtectHome, `strict` deja /home escribible.
         self.assertIn("ProtectSystem=strict", orden)
         self.assertIn("ProtectHome=read-only", orden)
+        # Sin él, systemd anterior a la 254 se salta los dos en una unidad de usuario, y el agente no arranca.
+        self.assertIn("PrivateUsers=yes", orden)
         (escribibles,) = [o.split("=", 1)[1] for o in orden if o.startswith("ReadWritePaths=")]
         self.assertEqual(
             shlex.split(escribibles),

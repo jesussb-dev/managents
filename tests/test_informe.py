@@ -400,6 +400,13 @@ class LasAfirmaciones(unittest.TestCase):
         self.assertEqual(self.escribir({"otra": 1})[2], "El fichero de afirmaciones no trae la lista «afirmaciones».")
         self.assertIn("antes de que ManAgents pidiera", informe.leer_afirmaciones(None)[2])
 
+    def test_si_no_se_pueden_leer_no_pasa_por_que_no_las_dejara(self):
+        self.ruta.mkdir()
+        for leer in (informe.leer_afirmaciones, informe.leer_entrada):
+            with self.subTest(leer=leer.__name__), self.assertRaises(boveda.NotaIlegible):
+                leer(self.ruta)
+        self.assertEqual(informe.leer_entrada(self.ruta / "no"), (None, None))
+
     def test_no_se_cotejan_mas_de_las_que_caben(self):
         afirmaciones, _, problema = self.escribir([{"afirmacion": str(n)} for n in range(informe.MAS_AFIRMACIONES + 5)])
         self.assertEqual(len(afirmaciones), informe.MAS_AFIRMACIONES)
@@ -422,6 +429,9 @@ class ComoAcabo(unittest.TestCase):
         self.assertEqual(informe.como_acabo("parado", self.t(False, 1795), 30, False), "No terminó su turno: la paró el tope de 30 min.")
         self.assertEqual(informe.como_acabo("parado", self.t(False, 1795), 30, True), "No terminó su turno: la pararon desde el panel.")
         self.assertIn("ni llegara el tope", informe.como_acabo("parado", self.t(False, 600), 30, False))
+        # Sin saber su tope ni si se paró a mano no se le echa a nadie.
+        for duracion in (600, 1795):
+            self.assertIn("no consta si la pararon", informe.como_acabo("parado", self.t(False, duracion), 30, None))
 
     def test_terminado_trabajando_y_esperando(self):
         self.assertEqual(informe.como_acabo("terminado", self.t(True), 30, False), "Terminó su turno solo.")
@@ -822,7 +832,7 @@ class Guardar(unittest.TestCase):
                  "conservado": None, "registro": False},
             ],
         )
-        self.assertEqual(informe.guardados(self.notas), {"X": nuevo.name, "Viejo": "2026-12-18-0229-auto-viejo.md"})
+        self.assertEqual(informe.guardados(self.notas), [("Viejo", None, "2026-12-18-0229-auto-viejo.md"), ("X", None, nuevo.name)])
         self.assertEqual(informe.lista(self.notas / "no-existe"), [])
         self.assertEqual(informe.lista(None), [])
 
@@ -833,10 +843,34 @@ class Guardar(unittest.TestCase):
         self.assertTrue(informe.guardar(ruta, "---\ngenerado: 3\n---\nB\n"))
         self.assertEqual(ruta.read_text(encoding="utf-8"), "---\ngenerado: 3\n---\nB\n")
 
-    def test_de_cada_tarea_el_mas_reciente(self):
-        for nombre, tarea in (("2026-12-19-1000-auto-x.md", "X"), ("2026-12-20-1000-auto-x.md", "X"), ("2026-12-20-1100-auto-y.md", "Y")):
-            informe.guardar(self.notas / "Informes" / nombre, f"---\ntarea: {tarea}\n---\n")
-        self.assertEqual(informe.guardados(self.notas), {"X": "2026-12-20-1000-auto-x.md", "Y": "2026-12-20-1100-auto-y.md"})
+    def test_los_guardados_van_con_su_rama_y_el_mas_reciente_al_final(self):
+        for nombre, rama in (("2026-12-20-1000-auto-x.md", "rama: worktree-auto-x\n"), ("2026-12-19-1000-auto-x.md", "")):
+            informe.guardar(self.notas / "Informes" / nombre, f"---\ntarea: X\n{rama}---\n")
+        self.assertEqual(
+            informe.guardados(self.notas),
+            [("X", None, "2026-12-19-1000-auto-x.md"), ("X", "worktree-auto-x", "2026-12-20-1000-auto-x.md")])
+
+    def test_los_borradores_van_con_su_rama_y_el_mas_reciente_al_final(self):
+        from datetime import datetime
+
+        datos = Path(self.notas) / "datos"
+        for identificador, hora in (("aaaaaaaa", "11"), ("bbbbbbbb", "10")):
+            _, definitivo = informe.rutas(self.notas, datos, "Demo", "auto-x-123456", datetime(2026, 12, 20, int(hora)))
+            informe.apuntar(datos, identificador, {
+                "proyecto": "Demo", "tarea": "X", "lanzado": f"2026-12-20T{hora}:00:00+01:00", "informe": str(definitivo)})
+            informe.guardar(informe.borrador(datos, identificador), "---\ntarea: X\n---\n")
+        self.assertEqual(informe.borradores(datos, "Demo"), [
+            ("X", "worktree-auto-x-123456", ("bbbbbbbb", "2026-12-20 10:00")), ("X", "worktree-auto-x-123456", ("aaaaaaaa", "2026-12-20 11:00"))])
+        self.assertEqual(informe.borradores(datos, "Otro"), [])
+
+    def test_con_su_apunte_roto_la_rama_la_dice_el_propio_borrador(self):
+        datos = Path(self.notas) / "datos"
+        informe.guardar(
+            informe.borrador(datos, "aaaaaaaa"),
+            "---\nproyecto: Demo\ntarea: X\nrama: worktree-auto-x-123456\ngenerado: 2026-12-20 11:00\n---\n")
+        (datos / "agentes" / "aaaaaaaa.json").write_text("{", encoding="utf-8")
+        self.assertEqual(
+            informe.borradores(datos, "Demo"), [("X", "worktree-auto-x-123456", ("aaaaaaaa", "2026-12-20 11:00"))])
 
     def test_solo_se_lee_un_informe_de_su_carpeta(self):
         informe.guardar(self.notas / "Informes" / "a.md", "hola")
@@ -879,6 +913,27 @@ class Guardar(unittest.TestCase):
                     anotar()
                 self.assertEqual(error.exception.errno, errno.EMFILE)
         self.assertEqual(informe.leer_apunte(datos, "cb35fa6e"), {"informe": "x.md"})
+
+    def test_un_apunte_que_no_esta_no_es_uno_que_no_se_lee_ni_uno_roto(self):
+        datos = Path(self.notas) / "datos"
+        informe.apuntar(datos, "cb35fa6e", {"informe": "x.md"})
+        (fichero,) = (datos / "agentes").iterdir()
+        self.assertEqual(informe.lo_apuntado(datos, "cb35fa6e"), ({"informe": "x.md"}, None))
+        self.assertEqual(informe.lo_apuntado(datos, "00000000"), ({}, None))
+        self.assertEqual([informe.hay_apunte(datos, uno) for uno in ("cb35fa6e", "00000000")], [True, False])
+        for roto in ('{"informe": "x.m', "[]", ""):
+            with self.subTest(roto=roto):
+                fichero.write_text(roto, encoding="utf-8")
+                with self.assertRaises(informe.ApunteRoto) as error:
+                    informe.leer_apunte(datos, "cb35fa6e")
+                self.assertIn(str(fichero), str(error.exception))
+        fichero.unlink()
+        fichero.mkdir()
+        with self.assertRaises(boveda.NotaIlegible) as error:
+            informe.leer_apunte(datos, "cb35fa6e")
+        self.assertNotIsInstance(error.exception, informe.ApunteRoto)
+        self.assertIn(str(fichero), str(error.exception))
+        self.assertTrue(informe.hay_apunte(datos, "cb35fa6e"))  # no se lanza otro agente con su identificador
 
     def test_un_apunte_roto_se_aparta_entero(self):
         datos = Path(self.notas) / "datos"

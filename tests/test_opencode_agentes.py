@@ -16,7 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
-from managents import agentes, boveda, config, informe, servicios, vivo
+from managents import agentes, boveda, config, informe, servicios, servidor, vivo
 from managents.herramientas import FalloDeHerramienta
 from managents.herramientas import opencode_agentes as oa
 from managents.herramientas.opencode import OpenCode
@@ -26,7 +26,7 @@ from tests.test_servidor import ID, TAREAS, ConServidor
 
 FICHA = "---\nproyecto: Demo\nresumen: De qué va\nruta: {ruta}\n---\n\n# Demo\n\nUna cosa de prueba.\n"
 TEXTO = "Añadir prueba de la cola #auto → `tests/test_cola.py`"
-NOMBRE = "auto-anadir-prueba-de-la-cola"
+NOMBRE = "auto-anadir-prueba-de-la-cola-85f9c9"
 RAMA = f"worktree-{NOMBRE}"
 MODELO = "opencode/deepseek-v4.1-flash-free"
 BASE = "44d3187e93e673e2817f93b8e1de8b522d391d31"
@@ -142,7 +142,7 @@ class Lanzar(Base):
         (self.tarea,) = boveda.leer_tareas("- [ ] Arreglar la cola #auto\n  Falla solo a veces.\n  - nota de debajo\n")
         self.lanzar()
         ((*_, rama, worktree, _),) = self.lanzadas("git", "-C", str(self.repo), "worktree")
-        self.assertEqual((rama, Path(worktree).name), ("worktree-auto-arreglar-la-cola", "auto-arreglar-la-cola"))
+        self.assertEqual((rama, Path(worktree).name), ("worktree-auto-arreglar-la-cola-925ea3", "auto-arreglar-la-cola-925ea3"))
         apunte = json.loads((self.carpeta / "0a1b2c3d" / "agente.json").read_text(encoding="utf-8"))
         self.assertEqual((apunte["nombre"], apunte["tarea"]), ("auto · Demo · Arreglar la cola", "Arreglar la cola"))
         self.assertIn("- nota de debajo\n", (self.carpeta / "0a1b2c3d" / "instrucciones.md").read_text(encoding="utf-8"))
@@ -298,7 +298,8 @@ class Lanzar(Base):
     def test_no_repite_el_identificador_de_otro_agente(self):
         informe.apuntar(self.configuracion.datos, "0a1b2c3d", {"proyecto": "Demo"})  # uno de Claude Code
         self.apuntado("11112222")
-        self.ids[:] = ["0a1b2c3d", "11112222", "33334444"]
+        (self.configuracion.datos / "agentes" / "22223333.json").write_text("{", encoding="utf-8")  # roto, pero es de otro
+        self.ids[:] = ["0a1b2c3d", "11112222", "22223333", "33334444"]
         self.assertEqual(self.lanzar()["id"], "33334444")
 
     def test_solo_toma_tareas_abiertas_marcadas_con_auto(self):
@@ -442,6 +443,19 @@ class Parar(Base):
         self.maquina.responder(["systemctl", "--user", "kill"], servicios.Resultado(1, "", "Failed to kill unit"))
         with self.assertRaisesRegex(FalloDeHerramienta, "Failed to kill unit"):
             self.agentes.parar(self.proyecto, "0a1b2c3d")
+
+    def test_si_tras_la_espera_sigue_en_marcha_se_cuenta(self):
+        self.apuntado()
+        self.activos("active")
+        with self.assertRaisesRegex(FalloDeHerramienta, "sigue en marcha"):
+            self.agentes.parar(self.proyecto, "0a1b2c3d")
+        self.assertEqual(sum(self.esperas), oa.ESPERA_DE_PARADA)
+
+    def test_si_se_para_en_la_ultima_espera_no_es_un_fallo(self):
+        self.apuntado()
+        activa, parada = servicios.Resultado(0, "active\n", ""), servicios.Resultado(3, "inactive\n", "")
+        self.maquina.responder(["systemctl", "--user", "is-active"], [activa] * int(oa.ESPERA_DE_PARADA / oa._PAUSA) + [parada])
+        self.agentes.parar(self.proyecto, "0a1b2c3d")
 
     def test_solo_los_suyos(self):
         self.apuntado(ruta=str(self.raiz / "Projects" / "Otro"))
@@ -646,7 +660,7 @@ class ElPanel(ConServidor):
 
     AUTO = "Tercera, para el agente #auto"
     CORTO = "cb35fa6e"
-    WORKTREE = "auto-tercera-para-el-agente"
+    WORKTREE = "auto-tercera-para-el-agente-c77654"
 
     def setUp(self):
         super().setUp()
@@ -736,11 +750,20 @@ class ElPanel(ConServidor):
 
     def test_parar_uno_de_opencode_lo_para_su_unidad(self):
         self.de_opencode(estado="active", fin=None)
+        activa, parada = servicios.Resultado(0, "active\n", ""), servicios.Resultado(3, "inactive\n", "")
+        self.maquina.responder(["systemctl", "--user", "is-active"], [activa, parada])
         estado, _ = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": "0a1b2c3d"})
         self.assertEqual(estado, 200)
         self.assertEqual(len(self.maquina.lanzadas(["systemctl", "--user", "kill", "--signal=KILL", "managents-opencode-0a1b2c3d"])), 1)
         self.assertEqual(self.maquina.lanzadas(["claude", "stop"]), [])
         self.assertTrue(informe.leer_apunte(self.configuracion.datos, "0a1b2c3d")["parado_a_mano"])
+
+    def test_uno_de_opencode_que_sigue_en_marcha_no_consta_como_parado(self):
+        self.de_opencode(estado="active", fin=None)
+        with mock.patch.object(servidor, "ESPERA_DE_PARADA", 0):
+            estado, datos = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": "0a1b2c3d"})
+        self.assertEqual((estado, informe.leer_apunte(self.configuracion.datos, "0a1b2c3d")["parado_a_mano"]), (500, None))
+        self.assertIn("sigue en marcha", datos["error"])
 
     def test_su_registro_y_su_informe_salen_de_su_base(self):
         self.de_opencode()

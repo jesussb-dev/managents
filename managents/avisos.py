@@ -27,6 +27,7 @@ ICONO = "io.github.jesussb_dev.ManAgents"  # el de la aplicación, y su entrada 
 MIRADA = 15  # segundos que vale lo último que dijo una ventana de qué se está mirando
 CADA_AGENTES = 6  # segundos entre dos preguntas por los agentes sin acabar
 CADA_AGENTES_QUIETOS = 30  # si todos esperan una respuesta
+ESPERA_MAXIMA = 300  # al que no contesta desde el arranque se le vuelve a preguntar cada vez más tarde, hasta esto
 LARGO_DEL_TITULO = 100
 ARGUMENTOS_DE_ANTES = 2  # con este código acaba una aplicación que no conoce un argumento
 
@@ -340,16 +341,25 @@ class VigiaDeAgentes:
     `proyectos()` da los nombres, `agentes(nombre)` los de uno (como `Panel._agentes`) y `avisar(nombre, agente)`
     recibe el que acaba, espera respuesta o se para. Al empezar da una vuelta por todos los proyectos, sin
     avisar; después solo pregunta por los que tienen alguno sin acabar. `paso` es una vuelta del hilo.
+
+    El proyecto que no contesta en la primera queda pendiente, y se le vuelve a preguntar cada vez más tarde. De su
+    primera respuesta tampoco se avisa: un agente ya acabado pudo hacerlo antes de arrancar, y la lista no dice cuándo.
     """
 
     SIN_ACABAR = ("trabajando", "esperando")
 
-    def __init__(self, proyectos, agentes, avisar):
+    def __init__(self, proyectos, agentes, avisar, reloj=time.monotonic):
         self._proyectos = proyectos
         self._agentes = agentes
         self._avisar = avisar
         self._cerrojo = threading.Lock()
+        self._reloj = reloj
         self._seguidos = {}  # id → (proyecto, estado)
+        self._olvidados = {}  # id → lo que se sabía de él: no se sigue aunque salga en la primera respuesta de su proyecto
+        # Solo los toca el hilo. Proyectos que aún no han contestado; None, que ni siquiera se sabe cuáles hay.
+        self._pendientes = []
+        self._espera = 0  # segundos entre los dos últimos intentos con los pendientes
+        self._reintento = 0  # cuándo toca el siguiente, en el `reloj`
         self._novedad = threading.Event()  # hay uno nuevo al que seguir, o hay que acabar
         self._fin = False
 
@@ -359,15 +369,42 @@ class VigiaDeAgentes:
         self._novedad.set()
 
     def olvidar(self, id):
-        """Deja de seguirlo: lo para o lo borra la persona. Devuelve lo que se sabía, para `seguir` si al final no sale."""
+        """Deja de seguirlo: lo para o lo borra la persona. Devuelve lo que se sabía; si al final no sale, `recuperar`."""
         with self._cerrojo:
-            return self._seguidos.pop(id, None)
+            self._olvidados[id] = self._seguidos.pop(id, None)
+            return self._olvidados[id]
+
+    def recuperar(self, id):
+        """Al final no se ha parado: se le sigue como antes, si se le seguía o ha salido mientras tanto."""
+        with self._cerrojo:
+            sabido = self._olvidados.pop(id, None)
+        if sabido:
+            self.seguir(sabido[0], id, sabido[1])
 
     def primera_vuelta(self):
-        for proyecto in self._proyectos():
-            for agente in self._preguntar(proyecto) or ():
+        self._pendientes, self._espera, self._reintento = None, 0, self._reloj()
+        self.paso()
+
+    def _quedan_pendientes(self):
+        return self._pendientes is None or bool(self._pendientes)
+
+    def _repasar_pendientes(self):
+        """Los que haya ahora: uno que se ha borrado no va a contestar nunca."""
+        try:
+            hay = self._proyectos()
+        except Exception:
+            traceback.print_exc()
+            return
+        self._pendientes = [proyecto for proyecto in hay if self._pendientes is None or proyecto in self._pendientes]
+
+    def _empezar_a_seguir(self, proyecto, lista):
+        """Con la primera respuesta de un pendiente. Del que se lanzó desde aquí ya se sabe más: se deja como está."""
+        self._pendientes.remove(proyecto)
+        with self._cerrojo:
+            for agente in lista:
                 if agente["auto"] and agente["estado"] in self.SIN_ACABAR:
-                    self.seguir(proyecto, agente["id"], agente["estado"])
+                    donde = self._olvidados if agente["id"] in self._olvidados else self._seguidos
+                    donde[agente["id"]] = donde.get(agente["id"]) or (proyecto, agente["estado"])
 
     def _preguntar(self, proyecto):
         """Sus agentes, o None si ahora no se sabe: se vuelve a preguntar en la siguiente vuelta."""
@@ -379,14 +416,24 @@ class VigiaDeAgentes:
     def paso(self):
         with self._cerrojo:
             antes = dict(self._seguidos)
-        for proyecto in dict.fromkeys(de for de, _ in antes.values()):
+        proyectos = [de for de, _ in antes.values()]
+        toca = self._quedan_pendientes() and self._reloj() >= self._reintento
+        if toca:
+            self._repasar_pendientes()
+            proyectos += self._pendientes or ()
+        for proyecto in dict.fromkeys(proyectos):
             lista = self._preguntar(proyecto)
             if lista is None:
                 continue
+            if proyecto in (self._pendientes or ()):
+                self._empezar_a_seguir(proyecto, lista)
             ahora = {agente["id"]: agente for agente in lista}
             for id, (de, estado) in antes.items():
                 if de == proyecto:
                     self._comparar(id, proyecto, estado, ahora.get(id))
+        if toca:  # desde que acaba: con muchos que no contestan, la vuelta puede durar más que la espera
+            self._espera = min(self._espera * 2, ESPERA_MAXIMA) or CADA_AGENTES
+            self._reintento = self._reloj() + self._espera
 
     def _comparar(self, id, proyecto, antes, agente):
         estado = agente["estado"] if agente else None
@@ -403,12 +450,15 @@ class VigiaDeAgentes:
             self._avisar(proyecto, agente)
 
     def pausa(self):
-        """Segundos hasta la siguiente vuelta; None si no hay a quién seguir."""
+        """Segundos hasta la siguiente vuelta; None si no hay a quién seguir ni proyecto pendiente."""
         with self._cerrojo:
             estados = {estado for _, estado in self._seguidos.values()}
-        if not estados:
-            return None
-        return CADA_AGENTES_QUIETOS if estados == {"esperando"} else CADA_AGENTES
+        esperas = []
+        if estados:
+            esperas.append(CADA_AGENTES_QUIETOS if estados == {"esperando"} else CADA_AGENTES)
+        if self._quedan_pendientes():
+            esperas.append(max(0, self._reintento - self._reloj()))
+        return min(esperas, default=None)
 
     def empezar(self):
         threading.Thread(target=self._vigilar, name="vigia-de-agentes", daemon=True).start()

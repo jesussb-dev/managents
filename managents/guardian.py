@@ -55,6 +55,8 @@ MENSAJES = {
         "subida": "A «{principal}» no se sube directamente: abre una rama y una PR.",
         "sin_puerta": "la puerta de fusión está puesta en git, pero falta {ruta}. Que la persona repita: managents reglas activar",
         "averia": "El guardián de ManAgents ha fallado y, por seguridad, rechaza la acción: {error}",
+        "carpeta": "No se sabe en qué carpeta actúa «{orden}»: depende de una variable o de otra orden, o esa carpeta aún no existe. Repítela sola y con la ruta entera: «cd /ruta/entera && …» o «git -C /ruta/entera …».",
+        "repo": "No se sabe a qué repo va «{orden}». Repítela con el repo escrito: «gh -R dueño/repo …».",
         "rota": "{ruta}: {error}",
     },
     "en": {
@@ -79,6 +81,8 @@ MENSAJES = {
         "subida": "“{principal}” is not pushed to directly: open a branch and a PR.",
         "sin_puerta": "the merge gate is set in git, but {ruta} is missing. The person has to repeat: managents reglas activar",
         "averia": "The ManAgents guardian failed and, to be safe, rejects the action: {error}",
+        "carpeta": "It is not known which folder “{orden}” acts on: it depends on a variable or on another command, or that folder does not exist yet. Repeat it on its own and with the full path: “cd /full/path && …” or “git -C /full/path …”.",
+        "repo": "It is not known which repo “{orden}” goes to. Repeat it with the repo written out: “gh -R owner/repo …”.",
         "rota": "{ruta}: {error}",
     },
 }
@@ -86,6 +90,10 @@ MENSAJES = {
 
 class ReglaRota(Exception):
     pass
+
+
+class SinSaber(Exception):
+    """No se sabe en qué carpeta o en qué repo actúa una orden, y la decisión depende de ello. Lleva la clave del mensaje."""
 
 
 # ---------------------------------------------------------------- órdenes de una línea de terminal
@@ -101,6 +109,12 @@ _SHELLS = {"sh", "bash", "zsh", "dash"}
 # Lo que un shell lee como órdenes con `source`: lo que le llega. Sin nada detrás, es que sigue un `<(…)`.
 _ENTRADA = re.compile(r"/dev/(stdin|fd/\d+)|/proc/self/fd/\d+")
 _ABREN, _CIERRAN = {"{", "if", "while", "until", "for", "select", "case"}, {"}", "fi", "done", "esac"}
+_BUCLES = {"while", "until", "for", "select"}
+_MUEVEN = {"cd", "pushd", "popd"}
+# De las `_PREVIAS`, las que siguen en este mismo shell: con las demás, un `cd` no mueve nada.
+_DE_ESTE_SHELL = {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "time", "command", "builtin"}
+# Con una de estas en la línea, una variable puede cambiar sin que se vea su nombre.
+_CAMBIAN_VALORES = {"eval", "source", ".", "read", "mapfile", "readarray", "declare", "typeset", "local", "readonly", "getopts", "let", "alias", "trap"}
 # `$(…)` o `…`, sin mirar en qué comillas están: solo para lo que `_recorre` no sabe seguir. Una comilla invertida
 # escapada es texto: se consume junto a su barra, para no abrir nada con ella.
 _SUSTITUCION = re.compile(r"\\[\\`]|\$\(([^()]*)\)|`((?:[^`\\]|\\.)*)`", re.S)
@@ -129,13 +143,99 @@ class Orden:
         self.partes = [self.programa, *resto] if partes else []
         self.texto = " ".join(self.partes)
         self.dentro = ()  # los subshells en los que va, de fuera adentro: un `cd` de dentro no sale de ellos
+        self.crudas = partes  # como `todas`, con las marcas de lo que se sustituye y de lo que va entre comillas
+        self.valores = {}  # lo que vale aquí cada variable de la que se sabe
+        self.rodean = self.bucles = ()  # ver `_Pieza`
+        self.cadena, self.cierta, self.a_la_vez, self.define, self.de_la_linea = None, True, False, False, False
+
+    def situar(self, pieza, de_la_linea):
+        """Lo que hace falta para saber si una asignación o un `cd` suyos valen para las órdenes que siguen."""
+        self.dentro, self.rodean, self.bucles, self.define = pieza.dentro, pieza.rodean, pieza.bucles, pieza.define
+        self.cadena, self.de_la_linea = pieza.cadena, de_la_linea
+        # Si se ejecuta siempre. Si no, solo se sabe que lo ha hecho en lo que sigue con `&&`.
+        self.cierta = pieza.primera and not pieza.en_bloque and not self.cadena.de_fondo
+        # Si lo que sigue, aunque sea con `&&`, puede ir sin ella.
+        self.a_la_vez = self.ajena or pieza.en_tuberia or self.cadena.con_o and not self.cierta
+
+    def meter(self, suyas, otro_shell):
+        """Las órdenes que ejecuta ella van donde va ella. En este mismo shell, no se sabe si llegan a hacerse."""
+        for suya in suyas:
+            if not otro_shell and not suya.dentro:
+                suya.a_la_vez, suya.bucles = True, (*self.bucles, *suya.bucles)
+            suya.dentro = (*self.dentro, *([self] if otro_shell else []), *suya.dentro)
+            suya.rodean = (*self.rodean, *suya.rodean)
+        return suyas
+
+    def sabidas(self):
+        """`globales` y lo que va detrás del programa, con las variables ya cambiadas; None, lo que no se sabe."""
+        return [_lo_que_vale(cruda, self.valores) for cruda in self.crudas[1:]]
 
     def carpeta(self, base):
-        """Dónde actúa: la de la sesión, o la que diga `git -C`."""
-        for opcion, valor in zip(self.globales, self.globales[1:]):
+        """Dónde actúa: `base`, o la que diga `git -C`. None si no se sabe."""
+        for opcion, valor in zip(self.globales, self.sabidas()[1:]):
             if opcion == "-C":
-                base = os.path.join(base, os.path.expanduser(valor))
+                base = _si_existe(_desde(base, valor))
         return base
+
+
+def _si_existe(ruta):
+    """Una carpeta que no está puede crearse en la misma línea, o no llegar a entrarse en ella: no se sabe."""
+    return ruta if ruta and os.path.isdir(ruta) and os.access(ruta, os.X_OK) else None
+
+
+def _desde(base, ruta):
+    return None if ruta is None or base is None and not os.path.isabs(ruta) else os.path.join(base or "/", ruta)
+
+
+class _Palabra(str):
+    """Una palabra como la da `shlex`, que guarda en `marcada` qué había entre comillas."""
+
+
+_DUDOSO = "\0?"  # a partir de aquí no se sabe qué va entre comillas
+# Lo que pone `_con_marcas`: `\0l` delante de lo que es texto, y `\0,` donde empiezan y acaban unas comillas.
+_MARCAS = re.compile(r"\0[l,?]")
+_COMILLAS = re.compile(r"\\.|\$'(?:[^'\\]|\\.)*'|'[^']*'|\"(?:[^\"\\]|\\.)*\"", re.S)
+_EN_PALABRA = re.compile(r"\0l(.)|\0,|\$(\w+)|\$\{(\w+)\}|([$`*?\[{\\\0])", re.S)
+
+
+def _con_marcas(texto):
+    def marcar(hallado):
+        entero = hallado[0]
+        if entero[0] == "\\":
+            return "\0l" + entero
+        if entero[0] == '"':
+            return '\0,"' + re.sub(r"[~*?\[]|(?<!\$)\{", lambda h: "\0l" + h[0], entero[1:-1]) + '"\0,'
+        if entero[0] == "$":
+            return "$\0," + entero[1:]
+        return "\0,'" + re.sub(r"[$~*?\[{`\\]", lambda h: "\0l" + h[0], entero[1:-1]) + "'\0,"
+
+    return _COMILLAS.sub(marcar, texto)
+
+
+def _lo_que_vale(palabra, valores):
+    """Lo que el shell deja de una palabra, o None si no se ve con certeza: por una variable que no está en `valores`, una
+    sustitución, un comodín, o porque no se sabe qué iba entre comillas."""
+    texto = getattr(palabra, "marcada", None)
+    if texto is None:
+        texto = str(palabra)
+        if "$" in texto:
+            return None
+    casa = re.match(r"~[^/]*", texto)
+    if casa:
+        if re.search(r"[\0$]", casa[0]):
+            return None
+        suya = valores.get("~") if casa[0] == "~" else os.path.expanduser(casa[0])
+        if not suya or suya[0] == "~":
+            return None
+        texto = texto[casa.end() :]
+    valor, copiado = "", 0
+    for hallado in _EN_PALABRA.finditer(texto):
+        nombre = hallado[2] or hallado[3]
+        if hallado[4] or nombre and nombre not in valores:
+            return None
+        valor += texto[copiado : hallado.start()] + (valores[nombre] if nombre else hallado[1] or "")
+        copiado = hallado.end()
+    return (suya if casa else "") + valor + texto[copiado:] or None
 
 
 def _trozos(linea, seguro):
@@ -153,12 +253,28 @@ def _trozos(linea, seguro):
     return trozos + ["\n" if t.isspace() else t for t in re.split(r"(\s+|[;&|()\n]+|<(?=\0))", resto) if t.strip(" \t") or "\n" in t]
 
 
+class _Cadena:
+    """Unas órdenes seguidas con `&&`, `||` o `|`, hasta un `;`, un `&` o un salto de línea."""
+
+    def __init__(self):
+        self.empezada = self.espera = self.tubo = False  # `espera`: acaba en un signo tras el que un salto no la corta
+        self.con_o = self.de_fondo = False
+
+
 class _Pieza:
     """Los trozos de una orden simple, y si es un shell quien lee lo que escribe o lo que se le da."""
 
-    def __init__(self, tras_un_shell=False, arrastra=(), dentro=()):
+    def __init__(self, grupos, tras_un_shell=False, arrastra=()):
         self.trozos = []
-        self.dentro = dentro
+        shell = next(n for n in range(len(grupos) - 1, -1, -1) if not n or grupos[n].abre.endswith("("))
+        self.dentro = tuple(grupo for grupo in grupos if grupo.abre.endswith("("))
+        self.rodean = tuple(uno for grupo in grupos for uno in (grupo, grupo.cadena))
+        self.bucles = tuple(grupo for grupo in grupos[shell:] if grupo.abre in _BUCLES)  # los de su mismo shell
+        self.en_bloque = shell < len(grupos) - 1
+        self.cadena = grupos[-1].cadena
+        self.primera, self.en_tuberia = not self.cadena.empezada, self.cadena.tubo
+        self.cadena.empezada, self.cadena.espera, self.cadena.tubo = True, False, False
+        self.define = False  # si es el nombre de una función
         self.al_shell = False  # si lo que escribe le llega a un shell
         self.arrastra = list(arrastra)  # las que escriben por ella: las de su `<(…)`, o las del grupo que redirige
         self.lo_lee = tras_un_shell  # si lo que se le da lo lee un shell: también el de un grupo, `{ bash; } <<FIN`
@@ -181,12 +297,13 @@ class _Grupo:
         self.ahora = []  # las que escriben en el próximo `|`
         self.acabadas = []  # las de las tuberías de antes: salen por donde salga el grupo
         self.con_shell = False
+        self.cadena, self.nombre = _Cadena(), None  # `nombre`: lo que va delante de un paréntesis
 
 
 def _piezas(trozos, al_shell):
     """Las órdenes simples, sabiendo de cada una si lo que escribe le llega a un shell por una tubería, aunque sea tras
     cerrar el grupo en que está. `al_shell`: si a uno le llega lo que escriba todo ello."""
-    piezas, grupos, actual, tras_tuberia, todos = [], [_Grupo()], None, False, []
+    piezas, grupos, actual, tras_tuberia = [], [_Grupo()], None, False
 
     def acaba():
         nonlocal actual
@@ -212,14 +329,12 @@ def _piezas(trozos, al_shell):
         elif grupo.abre == ">(":
             grupos[-1].ahora += escriben
         elif not actual:  # detrás solo caben redirecciones. Lo de un `$(…)` es parte de la orden, no de lo que escribe
-            empieza(_Pieza(grupo.con_shell, escriben, subshells()))
-
-    def subshells():
-        return tuple(id(grupo) for grupo in todos if grupo in grupos and grupo.abre.endswith("("))
+            if grupo.nombre and not escriben:
+                grupo.nombre.define = True
+            empieza(_Pieza(grupos, grupo.con_shell, escriben))
 
     def abre(*como):
         grupos.append(_Grupo(*como))
-        todos.append(grupos[-1])  # guardados, para que dos no compartan `id`
 
     def empieza(pieza):
         nonlocal actual
@@ -228,40 +343,52 @@ def _piezas(trozos, al_shell):
         grupos[-1].ahora.append(pieza)
 
     for trozo in trozos:
-        if set(trozo) <= _SEPARADORES or trozo.endswith("(") and set(trozo) <= _SEPARADORES | set("<>"):
+        vacia = not trozo and actual and actual.trozos  # `git -C '' push`: es una palabra, y sin ella `-C` se come la siguiente
+        if not vacia and set(trozo) <= _SEPARADORES or trozo.endswith("(") and set(trozo) <= _SEPARADORES | set("<>"):
             for signo in re.findall(r"\|\||&&|\|&|[<>]\(|[^<>]", trozo):
                 if signo in ("<(", ">("):
                     if not actual:
-                        empieza(_Pieza(dentro=subshells()))
+                        empieza(_Pieza(grupos))
                     abre(signo, actual)
                     actual = None
                 elif signo == "(" and actual and actual.trozos and actual.trozos[-1].endswith("$"):
                     abre("$(", actual)
                     actual = None
                 elif signo == "(":
+                    nombre = actual if actual and actual.trozos and not actual.trozos[-1].endswith("=") else None
                     acaba()
                     abre("(")
+                    grupos[-1].nombre = nombre
                 elif signo == ")" and grupos[-1].abre.endswith("("):
                     cierra()
                 elif signo in ("|", "|&"):
                     acaba()
+                    for pieza in grupos[-1].ahora:
+                        pieza.en_tuberia = True
+                    grupos[-1].cadena.espera = grupos[-1].cadena.tubo = True
                     grupos[-1].antes += grupos[-1].ahora
                     grupos[-1].ahora = []
                 elif not (signo == "\n" and tras_tuberia):
                     acaba()
                     grupos[-1].acabadas += grupos[-1].antes + grupos[-1].ahora
                     grupos[-1].antes, grupos[-1].ahora = [], []
+                    cadena = grupos[-1].cadena
+                    if signo in ("&&", "||"):
+                        cadena.espera, cadena.con_o = True, cadena.con_o or signo == "||"
+                    elif signo != "\n" or not cadena.espera:
+                        cadena.de_fondo = signo == "&"
+                        grupos[-1].cadena = _Cadena()
                 tras_tuberia = signo in ("|", "|&") or signo == "\n" and tras_tuberia
             continue
         tras_tuberia = False
         if not actual or all(t in _PREVIAS for t in actual.trozos):  # aquí empieza una orden
             if trozo in _ABREN:
                 acaba()
-                grupos.append(_Grupo("{"))
-            elif trozo in _CIERRAN and grupos[-1].abre == "{":
+                grupos.append(_Grupo(trozo))
+            elif trozo in _CIERRAN and grupos[-1].abre in _ABREN:
                 cierra()
         if not actual:
-            empieza(_Pieza(dentro=subshells()))
+            empieza(_Pieza(grupos))
         actual.trozos.append(trozo)
     acaba()
     for pieza in piezas if al_shell else []:
@@ -282,30 +409,69 @@ def ordenes(linea, hondura=0, al_shell=False):
         return []
     halladas = []
     lectura = _leer(linea)
-    for pieza in _piezas(_trozos(lectura.limpio, lectura.seguro), al_shell):
+    quienes = {}  # qué orden lleva cada sustitución y cada documento
+    for pieza in _piezas(_palabras(lectura), al_shell):
         orden = _orden(pieza.trozos)
-        orden.dentro = pieza.dentro
+        orden.situar(pieza, de_la_linea=not hondura)
         halladas.append(orden)
-        for cruda in _ejecuta(orden):
-            suyas = _de_otro_shell(cruda, lectura, hondura)
-            for suya in suyas:  # `eval` es este mismo shell; `bash -c`, otro
-                suya.dentro = (*orden.dentro, *([] if orden.programa == "eval" else [id(orden)]), *suya.dentro)
-            halladas += suyas
+        for trozo in pieza.trozos:
+            quienes.update((marca, orden) for marca in re.findall(r"\0([sd]\d+)", trozo))
+        for cruda in _ejecuta(orden):  # `eval` es este mismo shell; `bash -c`, otro
+            halladas += orden.meter(_de_otro_shell(cruda, lectura, hondura), orden.programa != "eval")
+        # Un `cd` de lo que llega a un shell por una tubería se queda en él, pero no se sabe qué lee cada uno.
         if pieza.al_shell:
             for cruda in _escribe(orden):
-                halladas += _de_otro_shell(cruda, lectura, hondura)
+                halladas += orden.meter(_de_otro_shell(cruda, lectura, hondura), False)
         if pieza.al_shell or pieza.lo_lee:
             for cruda in orden.cadenas:
-                halladas += _de_otro_shell(cruda, lectura, hondura)
+                halladas += orden.meter(_de_otro_shell(cruda, lectura, hondura), False)
             for cual in orden.documentos:
                 lectura.documentos[cual].al_shell = True
 
-    for documento in lectura.documentos:
+    for numero, documento in enumerate(lectura.documentos):
+        quien = quienes.get(f"d{numero}")
         if documento.al_shell:
-            halladas += ordenes(documento.cuerpo if documento.literal else _sin_una_barra(documento.cuerpo), hondura + 1)
+            cuerpo = documento.cuerpo if documento.literal else _sin_una_barra(documento.cuerpo)
+            halladas += _aparte(ordenes(cuerpo, hondura + 1), quien)
         if not documento.literal:  # el shell sustituye dentro del documento, lo lea quien lo lea
-            halladas += _sustituidas(_leer(documento.cuerpo, documento=True), hondura)
-    return halladas + _sustituidas(lectura, hondura)
+            halladas += _aparte(_sustituidas(_leer(documento.cuerpo, documento=True), hondura), quien)
+    return halladas + _sustituidas(lectura, hondura, quienes)
+
+
+class _Aparte:
+    """El shell de una sustitución o de un documento, que `ordenes` da al final: empieza donde esté la orden que lo lleva."""
+
+    def __init__(self, quien):
+        self.quien = quien
+
+
+def _aparte(halladas, quien):
+    shell = _Aparte(quien)
+    for orden in halladas:
+        orden.dentro = (shell, *orden.dentro)
+    return halladas
+
+
+def _palabras(lectura):
+    """Los trozos de una lectura. Los que se entienden enteros llevan, además, qué iba entre comillas."""
+    limpio, trozos = lectura.limpio, _trozos(lectura.limpio, lectura.seguro)
+    # Con comillas dentro de un `$(…)` o de un `${…}`, `shlex` puede emparejarlas de otra manera: solo vale lo de antes.
+    dudosos = [limpio.find(f"\0s{n}\0") for n, hallada in enumerate(lectura.halladas) if re.search(r"['\"\\]", _leer(hallada).limpio)]
+    dudosos += [hallado.start() for hallado in re.finditer(r"\$\{\w*[^\w}]", limpio)]
+    hasta = min(dudosos, default=len(limpio)) if lectura.entero else 0
+    marcado = _con_marcas(limpio[:hasta]) + (_DUDOSO + limpio[hasta:] if dudosos or not lectura.entero else "")
+    marcados = _trozos(marcado, len(marcado))
+    if [_MARCAS.sub("", t) for t in marcados if t != _DUDOSO] != trozos:
+        marcados = [_DUDOSO]
+    seguras = next((n for n, t in enumerate(marcados) if _DUDOSO in t), len(marcados))
+    tilde_entre_comillas = re.search(r"['\"\\]~", limpio)
+    palabras = [_Palabra(t) for t in trozos]
+    for n, palabra in enumerate(palabras):
+        if n < seguras:
+            palabra.marcada = marcados[n]
+        elif palabra.startswith("~") and tilde_entre_comillas:
+            palabra.marcada = "$"  # no se sabe si es la suya
+    return palabras
 
 
 class _Documento:
@@ -434,7 +600,7 @@ def _leer(texto, documento=False):
             antes = texto[: hallado.start()].rsplit("\n", 1)[-1]
             _apunta(_Documento(antes, bool(hallado[1]), hallado[2], False, hallado[4]), hallado.start(), lectura)
             lectura.sobra += [(hallado.start(), hallado.start(3)), (hallado.start(4), hallado.end())]
-    limpio, copiado, lectura.seguro = "", 0, None
+    limpio, copiado, lectura.seguro, lectura.entero = "", 0, None, entero
     for desde, hasta in sorted({*lectura.sobra, *((donde, donde) for donde in (*lectura.marcas, lectura.hasta))}):
         limpio += texto[copiado:desde]
         if desde == hasta == lectura.hasta:
@@ -450,12 +616,13 @@ def _leer(texto, documento=False):
     return lectura
 
 
-def _sustituidas(lectura, hondura):
+def _sustituidas(lectura, hondura, quienes={}):
     halladas = []
-    for linea in lectura.halladas:
-        halladas += ordenes(linea, hondura + 1)
+    for numero, linea in enumerate(lectura.halladas):
+        quien = quienes.get(f"s{numero}")
+        halladas += _aparte(ordenes(linea, hondura + 1), quien)
         if linea.startswith("("):  # `$((…))`: en la aritmética, las comillas simples no hacen texto lo de dentro
-            halladas += _sustituidas(_leer(linea, documento=True), hondura + 1)
+            halladas += _aparte(_sustituidas(_leer(linea, documento=True), hondura + 1), quien)
     return halladas
 
 
@@ -531,23 +698,31 @@ def _orden(trozos):
             pendiente = trozo
         else:
             partes.append(trozo)
-    asignaciones = []
+    asignaciones, sueltas, ajena, en_otra = [], len(partes), False, False
     while partes:
         if _ASIGNACION.match(partes[0]):
             asignaciones.append(partes.pop(0))
         elif os.path.basename(partes[0]) in _PREVIAS:
             previa = os.path.basename(partes.pop(0))
+            ajena = ajena or previa not in _DE_ESTE_SHELL
             while partes and partes[0].startswith("-"):
-                if partes.pop(0) in ("-u", "-g", "-C") and previa in ("env", "sudo"):
+                opcion = partes.pop(0)
+                en_otra = en_otra or opcion.startswith(("-C", "--chdir") if previa == "env" else ("-D", "--chdir")) and previa in ("env", "sudo")
+                if opcion in ("-u", "-g", "-C") and previa in ("env", "sudo"):
                     del partes[:1]
         elif os.path.basename(partes[0]) in ("timeout", "xargs", "nice"):
             partes.pop(0)
+            ajena = True
             while partes and (partes[0].startswith("-") or re.fullmatch(r"[\d.]+[smhd]?|\{\}", partes[0])):
                 partes.pop(0)
         else:
             break
     orden = Orden([_ES_SUSTITUCION.sub("", p) for p in partes], [_ES_SUSTITUCION.sub("", a) for a in asignaciones], salidas)
     orden.crudas, orden.cadenas, orden.documentos = partes, cadenas, documentos
+    orden.ajena = ajena  # si la ejecuta otro programa: un `cd` suyo no mueve a este shell
+    orden.en_otra = en_otra  # si la lleva a otra carpeta quien la ejecuta: `env -C`
+    orden.asigna = asignaciones if len(asignaciones) == sueltas else []  # solas; delante de una orden, valen para ella
+    orden.asignadas = asignaciones
     return orden
 
 
@@ -651,6 +826,121 @@ def _lo_encuentra(nombres, desde, control):
         control = os.path.dirname(control)
 
 
+# ---------------------------------------------------------------- en qué carpeta va cada orden
+
+class _Estado:
+    """Dónde puede estar un shell. `luego`: las que se suman al acabar la cadena, si el `cd` pudo no hacerse."""
+
+    def __init__(self, ahora):
+        self.ahora, self.luego, self.cadena = ahora, (), None
+
+
+def con_carpetas(linea, carpeta):
+    """Cada orden de una línea y las carpetas en las que puede ir, sin contar su `git -C`. None es una que no se sabe.
+
+    Solo se sabe la que se ve en la propia línea y ya existe. Un `cd` que puede no hacerse deja también la de antes."""
+    halladas = ordenes(linea)
+    mueven = [orden for orden in halladas if orden.programa in _MUEVEN]
+    con_vuelta = {bucle for orden in mueven for bucle in orden.bucles}  # la vuelta siguiente empieza donde acabó esta
+    # Una función se define en un sitio y va en otro; con CDPATH, `cd x` no es `./x`.
+    perdida = bool(mueven) and ("CDPATH" in linea or any(o.define or o.programa == "function" for o in halladas))
+    valores = _Valores(linea, halladas)
+    estados, vistas = {(): _Estado((_si_existe(carpeta),))}, []
+    for orden in halladas:
+        desde = _estado_de(orden, estados, vistas)
+        if perdida or con_vuelta.intersection(orden.rodean):
+            desde = (None,)
+        vistas = _juntas(vistas, desde)
+        orden.desde, orden.valores = desde, valores.para(orden)
+        yield orden, (None,) if orden.en_otra else desde
+        valores.apunta(orden)
+        if orden.programa in _MUEVEN:
+            nuevas = tuple(dict.fromkeys(_adonde(orden, una) for una in desde))
+            vistas = _juntas(vistas, nuevas)
+            estado = estados.setdefault(orden.dentro, _Estado(desde))
+            if orden.a_la_vez:
+                estado.ahora = _juntas(desde, nuevas)
+            else:
+                if not orden.cierta:
+                    estado.luego, estado.cadena = _juntas(estado.luego, desde), orden.cadena
+                estado.ahora = nuevas
+
+
+def _juntas(unas, otras):
+    juntas = tuple(dict.fromkeys((*unas, *otras)))
+    return juntas if len(juntas) <= 16 else (*juntas[:16], None)
+
+
+def _estado_de(orden, estados, vistas):
+    """Las carpetas en las que puede estar su shell al llegar a ella: si es nuevo, las de quien lo abre."""
+    sin_quien = False  # si no se ha visto quién lo abre: entonces, todas las de la línea
+    for n in range(len(orden.dentro), -1, -1):
+        shell = orden.dentro[:n]
+        if shell in estados and sin_quien:
+            return vistas
+        if shell in estados:
+            estado = estados[shell]
+            if estado.cadena not in orden.rodean:
+                estado.ahora, estado.luego, estado.cadena = _juntas(estado.ahora, estado.luego), (), None
+            return estado.ahora
+        if isinstance(shell[-1], _Aparte):
+            if shell[-1].quien:
+                return shell[-1].quien.desde
+            sin_quien = True
+
+
+def _adonde(orden, desde):
+    """La carpeta a la que lleva un `cd` o un `pushd`, o None. El shell resuelve los `..` sin mirar los enlaces."""
+    crudas = orden.crudas[1:]
+    while crudas and crudas[0] in (("-L", "--") if orden.programa == "cd" else ("--",)):
+        crudas = crudas[1:]
+    if orden.programa == "popd" or len(crudas) > 1 or not crudas and orden.programa == "pushd" or crudas and re.match("[-+]", crudas[0]):
+        return None
+    ruta = _desde(desde, _lo_que_vale(crudas[0], orden.valores) if crudas else orden.valores.get("~"))
+    return _si_existe(ruta and os.path.normpath(ruta))
+
+
+def _asignada(cruda, valores):
+    """(nombre, valor) de `S=/x`; el valor es None si no se sabe, y los dos si no pone una variable, como `S+=x`."""
+    hallada = re.fullmatch(r"([A-Za-z_]\w*)=(.*)", getattr(cruda, "marcada", cruda), re.S)
+    if not hallada:
+        return None, None
+    palabra = _Palabra(hallada[2])
+    if hasattr(cruda, "marcada"):
+        palabra.marcada = hallada[2]
+    return hallada[1], _lo_que_vale(palabra, valores)
+
+
+class _Valores:
+    """Las variables que se sabe lo que valen: las que se ponen una sola vez en la línea, a la vista, y nada más las nombra."""
+
+    def __init__(self, linea, halladas):
+        lectura = _leer(linea)
+        if lectura.entero:  # lo que solo es texto de un documento no cambia nada, aunque nombre la variable
+            linea = "\n".join((lectura.limpio, *(documento.cuerpo for documento in lectura.documentos if not documento.literal)))
+        self.linea, self.puestos = linea, {}
+        self.fijos = {} if re.search(r"\bHOME\+?=|\bunset\b.*\bHOME\b", linea) else dict.fromkeys(("~", "HOME"), os.path.expanduser("~"))
+        parte_distinto = bool(re.search(r"\bIFS\b", linea))  # `$S`, sin comillas, puede partirse por otro sitio
+        if parte_distinto:
+            self.fijos.pop("HOME", None)
+        self.ninguno = parte_distinto or any(orden.programa in _CAMBIAN_VALORES for orden in halladas)
+
+    def para(self, orden):
+        if not orden.de_la_linea:  # las de un texto que ejecuta otro shell las cambia antes el de fuera
+            return self.fijos
+        return self.fijos | {n: valor for n, (valor, cadena) in self.puestos.items() if cadena is None or cadena in orden.rodean}
+
+    def apunta(self, orden):
+        if self.ninguno or not orden.de_la_linea or orden.dentro or orden.a_la_vez:
+            return
+        for cruda in orden.asigna:
+            nombre, valor = _asignada(cruda, self.para(orden))
+            nombrada = len(re.findall(rf"(?:(?<![\w-])|-\w+?){nombre}\b", self.linea))  # `printf -vR` la cambia; `gh -R`, no
+            usada = len(re.findall(rf"\${nombre}\b|\$\{{{nombre}\}}", self.linea))
+            if valor and nombrada - usada == 1 and not re.search(r"[\s*?\[]", valor):  # sin comillas, se partiría
+                self.puestos[nombre] = valor, None if orden.cierta else orden.cadena
+
+
 # ---------------------------------------------------------------- comprobaciones que no caben en un patrón
 
 _REGENERABLES = {"node_modules", "__pycache__", "target", "dist", "build", ".pytest_cache", ".angular", ".venv", "venv"}
@@ -663,11 +953,13 @@ def _ejecutar(orden, carpeta):
 def worktree_con_ignorados(orden, carpeta):
     """`git worktree remove` borra sin avisar lo que git ignora; lo que se vuelve a generar no cuenta."""
     base = orden.carpeta(carpeta)
-    for ruta in (p for p in orden.partes[3:] if not p.startswith("-")):
-        ruta = os.path.join(base, os.path.expanduser(ruta))
+    for sabida in (s for p, s in zip(orden.partes[3:], orden.sabidas()[len(orden.globales) + 2 :]) if not p.startswith("-")):
+        ruta = _desde(base, sabida)
+        if ruta is None:
+            raise SinSaber("carpeta")
         if not os.path.isdir(ruta):
             continue
-        estado = _ejecutar(["git", "-C", ruta, "status", "--ignored", "--porcelain", "-z"], base)
+        estado = _ejecutar(["git", "-C", ruta, "status", "--ignored", "--porcelain", "-z"], ruta)
         if estado.returncode != 0:
             return True
         for linea in estado.stdout.split("\0"):
@@ -682,6 +974,8 @@ def npx_sin_dependencia(orden, carpeta):
     pedidos = [p for p in orden.partes[1:] if not p.startswith("-") and p != "exec"]
     if not pedidos:
         return False
+    if carpeta is None:
+        raise SinSaber("carpeta")
     nombre = re.sub(r"(?<=.)@.*", "", pedidos[0])
     aqui = Path(carpeta).resolve()
     for lugar in (aqui, *aqui.parents):
@@ -699,6 +993,8 @@ def npx_sin_dependencia(orden, carpeta):
 def rama_ya_fusionada(orden, carpeta):
     """Si se sube a la rama de una PR que ya se fusionó. Sin GitHub no hay PR; si `gh` no contesta, no se sabe."""
     base = orden.carpeta(carpeta)
+    if base is None:
+        raise SinSaber("carpeta")
     rama = _ejecutar(["git", "branch", "--show-current"], base).stdout.strip()
 
     def ejecutar(que):
@@ -957,6 +1253,7 @@ _CON_VALOR = {
     "-A", "--author-email", "-b", "--body", "-F", "--body-file", "-t", "--subject", "--match-head-commit", "-R", "--repo",
     "-X", "--method", "-f", "--raw-field", "--field", "-H", "--header", "--input", "-q", "--jq", "--template", "--cache", "--hostname", "-p", "--preview",
 }
+_SIN_SABER = "\0"  # detrás de una palabra de `gh` de la que no se sabe lo que vale
 _MUTACIONES = re.compile(r"mergePullRequest|mergeBranch|enablePullRequestAutoMerge|createCommitOnBranch|updateRefs?\b")
 _DE_GITHUB = re.compile(r"(?i)^mcp__.*github.*__(merge_pull_request|enable_pr_auto_merge|push_files|create_or_update_file|delete_file)$")
 
@@ -1241,9 +1538,9 @@ def estado_del_flujo(flujo, comprobaciones):
     return None if any(c["conclusion"] == "SUCCESS" for c in suyas) else ("ci_saltada", [])
 
 
-def _de_gh(orden):
-    """(palabras sueltas, opciones → valor) de una orden de `gh`."""
-    palabras, opciones, partes = [], {}, [*orden.globales, *orden.partes[1:]]
+def _de_gh(partes):
+    """(palabras sueltas, opciones → valor) de lo que va detrás de `gh`."""
+    palabras, opciones, partes = [], {}, list(partes)
     while partes:
         parte = partes.pop(0)
         if not parte.startswith("-") or parte == "-":
@@ -1448,6 +1745,24 @@ class Guardian:
                             return donde
         return None
 
+    def _seria_un_control(self, orden, carpetas):
+        """Si una orden que va en una carpeta que no se sabe cuál es cambiaría un control, de ser la suya. Solo por lo que se
+        ve que escribe o quita: con cualquier palabra, `npm config` ya lo parecería."""
+        quita, nombres = _arrasa(orden)
+        rutas = [(ruta, False) for ruta in escritos(orden)] + [(ruta, True) for ruta in quita]
+        rutas = [(ruta, entera) for ruta, entera in rutas if ruta and not ruta.startswith(("/", "~"))]
+        controles = self._los_de_aqui(carpetas) if rutas else set()
+        if str(self.propia) in controles:
+            controles |= {os.path.join(self.propia, nombre) for nombre in os.listdir(self.propia)}
+        for control in controles:
+            suya = os.path.dirname(control)
+            for ruta, entera in rutas:
+                for una in glob.glob(os.path.join(glob.escape(suya), ruta), include_hidden=True) or [os.path.join(suya, ruta)]:
+                    una = os.path.normpath(una)
+                    if una == control or entera and control.startswith(f"{una.rstrip('/')}/") and _lo_encuentra(nombres, una, control):
+                        return True
+        return False
+
     # `antes` y cada `_mirar…` devuelven (decisión, motivo), o None si no tienen nada que decir.
 
     def antes(self, aviso):
@@ -1495,13 +1810,16 @@ class Guardian:
         return None
 
     def _mirar_orden(self, linea, carpeta, aviso):
-        preguntar, donde = None, {(): carpeta}  # en qué carpeta va cada subshell
-        for orden in ordenes(linea):
-            aqui = next(donde[orden.dentro[:n]] for n in range(len(orden.dentro), -1, -1) if orden.dentro[:n] in donde)
+        preguntar, donde = None, {(): carpeta}  # en qué carpeta va cada subshell, con los `cd` al pie de la letra
+        for orden, posibles in con_carpetas(linea, carpeta):
+            dentro = tuple(shell for shell in orden.dentro if not isinstance(shell, _Aparte))
+            aqui = next(donde[dentro[:n]] for n in range(len(dentro), -1, -1) if dentro[:n] in donde)
             if orden.programa in ("cd", "pushd"):
-                aqui = donde[orden.dentro] = os.path.join(aqui, os.path.expanduser(orden.partes[-1] if len(orden.partes) > 1 else "~"))
-            # Para los controles, en la duda, valen todas: un `cd` puede no haber llegado a hacerse.
-            carpetas = list(dict.fromkeys((carpeta, aqui, *donde.values())))
+                aqui = donde[dentro] = os.path.join(aqui, os.path.expanduser(orden.partes[-1] if len(orden.partes) > 1 else "~"))
+            # En la duda, valen todas: un `cd` puede no haber llegado a hacerse. Y, para los controles, también las que no
+            # existen: `cd $X/.claude` dice bastante.
+            posibles = _juntas(posibles, (aqui,) if _si_existe(aqui) else ())
+            carpetas = list(dict.fromkeys((carpeta, aqui, *donde.values(), *(una for una in posibles if una))))
             if orden.programa == "managents" and orden.partes[1:2] in (["reglas"], ["rules"]) and orden.partes[2:3] not in (["estado"], ["probar"]):
                 return "deny", self._di("mando")
             if _sin_verificar(orden):
@@ -1517,47 +1835,95 @@ class Guardian:
             tocado = None if preguntar else self._control_que_cambia(orden, carpetas)
             if tocado:
                 preguntar = ("ask" if self.modo == "claude" else "deny"), self._di("controles", fichero=tocado)
+            elif None in posibles and self._seria_un_control(orden, carpetas):
+                return "deny", self._sin_saber("carpeta", orden)
             for regla in self.reglas.de_orden:
                 if not regla.patron.search(orden.texto):
                     continue
-                if regla.comprobacion and not COMPROBACIONES[regla.comprobacion](orden, aqui):
-                    continue
-                if not self.memoria.gastar(regla.id, "claude"):
-                    return "deny", self.de_regla(regla)
+                motivo = self._incumple(regla, orden, posibles)
+                if motivo and not self.memoria.gastar(regla.id, "claude"):
+                    return "deny", motivo
             if orden.programa == "gh":
-                decision = self._mirar_gh(orden, aqui)
+                decision = self._mirar_gh(orden, posibles)
                 if decision:
                     return decision
         return preguntar
 
+    def _incumple(self, regla, orden, posibles):
+        """Por qué se rechaza una orden que casa con esa regla: porque la incumple en alguna de sus carpetas, o porque no se
+        sabe en cuál va y la regla lo necesita. None si la cumple."""
+        sin_saber = None
+        for carpeta in posibles if regla.comprobacion else ():
+            try:
+                if COMPROBACIONES[regla.comprobacion](orden, carpeta):
+                    break
+            except SinSaber as error:
+                sin_saber = self._sin_saber(str(error), orden)
+        else:
+            if regla.comprobacion:
+                return sin_saber
+        return self.de_regla(regla)
+
+    def _sin_saber(self, clave, orden):
+        return self._di(clave, orden=orden.texto[:120])
+
     # ------------------------------------------------------------ la puerta local de fusión
 
-    def _mirar_gh(self, orden, carpeta):
-        palabras, opciones = _de_gh(orden)
+    def _mirar_gh(self, orden, posibles):
+        escrita = [*orden.globales, *orden.partes[1:]], dict(a.split("=", 1) for a in orden.asignaciones if "=" in a)
+        sabida = [s or p + _SIN_SABER for p, s in zip(escrita[0], orden.sabidas())], {
+            nombre: valor or _SIN_SABER for nombre, valor in (_asignada(a, orden.valores) for a in orden.asignadas) if nombre
+        }
+        motivo = None
+        for carpeta in posibles:
+            # También tal como está escrita: una variable no quita la puerta de la carpeta.
+            for lectura in [sabida] if carpeta is None or sabida == escrita else [sabida, escrita]:
+                try:
+                    suyo = self._no_deja_la_puerta(orden, *lectura, carpeta)
+                except SinPuerta as error:
+                    return "deny", self._di("sin_puerta", ruta=error)
+                except SinSaber as error:
+                    suyo = self._sin_saber(str(error), orden)
+                motivo = motivo or suyo
+        if motivo and orden.partes[1:2] != ["api"] and self.memoria.gastar("puerta-fusion", "claude"):
+            return None
+        return motivo and ("deny", motivo)
+
+    def _no_deja_la_puerta(self, orden, partes, puestas, carpeta):
+        """Por qué no puede ir ahí una orden de `gh`, o None. `SinSaber` si depende de una carpeta o un repo que no se sabe."""
+        palabras, opciones = _de_gh(partes)
         fusiona = palabras[:2] == ["pr", "merge"] and not {"--help", "-h", "--disable-auto"} & set(opciones)
         if not fusiona and palabras[:1] != ["api"]:
             return None
-        dicho = [opciones.get("-R") or opciones.get("--repo"), *palabras[1:]]
-        puestas = dict(a.split("=", 1) for a in orden.asignaciones if "=" in a)
-        dicho.append(puestas.get("GH_REPO"))
+        dicho = [opciones.get("-R") or opciones.get("--repo"), *palabras[1:], puestas.get("GH_REPO")]
         servidor = opciones.get("--hostname") or puestas.get("GH_HOST") or os.environ.get("GH_HOST", "")
+        palabras = [palabra.removesuffix(_SIN_SABER) for palabra in palabras]
         if fusiona:
-            repo = next((repo_de(d, servidor) for d in dicho if d and ("://" in d or d not in palabras)), None)
+            suyo = next((d for d in dicho if d and ("://" in d or d.removesuffix(_SIN_SABER) not in palabras)), "")
+            repo = repo_de(suyo.removesuffix(_SIN_SABER), servidor) if suyo else None
+            sin_saber = not repo and suyo.endswith(_SIN_SABER)
         else:
             en_ruta = re.search(r"(?:^|https?://([^/:\s]+)\S*/|/)repos/([\w.-]+/[\w.-]+)", " ".join(palabras[1:]))
             repo = _con_su_servidor(en_ruta[1] or servidor, en_ruta[2]) if en_ruta else None
-        try:
-            puerta = puerta_de_repo(self.propia, repo) if repo else puerta_de_carpeta(self.propia, carpeta)
-        except SinPuerta as error:
-            return "deny", self._di("sin_puerta", ruta=error)
+            sin_saber = bool(re.search(r"(?:^|/)repos/[^/\s]*(?:/[^/\s]*)?[$`]", " ".join(palabras[1:])))
+        if sin_saber or servidor.endswith(_SIN_SABER):
+            puertas = (self.propia / "puertas").glob("*.json")  # sin ninguna puesta, da igual a cuál vaya
+            if any(puertas) and (fusiona or self._escribe_en_la_principal(palabras, opciones, orden)):
+                raise SinSaber("repo")
+            return None
+        if not repo and carpeta is None:
+            if fusiona or self._escribe_en_la_principal(palabras, opciones, orden):
+                raise SinSaber("carpeta")
+            return None
+        puerta = puerta_de_repo(self.propia, repo) if repo else puerta_de_carpeta(self.propia, carpeta)
         if puerta is None:
             return None
         if fusiona:
+            if carpeta is None and not palabras[2:3]:
+                raise SinSaber("carpeta")
             motivo = self._no_se_fusiona(puerta, palabras[2:3], opciones, orden, carpeta)
-            if motivo and self.memoria.gastar("puerta-fusion", "claude"):
-                return None
-            return motivo and ("deny", f"{self._di('fusion', repo=puerta.repo, motivo=motivo)}\n{self._di('excepcion', id='puerta-fusion')}")
-        return self._otra_via(puerta) if self._escribe_en_la_principal(palabras, opciones, orden, puerta) else None
+            return motivo and f"{self._di('fusion', repo=puerta.repo, motivo=motivo)}\n{self._di('excepcion', id='puerta-fusion')}"
+        return self._otra_via(puerta)[1] if self._escribe_en_la_principal(palabras, opciones, orden, puerta.principal) else None
 
     def _no_se_fusiona(self, puerta, pr, opciones, orden, carpeta):
         """Por qué no se puede fusionar esa PR, o None si las pruebas de su commit constan en verde."""
@@ -1586,15 +1952,15 @@ class Guardian:
         return " ".join(dicho)
 
     @staticmethod
-    def _escribe_en_la_principal(palabras, opciones, orden, puerta):
-        """Si una llamada a la API fusiona o mueve la rama principal sin pasar por `gh pr merge`."""
+    def _escribe_en_la_principal(palabras, opciones, orden, principal=None):
+        """Si una llamada a la API fusiona o mueve la rama principal sin pasar por `gh pr merge`. Sin saber cuál es, cualquiera."""
         if palabras[1:2] == ["graphql"]:
             return bool(_MUTACIONES.search(orden.texto))
         metodo = (opciones.get("-X") or opciones.get("--method") or "").upper()
         con_datos = {"-f", "-F", "--field", "--raw-field", "--input"} & set(opciones)
         if metodo == "GET" or not metodo and not con_datos:
             return False
-        principal = re.escape(puerta.principal)
+        principal = re.escape(principal) if principal else ".+"
         return bool(re.search(rf"/pulls/\d+/merge$|/merges$|/git/refs/heads/{principal}$|/contents/|/merge-upstream$", " ".join(palabras[1:2]).split("?")[0]))
 
     def _otra_via(self, puerta):

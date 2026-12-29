@@ -689,13 +689,14 @@ class LasComprobaciones(ConSkills):
 
     def test_se_mira_en_la_carpeta_a_la_que_va_la_orden(self):
         vistas = []
+        (self.repo / "sub").mkdir()
         regla = {**FUSION, "id": "mira", "patron": "^npx ", "comprobacion": "npx_sin_dependencia", "salta": ["npx a"], "no_salta": ["b"]}
         with mock.patch.dict(guardian.COMPROBACIONES, {"npx_sin_dependencia": lambda orden, carpeta: vistas.append(carpeta)}):
             reglas = guardian.Reglas({}, [guardian.Regla("x", regla)])
             suyo = guardian.Guardian(reglas, self.memoria, self.skills, self.propia, "claude")
             for linea in ("npx a", "cd sub && npx a", "(cd sub && ls); npx a", "bash -c 'cd sub'; npx a", "(cd sub; npx a)"):
-                suyo.antes({"tool_name": "Bash", "tool_input": {"command": linea}, "cwd": "/r"})
-        self.assertEqual(vistas, ["/r", "/r/sub", "/r", "/r", "/r/sub"])
+                suyo.antes({"tool_name": "Bash", "tool_input": {"command": linea}, "cwd": str(self.repo)})
+        self.assertEqual([os.path.relpath(vista, self.repo) for vista in vistas], [".", "sub", ".", ".", "sub"])
 
     def test_un_worktree_con_ficheros_ignorados(self):
         self.git("init", "-q")
@@ -746,6 +747,205 @@ class LasComprobaciones(ConSkills):
         ):
             with respuesta:
                 self.assertEqual(guardian.rama_ya_fusionada(self.orden("git push"), "/x"), esperado)
+
+
+SUBIR = {
+    "id": "subir", "tipo": "orden", "patron": "^git push", "motivo": "Ya se fusionó.", "comprobacion": "rama_ya_fusionada",
+    "salta": ["git push"], "no_salta": ["git pull"],
+}
+QUITAR = {
+    "id": "quitar", "tipo": "orden", "patron": "^git worktree remove", "motivo": "Perderías algo.", "comprobacion": "worktree_con_ignorados",
+    "salta": ["git worktree remove x"], "no_salta": ["git worktree list"],
+}
+NPX = {
+    "id": "npx", "tipo": "orden", "patron": "^npx ", "motivo": "No es del proyecto.", "comprobacion": "npx_sin_dependencia",
+    "salta": ["npx prettier"], "no_salta": ["npm ci"],
+}
+
+
+class EnQueCarpeta(ConSkills):
+    """Dónde cree el guardián que va cada orden. «Va» es donde la ejecuta bash de verdad."""
+
+    def setUp(self):
+        super().setUp()
+        self.skill("git-github", reglas=[SUBIR, QUITAR, NPX])
+        self.casa = self.raiz / "casa"
+        for carpeta in ("a/sub", "a/$S", "a/{x}", "b/sub", "a/con espacio", "lejos/hondo", "-", "casa/a"):
+            (self.repo / carpeta if carpeta != "casa/a" else self.raiz / carpeta).mkdir(parents=True)
+        (self.repo / "enlace").symlink_to(self.repo / "lejos/hondo")
+        parche = mock.patch.dict(os.environ, {"HOME": str(self.casa)})
+        parche.start()
+        self.addCleanup(parche.stop)
+
+    def cree(self, linea):
+        """Las carpetas del último `git push` de la línea, desde el repo; None, si alguna no se sabe."""
+        vistas = [[orden.carpeta(una) for una in posibles] for orden, posibles in guardian.con_carpetas(linea, str(self.repo)) if "push" in orden.partes]
+        return {una and os.path.relpath(os.path.realpath(una), self.repo) for una in vistas[-1]}
+
+    def va(self, linea):
+        """Lo mismo, pero ejecutándola, con un `git` que solo apunta dónde está."""
+        programas, apunte = self.raiz / "bin", self.raiz / "apunte"
+        programas.mkdir(exist_ok=True)
+        apunte.write_text("")
+        (programas / "git").write_text(f'''#!/bin/bash
+[ "$1" = -C ] && {{ [ -z "$2" ] || cd "$2" || exit 1; shift 2; }}
+[ "$1" != worktree ] || mkdir -p "$3"
+[ "$1" != push ] || pwd -P >> "{apunte}"
+''')
+        (programas / "git").chmod(0o755)
+        entorno = {"PATH": f"{programas}:/usr/bin:/bin", "HOME": str(self.casa), "S": str(self.repo / "b"), "OLDPWD": str(self.repo / "b")}
+        subprocess.run(["bash", "-c", linea], cwd=self.repo, env=entorno, capture_output=True, stdin=subprocess.DEVNULL, timeout=20)
+        return {os.path.relpath(una, self.repo) for una in apunte.read_text().splitlines()}
+
+    def test_una_variable_que_se_ve_en_la_linea_se_sigue(self):
+        r = self.repo
+        for linea, donde in (
+            (f"S={r}; cd $S/a; git push", "a"), (f'S={r}/a; cd "$S" && git push', "a"), (f"S={r}; cd ${{S}}/a && git push", "a"), (f"S='{r}/a'\ncd $S\ngit push", "a"),
+            (f'S="{r}"; T=$S/a; cd "$T"/sub; git push', "a/sub"), ("S=a && cd $S && git push", "a"), (f"S={r}/a; git -C $S push", "a"),
+            (f"S={r}/a; (cd $S && git push)", "a"), (f"S={r}/a; (cd $S); git push", "."), ("cd $HOME/a; git push", "../casa/a"), ("cd ~/a; git push", "../casa/a"),
+            ("cd; git push", "../casa"), ("git -C ~/a push", "../casa/a"), ("cd a; git -C sub push", "a/sub"), ("cd 'a/con espacio' && git push", "a/con espacio"),
+            ('cd "a/{x}" && git push', "a/{x}"), ("cd enlace && cd .. && git push", "."), (f"S={r}/a; cd $S && git commit -m \"$(cat <<'F'\nS y `S`\nF\n)\" && git -C $S/sub push", "a/sub"),
+            (f"S={r}/a; cd $S; cat > /dev/null <<'F'\nS=x\nF\ngit push", "a"), ("S=a; cd '$S'; git push", None), ("cd a && cd '$S' && git push", "a/$S"),
+        ):
+            with self.subTest(linea):
+                self.assertEqual(self.va(linea), {donde or "."})
+                self.assertEqual(self.cree(linea), {donde})
+
+    def test_la_que_no_se_sabe_no_se_da_por_buena(self):
+        for linea in (
+            "cd $S", 'cd "$S"', "cd ${S}", "cd ${N:-b}", "cd $OLDPWD", "cd -", 'cd "$(echo b)"', "cd $(echo b)", "cd `echo b`", "cd b*", "cd {b,c}", "cd '~'", "cd \\~", "cd ''",
+            "cd a b", "cd -P enlace", "cd nada", "popd", "pushd", "pushd a; popd", "pushd -L b", "git worktree add nuevo && cd nuevo", "mkdir -p nuevo; cd nuevo",
+            # La variable no vale lo que parece.
+            "S=a; S=b; cd $S", "S=a; S+=/sub; cd $S", "S=a true; cd $S", "env S=a; cd $S", "false && S=a; cd $S", "true || S=a; cd $S", "if false; then S=a; fi; cd $S",
+            "(S=a); cd $S", "S=a & cd $S", "S=a | true; cd $S", "S=a; unset S; cd $S", "S=a; read S <<< b; cd $S", "S=a; printf -v S b; cd $S", "S=a; printf -vS b; cd $S", "S=a; eval S=b; cd $S", "S=a; n=S; printf -v $n b; for S in b; do :; done; cd $S",
+            'S=a; cd $S"ub"', "S=a; cd \"$\"S", "S=a; cd $'S'", "S=a; cd \\$S", 'bash -c "S=a; cd $S; git push"; false', 'S="a/con espacio"; cd $S', "IFS=/; S=a/sub; cd $S",
+            "HOME=$PWD/b; cd ~", "HOME=$PWD/b; cd", "f() { S=b; }; S=a; f; cd $S", ": ${S:=a}; cd $S", 'echo "$(echo "x")"; S=a; cd \'$S\'',
+            # La carpeta, tampoco.
+            "for i in 1 2; do git push; cd a; done", "f() { cd a; }; f", "cd b; CDPATH=../a; cd sub",
+            # Las comillas no son lo que parecen.
+            "S=a; echo '\\'; cd '$S'", 'S=a; Sub=b; cd $S"ub"', 'S=a; Sub=b; cd "$S"ub', "ub=b; cd $'u'b", "echo \"$(echo '\"')'; S=a; '$(echo '\"')\"; cd $S", 'echo "$(echo "x")"; cd \'~/a\'',
+            # La cambia algo que no se ve, u otro shell no la tiene.
+            "S=a; . ./entorno.sh; cd $S", "S=a; bash -c 'cd $S; git push'",
+        ):
+            with self.subTest(linea):
+                self.assertIn(None, self.cree(linea if "git push" in linea else f"{linea}\ngit push"))
+
+    def test_un_cd_que_puede_no_hacerse_deja_tambien_la_de_antes(self):
+        for linea in (
+            "false && cd a; git push", "true || cd a; git push", "true || cd a && git push", "cd a & git push", "cd a | git push", "cd a | true; git push", "env cd a; git push",
+            "if false; then cd a; fi; git push", "case x in y) cd a;; esac; git push", "true | { cd a; }; git push", "echo 'cd a' | bash; git push", "false && eval 'cd a'; git push",
+            "false && cd a\ngit push", "false && {\ncd a; }; git push", "false &&\ncd a; git push",
+        ):
+            with self.subTest(linea):
+                self.assertEqual((self.va(linea), self.cree(linea)), ({"."}, {".", "a"}))
+
+    def test_si_se_hace_seguro_solo_vale_la_nueva(self):
+        """Que la rama de la carpeta de antes esté fusionada no estorba a lo que se hace en otra."""
+        for linea in (
+            "true && cd a && git push", "cd a || exit; git push", "true; cd a; git push", "cd b; cd ../a; git push", "bash -c 'cd a && git push'", "(true; cd a; git push)",
+            "if true; then cd a && git push; fi", 'cd a; echo "$(git push)"', 'cd a; x="$(git push)"; cd ../b', "cd a; bash <<'F'\ngit push\nF", "cd a; cat <<F\n$(git push)\nF\ncd ../b",
+            'cd b; echo "$(cd ../a; git push)"', "cd a &&\ngit push", "true && cd a && bash -c 'git push'",
+        ):
+            with self.subTest(linea):
+                self.assertEqual((self.va(linea), self.cree(linea)), ({"a"}, {"a"}))
+
+    def test_en_una_linea_que_no_se_entiende_una_sustitucion_puede_ir_en_cualquiera(self):
+        self.assertEqual(self.cree('cd a\necho "$(git push)\ncd ../b'), {".", "a", "b"})
+
+    def fingir_gh(self, fusionadas):
+        de_verdad = guardian._ejecutar
+
+        def ejecutar(orden, carpeta):
+            if orden[0] != "gh":
+                return de_verdad(orden, carpeta)
+            return subprocess.CompletedProcess(orden, 0, "MERGED\n" if os.path.realpath(carpeta) in fusionadas else "OPEN\n", "")
+
+        parche = mock.patch.object(guardian, "_ejecutar", ejecutar)
+        parche.start()
+        self.addCleanup(parche.stop)
+
+    def test_subir_tras_un_cd_con_variable(self):
+        """El error de verdad: la carpeta se tomaba al pie de la letra, no existía, y el guardián fallaba."""
+        for repo in ("abierta", "fusionada"):
+            subprocess.run(["git", "init", "-q", "-b", "rama", self.raiz / repo / "wt"], check=True)
+            subprocess.run(["git", "remote", "add", "origin", "git@github.com:yo/faro.git"], cwd=self.raiz / repo / "wt", check=True)
+        self.fingir_gh({str(self.raiz / "fusionada/wt")})
+        bien, mal = self.raiz / "abierta", self.raiz / "fusionada"
+        for linea in (f"S={bien}; cd $S/wt\ngit push", f'S={bien}; git -C "$S/wt" push -u origin rama', f"cd {mal}/wt; S={bien}; cd $S/wt; git push"):
+            with self.subTest(linea):
+                self.assertEqual(self.bash(linea), (None, ""))
+        for linea in (f"S={mal}; cd $S/wt; git push", f"S={mal}; git -C $S/wt push", f"cd {mal}/wt; false && cd {bien}/wt; git push", f"cd {mal}/wt && git -C '' push",
+                      f'cd {bien}/wt; x="$(git push)"; cd {mal}/wt'):  # esta sobra, pero ya se rechazaba: aquí no se afloja nada
+            with self.subTest(linea):
+                decision, motivo = self.bash(linea)
+                self.assertEqual(decision, "deny")
+                self.assertTrue(motivo.startswith("Regla «subir»") or "-C ''" in linea, motivo)
+        for linea in ("cd $S/wt; git push", "git -C $S push", "cd nada; git push", f"env -C {mal}/wt git push", f"cd {bien}/wt; for d in a; do cd $d; git push; done"):
+            with self.subTest(linea):
+                decision, motivo = self.bash(linea)
+                self.assertEqual(decision, "deny")
+                self.assertTrue(motivo.startswith("No se sabe en qué carpeta actúa «git push»"), motivo)
+        self.assertEqual(self.bash("cd $S; git status; git -C $S log; npm ci; ls"), (None, ""))  # nada de eso depende de cuál sea
+
+    def test_una_excepcion_vale_tambien_si_no_se_sabe(self):
+        self.memoria.permitir("subir")
+        self.assertEqual(self.bash("cd $S; git push"), (None, ""))
+        self.assertEqual(self.bash("cd $S; git push")[0], "deny")
+
+    def test_un_worktree_que_no_se_sabe_cual_es_no_se_quita(self):
+        def git(*orden):
+            subprocess.run(["git", "-c", "user.name=p", "-c", "user.email=p@example.invalid", *orden], cwd=self.repo, check=True, capture_output=True)
+
+        git("init", "-q")
+        (self.repo / ".gitignore").write_text("notas.md\n")
+        git("add", ".gitignore")
+        git("commit", "-qm", "x")
+        for nombre in ("limpio", "con-notas"):
+            git("worktree", "add", "-q", f"../{nombre}")
+        (self.raiz / "con-notas/notas.md").touch()
+        for linea, dicho in (
+            (f"S={self.raiz}; git worktree remove $S/limpio", None), (f"S={self.raiz}; cd $S; git -C repo worktree remove ../limpio", None),
+            (f"cd $N; git worktree remove {self.raiz}/limpio", None),
+            (f"S={self.raiz}; git worktree remove $S/con-notas", "Regla «quitar»"), (f"cd $N; git worktree remove {self.raiz}/con-notas", "Regla «quitar»"),
+            (f"S={self.raiz}/repo; cd / && git -C $S worktree remove ../con-notas", "Regla «quitar»"),
+            ("cd $N; git worktree remove ../con-notas", "No se sabe"), ("git worktree remove $N/con-notas", "No se sabe"), ("git worktree remove ../con*", "No se sabe"),
+            ('git worktree remove "$(echo ../con-notas)"', "No se sabe"), ("for d in ../con-notas; do git worktree remove $d; done", "No se sabe"),
+        ):
+            with self.subTest(linea):
+                decision, motivo = self.bash(linea)
+                self.assertEqual(decision, dicho and "deny")
+                self.assertTrue(motivo.startswith(dicho or ""), motivo)
+
+    def test_npx_no_se_mira_en_la_carpeta_de_la_sesion_si_no_es_esa(self):
+        (self.repo / "package.json").write_text('{"devDependencies": {"prettier": "3"}}')
+        self.assertEqual(self.bash("npx prettier"), (None, ""))
+        self.assertTrue(self.bash(f"S={self.raiz}/casa; cd $S; npx prettier")[1].startswith("Regla «npx»"))
+        self.assertTrue(self.bash("cd $N; npx prettier")[1].startswith("No se sabe"))
+
+    def test_un_control_en_una_carpeta_que_no_se_sabe(self):
+        (self.repo / ".claude").mkdir()
+        (self.repo / ".claude/settings.local.json").write_text("{}")
+        for modo in ("claude", "agente"):
+            for linea in ("S=.claude; cd $S; rm settings.local.json", f"S={self.repo}; cd $S/.claude && echo x > settings.local.json", "cd $N/.claude && rm settings.json"):
+                with self.subTest(linea, modo=modo):
+                    self.assertEqual(self.bash(linea, modo=modo)[0], "ask" if modo == "claude" else "deny")
+            for linea in (
+                'cd "$(echo .claude)"; rm settings.local.json', "cd $N; echo x > settings.local.json", "cd $N && rm -rf *", "cd $N; cp /tmp/x reglas.json",
+                "cd $N; echo '{}' > ajustes.json",
+            ):
+                with self.subTest(linea, modo=modo):
+                    decision, motivo = self.bash(linea, modo=modo)
+                    self.assertEqual(decision, "deny")
+                    self.assertTrue(motivo.startswith("No se sabe"), motivo)
+            for linea in ("cd $N && rm -rf dist", "cd $N; echo x > notas.md", "cd $N; cp /tmp/x .", "cd $N; npm config get x", "cd $N; cat settings.json", "cd $N && find . -name '*.pyc' -delete", "cd $N; rm -rf /tmp/x"):
+                with self.subTest(linea, modo=modo):
+                    self.assertEqual(self.bash(linea, modo=modo), (None, ""))
+
+    def test_ninguna_linea_rara_hace_fallar_al_guardian(self):
+        for linea in ("cd", "cd '", 'cd "$(', "cd $", "cd ${", "cd ~nadie/x", "cd \\", "git -C", "git -C $S", "S=", "cd $((1+1))", "f(", "()", "cd <(ls)", "pushd +1", "$S", "cd >x", "cd a &&"):
+            for suya in (linea, f"{linea}; git push", f"{linea}\ngh pr merge 3 && npx prettier", f"S={linea}; git worktree remove $S"):
+                with self.subTest(suya):
+                    self.assertNotIn("ha fallado", self.bash(suya)[1])
 
 
 class LasApagadas(ConSkills):

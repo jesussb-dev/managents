@@ -1409,8 +1409,8 @@ async function accionarAgente(agente, accion) {
   }
 }
 
-// El agente de una tarea, si lo tiene: trabaja en la rama que lleva su nombre.
-const agenteDe = (tarea) => (estado.agentes || []).find((agente) => agente.auto && agente.rama === tarea.rama);
+// El agente de una tarea, si lo tiene. No se mira su rama: la de los de antes no lleva la huella de su tarea.
+const agenteDe = (tarea) => (estado.agentes || []).find((agente) => agente.auto && agente.rama_de_su_tarea === tarea.rama);
 
 function repasarBotonesDeAgente() {
   for (const caja of document.querySelectorAll('[data-lanzador]')) caja.repasar();

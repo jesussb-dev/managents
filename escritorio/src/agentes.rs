@@ -66,10 +66,10 @@ impl Marcha {
         self.agentes.as_ref().is_none_or(|agentes| agentes.iter().any(|agente| agente.vivo || agente.fusionandose()))
     }
 
-    /// El agente de una tarea, si lo tiene: trabaja en la rama que lleva su nombre.
+    /// El agente de una tarea, si lo tiene.
     fn agente_de(&self, rama: Option<&str>) -> Option<&Agente> {
         let rama = rama?;
-        self.agentes.iter().flatten().find(|agente| agente.auto && agente.rama.as_deref() == Some(rama))
+        self.agentes.iter().flatten().find(|agente| agente.auto && agente.rama_de_su_tarea.as_deref() == Some(rama))
     }
 
     /// Alguno puede haber dejado algo escrito en la bóveda desde `antes`: el que no había acabado y ya sí o, la primera vez que se
@@ -571,6 +571,7 @@ mod pruebas {
             vivo,
             desde: None,
             rama: None,
+            rama_de_su_tarea: None,
             herramienta: "claude-code".into(),
             adjuntable: true,
             conservado: false,
@@ -614,7 +615,8 @@ mod pruebas {
     #[test]
     fn solo_se_ofrece_lanzar_si_la_tarea_no_tiene_agente() {
         let con = |agentes| Marcha { agentes, ..Default::default() };
-        let suyo = |estado: &str, auto| Agente { rama: Some("worktree-auto-x".into()), auto, ..uno("a", estado, false) };
+        let suyo =
+            |estado: &str, auto| Agente { rama_de_su_tarea: Some("worktree-auto-x".into()), auto, ..uno("a", estado, false) };
         let mira = |marcha: &Marcha| puede(marcha, "Faro/tarea/x", Some("worktree-auto-x"));
         assert_eq!(mira(&con(None)), Puede::NoSeSabe);
         assert_eq!(mira(&con(Some(vec![]))), Puede::Lanzar);

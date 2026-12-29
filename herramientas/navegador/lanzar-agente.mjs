@@ -17,7 +17,7 @@ const comprobar = (cierto, que) => {
   if (!cierto) throw new Error(`No se cumple: ${que}`);
   console.log(`✓ ${que}`);
 };
-const RAMA = 'worktree-auto-anadir-pruebas-del-cambio-de-hora-en-los';
+const RAMA = 'worktree-auto-anadir-pruebas-del-cambio-de-hora-en-los-1c4466';
 const CAJA = `[...document.querySelectorAll('[data-lanzador="${RAMA}"]')].find((caja) => caja.offsetParent)`;
 const OTRA = `[...document.querySelectorAll('[data-lanzador]:not([data-lanzador="${RAMA}"])')].find((caja) => caja.offsetParent)`;
 const ELIGE_OTRA = `!!${OTRA}?.querySelector('[role="group"]')`;

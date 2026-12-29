@@ -85,7 +85,8 @@ Un guion nuevo, aparte de `gancho.py`, que es solo de apuntar y sale siempre con
   Lo cargado se guarda por sesión y por subagente, porque cada uno tiene su contexto, y se olvida al
   compactar. Cuenta tanto si la invoca el agente como si la persona escribe `/skill`.
 - **B.** Rechaza las órdenes y los contenidos que incumplen una regla. Además, siempre: `--no-verify`,
-  tocar `hook.managents` o `core.hooksPath`, y editar los ajustes, las reglas o el guion.
+  tocar `hook.managents` o `core.hooksPath`, también con las variables `GIT_CONFIG…` (delante de la orden, con `export`,
+  `declare`, `typeset`, `local` o `readonly`), y editar los ajustes, las reglas o el guion.
 - **Si falla, bloquea** (`onFailure: "block"`, Claude Code 2.1.295 o posterior). Ensayado: también si el
   guion falta o se cuelga. Una regla mal escrita lo para todo hasta que se arregla.
 - **Se respeta** en modo automático, con `bypassPermissions` y en los subagentes (ensayado).

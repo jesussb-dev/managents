@@ -609,6 +609,25 @@ class LosControles(ConSkills):
             with self.subTest(orden):
                 self.assertEqual(self.bash(orden)[0], "deny")
 
+    def test_la_configuracion_de_git_no_se_cambia_con_una_variable(self):
+        """De cualquiera de las maneras en que le llega a git: la exporta la orden, o ya lo estaba, o lo hace `set -a`."""
+        for orden in (
+            "declare -x GIT_CONFIG_COUNT=1", "typeset -x GIT_CONFIG_COUNT=1; git commit", "f() { declare -gx GIT_CONFIG_COUNT=1; }; f; git commit", "f() { local -x GIT_CONFIG_COUNT=1; git commit; }; f",
+            "GIT_CONFIG_COUNT=1; declare -rx GIT_CONFIG_COUNT", "declare -r -x GIT_CONFIG_COUNT", "export GIT_CONFIG_COUNT; readonly GIT_CONFIG_COUNT=1", "readonly GIT_CONFIG_COUNT=1; git commit",
+            "set -a; GIT_CONFIG_COUNT=1; git commit", "set -a; declare GIT_CONFIG_COUNT=1; git commit", "set -o allexport; typeset -i GIT_CONFIG_COUNT+=1; git commit", "builtin declare -x A=1 GIT_CONFIG_GLOBAL=/x",
+            "bash -c 'declare -x GIT_CONFIG_COUNT=1; git commit'", "declare -x -- GIT_CONFIG_COUNT",
+        ):
+            with self.subTest(orden):
+                decision, motivo = self.bash(orden)
+                self.assertEqual(decision, "deny")
+                self.assertTrue(motivo.startswith("Los ganchos de git"), motivo)
+        for orden in (
+            "declare -p GIT_CONFIG_COUNT", "declare -px GIT_CONFIG_COUNT", "declare +x GIT_CONFIG_COUNT", "declare -x OTRA=GIT_CONFIG_COUNT", "declare -x MI_GIT_CONFIG=1", "typeset -x A=1; git commit -m x",
+            "echo GIT_CONFIG_COUNT=1", "unset GIT_CONFIG_COUNT", "set -a; A=1; git commit -m GIT_CONFIG_COUNT=1",
+        ):
+            with self.subTest(orden):
+                self.assertEqual(self.bash(orden), (None, ""))
+
     def test_lo_normal_pasa(self):
         for orden in (
             "git commit -m 'sin --no-verify'", "git commit -am -n", "git commit -mn", "git push -n", "git config core.hooksPath",

@@ -1946,8 +1946,13 @@ def _sin_verificar(orden):
 def _toca_ganchos(orden):
     if any(re.match(r"GIT_CONFIG", a) for a in orden.asignaciones):
         return True
-    if orden.programa == "export":
-        return any(p.startswith("GIT_CONFIG") for p in orden.partes[1:])
+    if orden.programa in _EXPORTAN:
+        suyas = [p for p in orden.partes[1:] if p.startswith("GIT_CONFIG")]
+        letras = "".join(p for p in orden.partes[1:] if re.match(r"-\w", p))
+        if orden.programa == "export" or not suyas:
+            return bool(suyas)
+        # Con un valor cuenta aunque no la exporte: puede estarlo ya, o haber un `set -a`. `declare -p` solo la enseña.
+        return "p" not in letras and ("x" in letras or any("=" in una for una in suyas))
     if orden.programa != "git":
         return False
     if any(_CONFIG_DE_GANCHOS.match(re.sub(r"^(-c|--config-env=)", "", g)) for g in orden.globales):

@@ -172,6 +172,12 @@ Por eso la segunda es la **unidad de systemd**, que deja todo el disco en solo l
 - la bóveda y su carpeta en los datos de ManAgents;
 - `/tmp`, los datos de OpenCode y las cachés (`~/.cache`, npm y Maven).
 
+La unidad lleva también `PrivateUsers=yes`. El systemd de usuario no es root y solo puede montar el disco así dentro de
+un espacio de usuarios propio. Desde la 254 lo crea él; antes había que pedirlo, y sin pedirlo se saltaba el aislamiento
+(visto en la 249 y la 252). Lo que el agente crea sigue siendo del usuario, y git y los sockets a los que llega por su
+grupo funcionan. A cambio, lo de root y lo de otros usuarios sale como de `nobody`: `sudo` no funciona, y `ssh`
+tampoco si hay algún fichero en `/etc/ssh/ssh_config.d`.
+
 systemd puede omitir ese aislamiento sin avisar si no consigue aplicarlo. La unidad comprueba antes de
 empezar que la carpeta personal no se puede escribir y, si se puede, no arranca.
 

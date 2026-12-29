@@ -1,6 +1,6 @@
 // El bloque «Servicios» cuando la consulta no contesta, contesta con error o dice que docker no responde: que se diga, que
 // se siga preguntando, que vuelva solo a su estado, que un tropiezo suelto no lo haga parpadear y que lo de un proyecto no
-// se pinte en otro. Las respuestas son de mentira y las esperas duran la décima parte. Acaba con código 1 si algo va mal.
+// se pinte en otro. Y la ventana del registro de un servicio, cuando la que no contesta es su consulta. Las respuestas son de mentira y las esperas duran la décima parte. Acaba con código 1 si algo va mal.
 // node servicios-sin-respuesta.mjs <carpeta de trabajo>   (con la demostración, en cualquiera de los dos idiomas; ver LEEME.md)
 import { readFileSync } from 'node:fs';
 import { conectar } from './cdp.mjs';
@@ -14,13 +14,25 @@ await c.ir('about:blank');
 await c.dormir(300);
 // Lo que contesta cada proyecto por sus servicios: «bien», «nunca», «a medias» (llegan las cabeceras y no el resto), «error»
 // o «docker» (contesta que docker no responde). `tarda`: ms antes de contestar. `retiene`: el proyecto que tarda en cargar.
+// `registro`: lo que contesta el de cualquier servicio, y `aMedias`, las consultas de registros que siguen esperando.
 await c.enviar('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
   const [pedir, esperar, tope] = [window.fetch, window.setTimeout, AbortSignal.timeout.bind(AbortSignal)];
-  window.montaje = { Faro: 'nunca', Marea: 'nunca', tarda: 0, retiene: null, agentes: 'bien', consultas: 0 };
+  window.montaje = { Faro: 'nunca', Marea: 'nunca', tarda: 0, retiene: null, agentes: 'bien', consultas: 0, registro: 'bien', registros: 0, aMedias: 0 };
   const contesta = (datos, status = 200) => new Response(JSON.stringify(datos), { status });
   const nunca = (signal) => new Promise((_, rechazar) => signal?.addEventListener('abort', () => rechazar(signal.reason)));
   const web = (nombre, mas) => contesta({ servicios: [{ id: 'web', nombre: 'Web de ' + nombre, tipo: 'compose', puerto: null, contenedores: [], detalle: '', estado: 'en_marcha', ...mas }] });
+  const registro = async (de, signal) => {
+    Object.assign(montaje, { registros: montaje.registros + 1, aMedias: montaje.aMedias + 1 });
+    try {
+      if (montaje.registro === 'nunca') return await nunca(signal);
+      return montaje.registro === 'error' ? contesta({ error: 'se ha roto (de mentira)' }, 500) : contesta({ registro: 'lo escrito por ' + de });
+    } finally {
+      montaje.aMedias -= 1;
+    }
+  };
   window.fetch = async (ruta, mas) => {
+    const [, suyo] = String(ruta).match(/^\\/api\\/registro\\?nombre=(\\w+)/) || [];
+    if (suyo) return registro(suyo, mas?.signal);
     const [, que, nombre] = String(ruta).match(/^\\/api\\/(\\w+)\\?nombre=(\\w+)$/) || [];
     if (que === 'proyecto') {
       const datos = await (await pedir(ruta, mas)).json();
@@ -145,6 +157,46 @@ await dira('y se pinta lo suyo', /Web de Marea/);
 await c.enviar('Page.addScriptToEvaluateOnNewDocument', { source: `Object.assign(montaje, { Faro: 'bien', Marea: 'bien', agentes: 'nunca' })` });
 await abrir();
 await dira('sin noticias de los agentes, los servicios se pintan igual', EN_MARCHA);
+
+// 7. El registro de un servicio no contesta: la ventana lo dice y se recupera, y los servicios se siguen mirando detrás.
+await c.enviar('Page.addScriptToEvaluateOnNewDocument', { source: `Object.assign(montaje, { agentes: 'bien', registro: 'nunca' })` });
+await abrir();
+await dira('los servicios, bien', EN_MARCHA);
+const VENTANA = `document.querySelector('dialog[aria-labelledby="titulo-registro"]')`;
+const leera = async (que, patron) => {
+  const bien = await c.hasta(`${VENTANA}.open && ${patron}.test(${VENTANA}.innerText)`, 9000).catch(() => false);
+  mira(que, Boolean(bien), await c.evaluar(`${VENTANA}.innerText`));
+};
+const REGISTRO = '[data-foco="registro-web"]';
+await montar({ registros: 0 });
+await c.clic(REGISTRO);
+await c.hasta('montaje.registros >= 1');
+mira('con el registro colgado, se sigue preguntando por los servicios', await consultas(5));
+mira('sin acumular consultas', await c.evaluar('montaje.aMedias <= 1'), await c.evaluar('montaje.aMedias'));
+await leera('la ventana dice que no responde', NO_RESPONDE);
+await c.captura(`${P}/registro-no-responde.png`);
+await montar({ registro: 'bien' });
+await leera('en cuanto contesta, se lee', /lo escrito por Marea/);
+mira('y ya no dice que no responde', !NO_RESPONDE.test(await c.evaluar(`${VENTANA}.innerText`)));
+await montar({ registro: 'error' });
+await leera('si deja de contestar, lo dice', ROTO);
+await leera('sin perder lo leído', /lo escrito por Marea/);
+await c.captura(`${P}/registro-lo-ultimo.png`);
+await montar({ registro: 'nunca', registros: 0 });
+await c.hasta('montaje.registros >= 1');
+await c.evaluar(`${VENTANA}.close()`);
+mira('al cerrar la ventana se corta su consulta', await c.hasta('montaje.aMedias === 0', 600).catch(() => false));
+await montar({});
+mira('y los servicios siguen', await consultas(3));
+await c.clic(REGISTRO);
+await montar({ registros: 0 });
+await pulsar('Faro');
+await c.hasta(`document.querySelector('h1').textContent === 'Faro'`, 8000, 'Faro');
+mira('al cambiar de proyecto se cierra la ventana', await c.hasta(`!${VENTANA}.open && montaje.aMedias === 0`, 1000).catch(() => false));
+await montar({ registro: 'bien' });
+await dira('se ven los servicios del otro', /Web de Faro/);
+await c.clic(REGISTRO);
+await leera('y su registro', /lo escrito por Faro/);
 
 console.log(mal ? `${mal} mal` : 'todo bien');
 process.exit(mal ? 1 : 0);

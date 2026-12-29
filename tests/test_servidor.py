@@ -2888,6 +2888,85 @@ class Agentes(ConServidor):
         self.assertEqual((estado, ruta.read_bytes()), (200, antes))
         self.assertIn("Bitácora: no se sabe si tiene una entrada", datos["informe"])
 
+    def test_con_las_tareas_ilegibles_hay_informe_lo_dice_y_al_poder_leerlas_se_completa(self):
+        ruta = self.notas / "Tareas.md"
+        self.hay()  # que no se haga ya un borrador al lanzarlo
+        self.acabado(*self.PRUEBAS, self.FIN, afirmaciones=self.CUENTA)
+        antes, de_vuelta = ruta.read_bytes(), self.ilegible(ruta)
+        self.listar()
+        estado, datos = self.pedir("GET", self.INFORME)
+        self.assertEqual((estado, datos.get("estado")), (200, "borrador"), datos)
+        self.assertIn(f"Tarea: no se sabe cómo está. No se puede leer {ruta}", datos["informe"])
+        self.assertNotIn("ya no está en Tareas.md", datos["informe"])
+        self.assertIn("✓ Pasan las pruebas", datos["informe"])
+        self.assertEqual(self.entradas_del_agente(), 1)
+        estado, datos = self.conservar()
+        self.assertEqual((estado, self.en_la_boveda()), (409, []))
+        self.assertIn("no se puede leer", datos["error"])
+        self.assertEqual(list(ruta.iterdir()), [])
+        de_vuelta()
+        self.assertEqual(ruta.read_bytes(), antes)
+        self.listar()
+        entero = self.borrador().read_text(encoding="utf-8")
+        self.assertIn("  - Tarea: sigue con `#auto`.", entero)
+        self.assertNotIn("falta:", entero)
+        self.assertEqual(self.entradas_del_agente(), 1)
+        self.assertEqual(self.conservar()[0], 200)
+
+    def test_con_las_tareas_ilegibles_se_ve_el_informe_de_uno_que_trabaja(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.ilegible(self.notas / "Tareas.md")
+        estado, datos = self.pedir("GET", self.INFORME)
+        self.assertEqual((estado, datos.get("estado")), (200, "trabajando"), datos)
+        self.assertIn("Tarea: no se sabe cómo está.", datos["informe"])
+
+    @unittest.skipIf(os.geteuid() == 0, "root lee también lo que no tiene permiso")
+    def test_con_las_tareas_sin_permiso_de_lectura_hay_informe_y_no_se_reescriben(self):
+        ruta = self.notas / "Tareas.md"
+        self.acabado(*self.PRUEBAS, self.FIN, afirmaciones=self.CUENTA)
+        antes = ruta.read_bytes()
+        ruta.chmod(0)
+        estado, datos = self.pedir("GET", self.INFORME)
+        ruta.chmod(0o644)
+        self.assertEqual((estado, ruta.read_bytes()), (200, antes), datos)
+        self.assertIn("Tarea: no se sabe cómo está.", datos["informe"])
+
+    def test_con_su_borrador_ilegible_se_vuelve_a_componer_sin_pisarlo(self):
+        self.acabado(*self.PRUEBAS, self.FIN, afirmaciones=self.DICE)
+        self.listar()
+        de_vuelta = self.ilegible(self.borrador())
+        estado, datos = self.pedir("GET", self.INFORME)
+        self.assertEqual((estado, datos.get("estado")), (200, "borrador"), datos)
+        self.assertIn("✓ Pasan las pruebas", datos["informe"])
+        self.assertEqual(list(self.borrador().iterdir()), [])
+        self.transcripcion.unlink()  # sin su sesión ya no hay de dónde: se dice qué fichero es
+        estado, datos = self.pedir("GET", self.INFORME)
+        self.assertEqual(estado, 500)
+        self.assertTrue(datos["error"].startswith(f"No se puede leer {self.borrador()}"), datos)
+        de_vuelta()
+        self.assertIn("✓ Pasan las pruebas", self.pedir("GET", self.INFORME)[1]["informe"])
+
+    def test_con_su_informe_conservado_ilegible_salen_los_agentes_y_las_tareas_y_no_se_pisa(self):
+        self.acabado(*self.PRUEBAS, self.FIN, afirmaciones=self.DICE)
+        self.assertEqual(self.conservar()[0], 200)
+        ruta = Path(self.apunte()["informe"])
+        tareas = self.notas / "Tareas.md"
+        tareas.write_text(tareas.read_text(encoding="utf-8").replace("#auto", "#revisar"), encoding="utf-8")
+        cuantas = len(self.pedir("GET", "/api/proyecto?nombre=Demo")[1]["tareas"])
+        self.ilegible(ruta)
+        self.panel._informes.clear()
+        self.assertTrue(self.listar()[0]["conservado"])  # ahí está, aunque ahora no se lea
+        datos = self.pedir("GET", "/api/proyecto?nombre=Demo")[1]
+        self.assertEqual(len(datos["tareas"]), cuantas)
+        (aviso,) = datos["aviso_sesiones"]
+        self.assertIn(str(ruta), aviso)
+        self.assertEqual(self.pedir("POST", "/api/archivar", {"proyecto": "Demo"})[0], 200)
+        estado, datos = self.pedir("GET", self.INFORME)
+        self.assertEqual(estado, 500)
+        self.assertTrue(datos["error"].startswith(f"No se puede leer {ruta}"), datos)
+        self.assertEqual(self.conservar()[0], 500)
+        self.assertEqual((list(ruta.iterdir()), self.borrador().exists()), ([], False))
+
     def test_si_la_bitacora_se_lee_pero_no_se_deja_escribir_tambien_hay_informe(self):
         self.acabado(*self.PRUEBAS, self.FIN, afirmaciones=self.CUENTA)
         with mock.patch.object(boveda, "anadir_a_bitacora", side_effect=PermissionError(13, "sin permiso")):
@@ -3425,6 +3504,20 @@ class Agentes(ConServidor):
             self.panel.fusiones.paso(self.CORTO)
         self.assertEqual(self.panel.fusiones.leer(self.CORTO)["paso"], "fusionada")
         self.assertIn("- [x] Tercera, para el agente", (self.notas / "Tareas.md").read_text(encoding="utf-8"))
+
+    def test_con_las_tareas_ilegibles_se_fusiona_y_se_dice_que_no_se_ha_marcado(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        self.aprobar(punta)
+        tareas = self.notas / "Tareas.md"
+        tareas.unlink()
+        tareas.mkdir()
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.panel.fusiones.paso(self.CORTO)
+        estado = self.panel.fusiones.leer(self.CORTO)
+        self.assertEqual(estado["paso"], "fusionada")
+        self.assertIn("márcala tú", estado["aviso"] or "")
+        self.assertEqual(list(tareas.iterdir()), [])
 
     def test_si_la_tarea_cambio_mientras_tanto_se_fusiona_y_se_dice_que_no_se_ha_marcado(self):
         _, punta = self.con_rama()

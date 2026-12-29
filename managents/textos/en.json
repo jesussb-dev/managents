@@ -97,6 +97,7 @@
   "  - Firmas en los mensajes de sus commits:": "  - Signatures in its commit messages:",
   "no se pudieron mirar.": "they could not be checked.",
   "  - Tarea: ya no está en Tareas.md.": "  - Task: no longer in Tareas.md.",
+  "  - Tarea: no se sabe cómo está. {error}": "  - Task: cannot tell how it stands. {error}",
   "  - Tarea: no se sabe cuál es, porque varias empiezan igual.": "  - Task: unknown, because several start the same way.",
   "**Dice que queda pendiente:**": "**It says this is still pending:**",
   "# Registro del agente · {tarea}": "# Agent log · {tarea}",

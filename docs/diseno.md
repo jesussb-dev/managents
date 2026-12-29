@@ -310,6 +310,11 @@ ManAgents, la web y la aplicación esperan 20 segundos y lo dicen en el bloque. 
 estado ya sabido, un fallo suelto no se enseña: hacen falta tres seguidos, salvo si docker o systemd dan un error, que se ve
 enseguida.
 
+En la web, la ventana de un registro (o de un informe, o de los cambios de una rama) pregunta aparte: si su consulta no
+contesta, los servicios se siguen mirando. Espera 20 segundos por el registro de un servicio y 60 por lo de un agente, sin
+lanzar otra mientras tanto, y sigue preguntando. Si aún no se ha leído nada, el motivo sale al primer fallo; si ya se leía
+algo, al tercero seguido y sin quitarlo. Al cerrar la ventana o abrir otra cosa en ella, la consulta se corta.
+
 ## Agente autónomo
 
 Un agente toma una tarea y trabaja en ella sin nadie delante. Solo se lanza sobre tareas abiertas con
@@ -362,6 +367,10 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
 - **Si no se puede leer `Bitacora.md`**, también hay informe: dice que no se sabe si tiene su entrada, y por qué, y se
   rehace igual. No es lo mismo que no tenerla, ni que no haya bitácora, que entonces se crea: una que no se puede leer no se
   reescribe.
+- **Si no se puede leer `Tareas.md`**, lo mismo: dice que no se sabe cómo está la tarea, y por qué, y no que ya no esté. Si se
+  fusiona entonces, la tarea la marca la persona, y se le dice.
+- **Si lo que no se puede leer es el propio informe**, se dice cuál es. Un borrador se compone otra vez si queda su sesión, sin
+  guardarlo encima. Uno de la bóveda no se rehace ni se pisa; los agentes y las tareas salen igual.
 - **Tope de tiempo.** 30 minutos por defecto (`tope_agente`). Lo vigila systemd, así que se cumple
   aunque el panel esté cerrado. Si no se puede poner el tope, aunque sea porque systemd falta o no contesta, el agente se
   para; y si no se deja, el error dice que sigue trabajando y con qué orden pararlo. Que esa orden se corte no dice que siga: se

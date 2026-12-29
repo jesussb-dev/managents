@@ -149,7 +149,7 @@ class Datos:
     worktree: str | None
     boveda: str
     bitacora: str
-    tarea_ahora: object  # `boveda.Tarea` de Tareas.md, None si ya no está o VARIAS si no se sabe cuál es
+    tarea_ahora: object  # `boveda.Tarea` de Tareas.md, None si ya no está, VARIAS si no se sabe cuál es o la `NotaIlegible` que dio
     a_mano: bool | None  # lo pararon desde el panel; None si no se sabe, ni cuál era su tope
     final: str | None = None  # TOPE, SOLO, OTRO o None: por qué paró, según su herramienta
     guardado: str | None = None  # nombre del fichero de este informe: la entrada de la bitácora lo nombra
@@ -916,6 +916,8 @@ def _de_las_reglas(datos, bitacora):
     tarea = datos.tarea_ahora
     if tarea is None:
         lineas.append(t("  - Tarea: ya no está en Tareas.md."))
+    elif isinstance(tarea, boveda.NotaIlegible):
+        lineas.append(t("  - Tarea: no se sabe cómo está. {error}", error=tarea))
     elif tarea is VARIAS:
         lineas.append(t("  - Tarea: no se sabe cuál es, porque varias empiezan igual."))
     elif tarea.hecha:
@@ -993,6 +995,7 @@ def componer(datos):
         "punta": datos.rama.punta or "",
     }
     bitacora, sin_leer = _de_la_bitacora(datos)
+    sin_leer = sin_leer or isinstance(datos.tarea_ahora, boveda.NotaIlegible)
     if datos.falta or sin_leer:  # con esto se sabe que hay que rehacerlo (`por_rehacer`)
         cabecera["falta"] = SIN_LEER if sin_leer else datos.falta
     lineas = ["---", *(f"{clave}: {' '.join(str(valor).split())}" for clave, valor in cabecera.items()), "---", ""]
@@ -1148,10 +1151,13 @@ def _informes(notas):
 
 def guardados(notas):
     """(tarea, su rama, nombre del informe) de cada uno guardado, el más reciente al final. La tarea es su título, que
-    pueden compartir varias; la rama falta en los de antes de que se apuntara."""
+    pueden compartir varias; la rama falta en los de antes de que se apuntara. El que no se puede leer no sale: lo dice `lista`."""
     hallados = []
     for ruta in _informes(notas):
-        cabecera = boveda.leer_cabecera(boveda.leer(ruta))[0]
+        try:
+            cabecera = boveda.leer_cabecera(boveda.leer(ruta))[0]
+        except boveda.NotaIlegible:
+            continue
         if cabecera.get("tarea"):
             hallados.append((cabecera["tarea"], cabecera.get("rama") or None, ruta.name))
     return hallados

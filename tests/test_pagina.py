@@ -1,4 +1,4 @@
-"""Lo de la página que se puede probar sin navegador: partir los textos que luego se pintan."""
+"""Lo de la página que se puede probar sin navegador: partir los textos que luego se pintan y qué se pregunta con un registro abierto."""
 
 import json
 import shutil
@@ -8,7 +8,9 @@ from pathlib import Path
 
 from managents import agentes, idioma
 
-MD = Path(idioma.__file__).with_name("web") / "md.js"
+WEB = Path(idioma.__file__).with_name("web")
+MD = WEB / "md.js"
+DE_MENTIRA = Path(__file__).with_name("pagina_de_mentira.mjs")
 
 
 @unittest.skipUnless(shutil.which("node"), "hace falta node")
@@ -138,3 +140,28 @@ class LasEntradasDeUnRegistro(ConNode):
 
     def test_uno_recortado_que_empieza_a_media_frase(self):
         self.assertEqual(self.entradas("resto de algo\n[10:00:00] Sigo"), [("texto", "", "", "resto de algo"), ("texto", "10:00:00", "", "Sigo")])
+
+
+@unittest.skipUnless(shutil.which("node"), "hace falta node")
+class ElRegistroQueNoContesta(unittest.TestCase):
+    """Con la página entera en un documento de mentira: lo que se comprueba está en `pagina_de_mentira.mjs`."""
+
+    def comprobar(self, prueba):
+        orden = [shutil.which("node"), "--no-warnings", str(DE_MENTIRA), str(WEB), prueba]
+        resultado = subprocess.run(orden, capture_output=True, text=True, timeout=60)
+        self.assertEqual(resultado.returncode, 0, resultado.stderr)
+
+    def test_no_para_la_vigilancia_ni_acumula_consultas(self):
+        self.comprobar("colgado no para la vigilancia")
+
+    def test_lo_dice_en_la_ventana_y_se_recupera(self):
+        self.comprobar("lo dice y se recupera")
+
+    def test_su_respuesta_tardia_no_se_pinta_en_el_de_otro(self):
+        self.comprobar("cerrar y abrir otro")
+
+    def test_cerrar_la_ventana_corta_su_consulta(self):
+        self.comprobar("cerrar la corta")
+
+    def test_cambiar_de_proyecto_la_cierra_y_la_corta(self):
+        self.comprobar("cambiar de proyecto")

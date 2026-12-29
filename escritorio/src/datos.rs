@@ -422,6 +422,9 @@ pub struct Guardado {
     pub conservado: Option<String>,
     /// Tiene también su registro.
     pub registro: bool,
+    /// Por qué no se puede leer: entonces no se sabe cómo acabó ni si se conservó.
+    #[serde(default)]
+    pub ilegible: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -706,6 +709,19 @@ mod pruebas {
         .unwrap();
         let filas: Vec<_> = detalle.en_lista().into_iter().map(|s| (s.id, s.hilo, s.coste, s.enlazadas)).collect();
         assert_eq!(filas, [("b".into(), "a".into(), Some(3.0), 2)]);
+    }
+
+    #[test]
+    fn un_informe_guardado_dice_por_que_no_se_lee_si_lo_dice_managents() {
+        let uno = |mas: &str| {
+            let crudo = format!(
+                r#"{{"fichero": "a.md", "tarea": "a", "estado": null, "cuando": null, "conservado": null, "registro": false{mas}}}"#
+            );
+            serde_json::from_str::<Guardado>(&crudo).unwrap().ilegible
+        };
+        assert_eq!(uno(r#", "ilegible": "sin permiso""#).as_deref(), Some("sin permiso"));
+        assert_eq!(uno(r#", "ilegible": null"#), None);
+        assert_eq!(uno(""), None, "un ManAgents de antes no lo dice");
     }
 
     #[test]

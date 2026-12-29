@@ -405,6 +405,13 @@ class Panel:
                     avisos.append(str(error))
                 return si_no
 
+        informes = informe.lista(proyecto.notas)
+        ilegibles = [guardado["ilegible"] for guardado in informes if guardado["ilegible"]]
+        if len(ilegibles) > 1:  # cuáles y por qué, en la lista
+            avisos.append(t("No se pueden leer {cuantos} de los informes guardados.", cuantos=len(ilegibles)))
+        else:
+            avisos.extend(ilegibles)
+
         datos = {
             **self._basico(proyecto),
             "sesiones": [{**asdict(sesion), "titulo": sesion.nombre or sesion.titulo, "borrable": sesion.herramienta in self._borrables()} for sesion in las_sesiones],
@@ -412,7 +419,7 @@ class Panel:
             "aviso_sesiones": avisos,
             "tareas": si_se_lee(lambda: self._tareas_para_la_pagina(proyecto), []),
             "archivadas": len(si_se_lee(lambda: self._archivadas(proyecto), [])),
-            "informes": si_se_lee(lambda: informe.lista(proyecto.notas), []),
+            "informes": informes,
             "ficha": "",
             "bitacora": [],
             "arranque": None,

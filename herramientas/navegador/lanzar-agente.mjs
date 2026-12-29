@@ -2,7 +2,8 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { conectar } from './cdp.mjs';
 
 // Lanzar un agente una sola vez: «Lanzando…», su estado en la tarea, que repintar la lista no devuelva el botón, el
-// segundo lanzamiento rechazado, y el botón otra vez al borrarlo. Con el agente simulado de la demostración:
+// segundo lanzamiento rechazado, y el botón otra vez al borrarlo. Y lo mismo cuando falla la consulta de agentes: ni
+// desaparecen ni se ofrece otro, y lo que cambie mientras tanto se nota después. Con el agente simulado de la demostración:
 //   LC_ALL=es_ES.UTF-8 MANAGENTS_DEMO_PASO=<carpeta>/paso python3 demo-con-agente.py > <carpeta>/demo.log
 // El agente no avanza hasta que este guion se lo dice en `paso`: así da igual lo que tarden las capturas.
 // Uso: node lanzar-agente.mjs <carpeta> [puerto de Chrome]
@@ -23,16 +24,63 @@ const ELIGE_OTRA = `!!${OTRA}?.querySelector('[role="group"]')`;
 const dice = `(${CAJA}?.innerText || '').replace(/\\s+/g, ' ').trim()`;
 const boton = `${CAJA}?.querySelector('[data-foco^="agente-"]')`;
 
+const BLOQUE = `document.querySelector('section[aria-label="Agentes"]')`;
+const bloque = `(${BLOQUE}.hidden ? '' : ${BLOQUE}.innerText)`;
+const NO_CONTESTA = 'claude no contesta (de mentira)';
+
 const c = await conectar(Number(process.argv[3] || 9333));
 await c.tamano(1500, 950);
 await c.ir('about:blank');
 await c.dormir(300);
 c.consola.length = 0;
+// Lo que falla lo dice `__falla`. `__turnos` apunta cada consulta de agentes y cada espera entre turnos, que con `__prisa`
+// duran la décima parte.
+await c.enviar('Page.addScriptToEvaluateOnNewDocument', { source: `(() => {
+  const [pedir, esperar] = [window.fetch, window.setTimeout];
+  Object.assign(window, { __mandado: [], __turnos: [], __falla: { agentes: true, servicios: true }, __prisa: true });
+  const contesta = (datos, status = 200) => new Response(JSON.stringify(datos), { status });
+  const falla = () => contesta({ error: '${NO_CONTESTA}' }, 500);
+  window.fetch = async (ruta, mas) => {
+    const es = (cual) => String(ruta).startsWith(cual);
+    if (es('/api/agentes?')) {
+      __turnos.push('agentes');
+      if (__falla.agentes) return falla();
+    }
+    if (es('/api/servicios?') && __falla.servicios) return falla();
+    if (es('/api/agente') && mas?.method === 'POST') {
+      __mandado.push([ruta, mas]);
+      if (__falla.como_queda) return contesta({ ...await (await pedir(ruta, mas)).json(), agentes: null });
+    }
+    return pedir(ruta, mas);
+  };
+  window.setTimeout = (hacer, ms, ...mas) => {
+    const turno = ms === 2500 || ms === 6000;
+    if (turno) __turnos.push(ms);
+    return esperar(hacer, turno && __prisa ? ms / 10 : ms, ...mas);
+  };
+})()` });
+const poner = (falla, prisa) => c.evaluar(`(() => { __falla = ${JSON.stringify(falla)}; __prisa = ${prisa}; __turnos = []; return true; })()`);
+const consultas = (n) => c.hasta(`__turnos.filter((uno) => uno === 'agentes').length >= ${n} && [...__turnos]`, 20000, `${n} consultas de agentes`);
+
+// 0. Sin haber contestado nunca
 await c.ir(`${base}/?escena=no#t=${token}`);
-await c.hasta(`!!${boton} && !${boton}.disabled`, 20000, 'el botón, cuando ya se sabe que no hay agente');
-await c.evaluar(`(() => { const de = window.fetch; window.__mandado = []; window.fetch = (ruta, mas) => {
-  if (String(ruta).startsWith('/api/agente') && mas?.method === 'POST') window.__mandado.push([ruta, mas]);
-  return de(ruta, mas); }; return true; })()`);
+await c.hasta(`!!${boton} && __turnos.length > 1`, 20000, 'la primera consulta, que falla');
+comprobar((await c.evaluar(bloque)).includes(NO_CONTESTA), 'si nunca ha contestado, dice por qué no se sabe qué agentes hay');
+comprobar(await c.evaluar(`${boton}.disabled && ${boton}.title.includes('${NO_CONTESTA}')`), 'y el botón, sin poder pulsarse, también');
+await c.captura(`${SALIDA}/lanzar-0-no-contesta.png`);
+const turnos = (await consultas(5)).join(' ');
+comprobar(turnos.startsWith('agentes 6000 agentes 6000 agentes 6000 6000 6000 6000 6000 agentes'), `insiste tres veces y luego pregunta menos: ${turnos}`);
+for (const nombre of ['Marea', 'Faro']) {
+  await poner({ agentes: true, servicios: true }, true);
+  await c.evaluar(`[...document.querySelectorAll('#proyectos button')].find((uno) => uno.textContent.trim().startsWith('${nombre}')).click()`);
+  await c.hasta(`document.querySelector('h1').textContent === '${nombre}' && __turnos.includes('agentes')`, 10000, nombre);
+}
+const otraVez = (await consultas(3)).join(' ');
+comprobar(/^(6000 )*agentes 6000 agentes 6000 agentes/.test(otraVez), `al elegir otro proyecto se empieza de nuevo: ${otraVez}`);
+await c.evaluar('__falla.agentes = false; true');
+await c.hasta(`!${boton}.disabled`, 10000, 'el botón, cuando ya se sabe que no hay agente, aunque los servicios sigan fallando');
+comprobar(await c.evaluar(`${bloque} === '' && !${boton}.title.includes('${NO_CONTESTA}')`), 'al contestar, se ofrece lanzar y no queda rastro del fallo');
+await poner({}, false);
 
 const lanzar = async () => {
   await c.evaluar(`${boton}.click()`);
@@ -65,6 +113,21 @@ await repintar();
 comprobar(await c.evaluar(`${dice} === 'Trabajando…'`), 'tampoco al repintar');
 await c.captura(`${SALIDA}/lanzar-2-trabajando.png`);
 
+// Con la consulta fallando: primero una vez suelta, después seguido
+const sigueAhi = `${dice} === 'Trabajando…' && !!${BLOQUE}.querySelector('[data-foco^="parar-"]')`;
+await poner({ agentes: true }, false);
+await c.hasta(`/agentes 2500/.test(__turnos.join(' '))`, 15000, 'una consulta que falla');
+comprobar(await c.evaluar(`${sigueAhi} && !${bloque}.includes('${NO_CONTESTA}')`), 'un fallo suelto deja el agente donde estaba, sin decir nada');
+await poner({ agentes: true }, true);
+const seguidos = await consultas(4);
+comprobar(await c.evaluar(sigueAhi), 'tampoco desaparece si sigue fallando');
+comprobar(!seguidos.includes(6000) && /^(agentes 2500 ?)+(agentes)?$/.test(seguidos.join(' ').replace(/^2500 /, '')), `y se pregunta al mismo ritmo: ${seguidos.join(' ')}`);
+comprobar(await c.evaluar(`${bloque}.includes('Esto es lo último que se supo') && ${bloque}.includes('${NO_CONTESTA}')`), 'si el fallo dura, dice que es lo último que se supo y por qué');
+await c.captura(`${SALIDA}/lanzar-2-sin-noticias.png`);
+await poner({}, false);
+await c.hasta(`!${bloque}.includes('${NO_CONTESTA}')`, 10000, 'el aviso se va al contestar');
+comprobar(await c.evaluar(sigueAhi), 'y al contestar otra vez, solo se va el aviso');
+
 // 3. Parado y borrado
 await c.clic('[data-foco^="parar-"]');
 await c.hasta(`${dice}.startsWith('Parado sin acabar')`, 15000, 'parado');
@@ -75,13 +138,25 @@ await c.clic('[data-foco^="borrar-"]');
 await c.hasta(`!!${boton} && !${boton}.disabled`, 15000, 'el botón, otra vez');
 comprobar(await c.evaluar(dice) === 'Lanzar agente', 'borrado el agente, se puede lanzar otro');
 
-// 4. Hasta el final
+// 4. Hasta el final, lanzado y acabado mientras la consulta falla
+await poner({ agentes: true, como_queda: true }, true);
 await lanzar();
+await c.hasta(`document.getElementById('aviso').textContent.startsWith('Agente lanzado')`, 15000, 'lanzado');
+await consultas(4);
+comprobar(await c.evaluar(`!!${boton} && ${boton}.disabled`), 'lanzado sin poder leer cómo queda, no se ofrece otro');
+await poner({}, true);
 await c.hasta(`${dice} === 'Trabajando…'`, 15000, 'en marcha otra vez');
+await poner({ agentes: true }, true);
 paso('acabar');
+const enElServidor = async () => (await (await fetch(`${base}/api/agentes?nombre=Faro`, { headers: { 'X-ManAgents-Token': token } })).json()).agentes[0].estado;
+for (const fin = Date.now() + 30000; await enElServidor() !== 'terminado'; await c.dormir(300)) {
+  if (Date.now() > fin) throw new Error('El agente simulado no acaba');
+}
+comprobar(await c.evaluar(sigueAhi), 'acaba con la consulta fallando: en la página sigue como estaba');
+await poner({}, false);
 await c.hasta(`!${CAJA} && document.body.innerText.includes('por revisar') && document.body.innerText.includes('Ha terminado')`, 30000, 'acaba');
-comprobar(await c.evaluar(`[...document.querySelectorAll('[data-lanzador]')].some((caja) => caja.offsetParent && caja.innerText.includes('Lanzar agente'))`), 'la otra tarea conserva su botón');
-comprobar(true, 'al acabar, la tarea pasa a «por revisar» sin recargar');
+comprobar(await c.evaluar(`[...document.querySelectorAll('[data-lanzador]')].some((caja) => caja.offsetParent && caja.innerText.includes('Lanzar agente') && !caja.querySelector('button').disabled)`), 'la otra tarea conserva su botón');
+comprobar(true, 'al volver a contestar se nota que ha acabado, y la tarea pasa a «por revisar» sin recargar');
 await c.captura(`${SALIDA}/lanzar-4-acabado.png`);
 const errores = c.consola.filter((linea) => /^\[(error|excepción)/.test(linea) && !linea.includes('409'));
 comprobar(!errores.length, `sin errores en la consola ${errores.join(' ¦ ')}`);

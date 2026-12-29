@@ -336,6 +336,9 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   systemd con el disco en solo lectura.
 - **Revisión humana.** Nada del agente llega a la rama principal sin que la persona lo apruebe en «Cambios», y aun así
   tiene que pasar la CI ([cómo](#aprobar-y-fusionar)).
+- **Si no se puede preguntar cómo van.** La página deja lo último que se supo y sigue preguntando; al tercer fallo seguido
+  lo dice, con el motivo. Si nunca ha contestado, lo dice al primero, no ofrece lanzar y desde el tercero pregunta una de
+  cada cinco veces: en un equipo sin `claude` fallan todas.
 
 Cada herramienta lo hace a su manera. Con Claude Code es una sesión en segundo plano (`claude --bg -w`)
 y un temporizador que ejecuta `claude stop`. Con OpenCode es una unidad de systemd con el tope incluido

@@ -16,6 +16,8 @@ const estado = {
   llave: null, proyectos: [], aviso: 150000, elegido: null, detalle: null,
   pestana: 'tareas', busqueda: '', sesion: null, orden: 'recientes',
   servicios: null, ocupados: new Set(), registro: null, agentes: null, tope: null, anteriores: false,
+  agentesSinContestar: null, // las consultas de agentes que han fallado seguidas: { veces, motivo }
+  lanzadoSinVer: false, // se ha lanzado un agente y aún no se ha podido leer cómo queda la lista
   modelos: null, herramientaDe: {}, // la herramienta elegida para «Nueva sesión», por proyecto
   motivoDe: {}, // la herramienta que no se puede usar cuyo motivo se está enseñando, por proyecto
   modo: 'cabina', // 'cabina' o 'sesion': las terminales abiertas dentro del panel
@@ -808,29 +810,38 @@ let relojServicios;
 let turnoServicios = 0;
 let turnosSinAgentes = 0;
 
+// Con estos fallos seguidos ya no es uno suelto: se dice, y si aún no se sabe qué agentes hay se pregunta menos. En un
+// equipo sin `claude` fallan todas.
+const FALLOS_SEGUIDOS = 3;
+const agentesPorSaber = () => estado.agentes === null || estado.lanzadoSinVer;
+
 async function vigilar() {
   clearTimeout(relojServicios);
   const turno = ++turnoServicios;
   const d = estado.detalle;
   if (!d || document.hidden) return;
   const nombre = encodeURIComponent(d.nombre);
-  const tocaAgentes = d.existe && (estado.agentes === null || dialogo.open || turnosSinAgentes >= 4
-    || estado.agentes.some((agente) => agente.vivo || fusionEnCurso(agente.fusion)));
+  const tocaAgentes = d.existe && (dialogo.open || turnosSinAgentes >= 4
+    || (agentesPorSaber() && !(estado.agentesSinContestar?.veces >= FALLOS_SEGUIDOS))
+    || (estado.agentes || []).some((agente) => agente.vivo || fusionEnCurso(agente.fusion)));
   turnosSinAgentes = tocaAgentes ? 0 : turnosSinAgentes + 1;
+  // Que falle una consulta no cambia lo que se sabía ni tira lo que conteste la otra.
+  const preguntar = (ruta) => api(`${ruta}?nombre=${nombre}`).catch((error) => {
+    if (error instanceof SinLlave) throw error;
+    return { fallo: error.message };
+  });
   try {
     const [servicios, agentes] = await Promise.all([
-      d.servicios ? api(`/api/servicios?nombre=${nombre}`) : null,
-      tocaAgentes ? api(`/api/agentes?nombre=${nombre}`).catch((error) => {
-        if (error instanceof SinLlave) throw error;
-        return { agentes: [], tope: estado.tope };
-      }) : null,
+      d.servicios ? preguntar('/api/servicios') : null,
+      tocaAgentes ? preguntar('/api/agentes') : null,
     ]);
     if (turno !== turnoServicios) return;
-    if (servicios && JSON.stringify(servicios.servicios) !== JSON.stringify(estado.servicios)) {
+    if (servicios?.servicios && JSON.stringify(servicios.servicios) !== JSON.stringify(estado.servicios)) {
       estado.servicios = servicios.servicios;
       pintarServicios();
     }
-    if (agentes) ponerAgentes(agentes);
+    if (agentes?.fallo) apuntarFalloDeAgentes(agentes.fallo);
+    else if (agentes) ponerAgentes(agentes);
     if (dialogo.open) await leerRegistro();
   } catch (error) {
     if (error instanceof SinLlave) {
@@ -1278,10 +1289,18 @@ function confirmarBorrado({ texto, clase = '', foco, alBorrar, alCancelar }) {
     }, t('Cancelar')));
 }
 
+// Por qué no se sabe cómo van los agentes, si hay que decirlo: enseguida si nunca se ha sabido, o cuando el fallo dura.
+function sinNoticias() {
+  const { veces, motivo } = estado.agentesSinContestar || {};
+  if (estado.agentes !== null && !(veces >= FALLOS_SEGUIDOS)) return undefined;
+  return estado.agentes?.length ? `${t('Esto es lo último que se supo.')} ${motivo}` : motivo;
+}
+
 function pintarAgentes() {
   const lista = estado.agentes || [];
-  bloqueAgentes.hidden = lista.length === 0;
-  if (!lista.length) return;
+  const falta = sinNoticias();
+  bloqueAgentes.hidden = !lista.length && !falta;
+  if (bloqueAgentes.hidden) return;
   const foco = bloqueAgentes.contains(document.activeElement) ? document.activeElement.dataset.foco : null;
   const trabajando = lista.filter((agente) => agente.estado === 'trabajando').length;
   // Cada agente deja su sesión hasta que se borra con `claude rm`: a la vista, las vivas y las últimas.
@@ -1291,7 +1310,8 @@ function pintarAgentes() {
     h('h2', { clase: 'flex items-center gap-2 text-sm font-semibold text-tinta-2' },
       icono(AGENTE, 16), t('Agentes'),
       h('span', { clase: 'ml-auto text-xs font-normal tabular-nums text-tinta-3' },
-        trabajando ? t('{n} trabajando', { n: trabajando }) : plural(lista.length, t('sesión'), t('sesiones')))),
+        trabajando ? t('{n} trabajando', { n: trabajando }) : lista.length ? plural(lista.length, t('sesión'), t('sesiones')) : '')),
+    ...(falta ? [h('p', { clase: 'mt-2 text-xs wrap-anywhere text-tinta-3' }, falta)] : []),
     h('ul', { clase: 'mt-2.5 grid gap-2' }, visibles.map(filaDeAgente)),
     // `replaceChildren` pinta un `false` como texto: el botón va solo si hace falta.
     ...(lista.length <= recientes.length ? [] : [h('button', {
@@ -1305,15 +1325,32 @@ function pintarAgentes() {
 // Los que aún no han acabado: al dejar de estarlo pueden haber escrito en la bóveda.
 const SIN_ACABAR = ['trabajando', 'esperando'];
 
+function repasarAgentes() {
+  pintarAgentes();
+  repasarBotonesDeAgente();
+}
+
+// Se queda lo que se sabía: el cambio se nota cuando vuelva a contestar.
+function apuntarFalloDeAgentes(motivo) {
+  const antes = sinNoticias();
+  estado.agentesSinContestar = { veces: (estado.agentesSinContestar?.veces || 0) + 1, motivo };
+  if (sinNoticias() !== antes) repasarAgentes();
+}
+
 function ponerAgentes(datos) {
   if (!datos.agentes) return; // lo pedido se ha hecho, pero no se ha podido leer cómo quedan: se vuelve a preguntar
   const antes = estado.agentes;
+  const faltaba = sinNoticias() || estado.lanzadoSinVer;
+  estado.agentesSinContestar = null;
+  estado.lanzadoSinVer = false;
   estado.tope = datos.tope;
   if (datos.modelos) estado.modelos = datos.modelos;
-  if (JSON.stringify(datos.agentes) === JSON.stringify(antes)) return;
+  if (JSON.stringify(datos.agentes) === JSON.stringify(antes)) {
+    if (faltaba) repasarAgentes();
+    return;
+  }
   estado.agentes = datos.agentes;
-  pintarAgentes();
-  repasarBotonesDeAgente();
+  repasarAgentes();
   // Un agente que acaba deja escritas la bitácora y la tarea: se vuelve a leer la bóveda.
   const acabo = (antes || []).some((previo) => SIN_ACABAR.includes(previo.estado)
     && datos.agentes.some((agente) => agente.id === previo.id && agente.estado !== previo.estado && agente.estado !== 'trabajando'));
@@ -1405,8 +1442,8 @@ function botonDeAgente(tarea) {
     }
     const boton = h('button', {
       clase: `${BOTON} disabled:cursor-wait disabled:opacity-50`, type: 'button', 'data-foco': foco,
-      disabled: lanzando || estado.agentes === null, // sin saber aún si ya tiene uno, no se ofrece
-      title: t('Abre un agente en segundo plano, en su propio worktree, para esta tarea'),
+      disabled: lanzando || agentesPorSaber(), // sin saber aún si ya tiene uno, no se ofrece
+      title: (agentesPorSaber() && estado.agentesSinContestar?.motivo) || t('Abre un agente en segundo plano, en su propio worktree, para esta tarea'),
       on: { click: elegir },
     }, icono(AGENTE, 13), lanzando ? t('Lanzando…') : t('Lanzar agente'));
     caja.replaceChildren(boton);
@@ -1431,7 +1468,7 @@ function botonDeAgente(tarea) {
       const datos = await api('/api/agente', cuerpo);
       if (estado.elegido === proyecto) {
         if (datos.agentes) ponerAgentes({ agentes: datos.agentes, tope: datos.tope });
-        else estado.agentes = null; // está lanzado: hasta que se sepa cómo va, no se ofrece otro
+        else estado.lanzadoSinVer = true; // hasta que se sepa cómo va, no se ofrece otro
       }
       avisar(`${conQue ? t('Agente lanzado con {modelo}.', { modelo: conQue }) : t('Agente lanzado.')} ${t('Trabaja en su rama y se parará solo a los {tope} minutos.', { tope: datos.tope })}`);
     } catch (error) {
@@ -2034,6 +2071,8 @@ async function elegir(nombre) {
   estado.sesion = null;
   estado.servicios = null;
   estado.agentes = null;
+  estado.agentesSinContestar = null;
+  estado.lanzadoSinVer = false;
   estado.anteriores = false;
   if (dialogo.open) dialogo.close();
   guardado('managents-proyecto', nombre);

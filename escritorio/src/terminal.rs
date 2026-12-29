@@ -301,10 +301,9 @@ mod pruebas {
     }
 
     /// Necesita pantalla: `cargo test -- --ignored`, dentro de una sesión gráfica.
-    #[test]
+    #[gtk::test]
     #[ignore]
     fn repintar_no_contesta_a_las_preguntas_de_antes() {
-        gtk::init().unwrap();
         let mandado: Rc<RefCell<String>> = Rc::default();
         let suyo = mandado.clone();
         let terminal = Terminal::nueva(24, 80, move |texto| suyo.borrow_mut().push_str(texto), |_, _| {});

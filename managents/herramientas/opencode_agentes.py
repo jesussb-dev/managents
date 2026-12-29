@@ -23,7 +23,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from managents import agentes, aislamiento, encuentro, informe, servicios, sesiones, vivo
+from managents import agentes, aislamiento, boveda, encuentro, informe, servicios, sesiones, vivo
 from managents.herramientas import opencode_base
 from managents.herramientas.base import FalloDeHerramienta
 from managents.idioma import largo, t
@@ -56,6 +56,12 @@ _CLAVES_DE_RESUMEN = ("command", "filePath", "name", "pattern", "url", "descript
 
 class Fallo(FalloDeHerramienta):
     pass
+
+
+class Ilegible(Fallo):
+    """El `agente.json` de un agente está, pero no se puede leer o no se entiende. Su texto dice cuál es y por qué.
+
+    No es lo mismo que no tener agente: su unidad puede estar en marcha."""
 
 
 def unidad(identificador):
@@ -235,27 +241,48 @@ class AgentesDeOpenCode:
         return self.carpeta / identificador
 
     def _leer(self, identificador):
+        """Lo que apuntó `lanzar`, o None si no hay fichero. Si lo hay y no se puede leer, `Ilegible`."""
         if self.carpeta is None:
             return None
+        ruta = self._suya(identificador) / "agente.json"
         try:
-            apunte = json.loads((self._suya(identificador) / "agente.json").read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+            apunte = json.loads(ruta.read_text(encoding="utf-8"))
+        except (FileNotFoundError, NotADirectoryError):
             return None
-        return apunte if isinstance(apunte, dict) else None
+        except OSError as error:
+            motivo = error.strerror or error
+        except ValueError as error:
+            motivo = t("está roto: {motivo}", motivo=error)
+        else:
+            if isinstance(apunte, dict) and apunte.get("id") == identificador and apunte.get("ruta") and isinstance(apunte["ruta"], str):
+                return apunte
+            motivo = t("no son los suyos, o no dicen de qué proyecto es")
+        raise Ilegible(t("No se pudieron leer los datos del agente {id} en {ruta}: {motivo}", id=identificador, ruta=ruta, motivo=motivo))
 
     def _suya_o_ninguna(self):
         if self.carpeta is None:
             raise Fallo(t("ManAgents no le ha dado a OpenCode dónde apuntar sus agentes."))
 
     def _todos(self):
-        if self.carpeta is None or not self.carpeta.is_dir():
-            return []
-        hallados = []
-        for ruta in sorted(self.carpeta.iterdir()):
-            apunte = self._leer(ruta.name) if _ID.fullmatch(ruta.name) else None
-            if apunte and apunte.get("id") == ruta.name:
+        """(lo apuntado de cada uno, {id: por qué} de los que no se puede leer)."""
+        hallados, ilegibles = [], {}
+        if self.carpeta is None:
+            return hallados, ilegibles
+        try:
+            nombres = sorted(os.listdir(self.carpeta))
+        except (FileNotFoundError, NotADirectoryError):
+            return hallados, ilegibles
+        except OSError as error:
+            raise Fallo(t("No se puede leer {ruta}: {motivo}", ruta=self.carpeta, motivo=error.strerror or error)) from error
+        for nombre in filter(_ID.fullmatch, nombres):
+            try:
+                apunte = self._leer(nombre)
+            except Ilegible as fallo:
+                ilegibles[nombre] = str(fallo)
+                continue
+            if apunte:
                 hallados.append(apunte)
-        return hallados
+        return hallados, ilegibles
 
     def _del_proyecto(self, proyecto, identificador):
         _exigir_id(identificador)
@@ -283,7 +310,10 @@ class AgentesDeOpenCode:
         if resultado != "timeout":
             return informe.SOLO, cuando
         # Al apagar el equipo también acaba en `timeout`, porque no se para con SIGTERM: del tope, solo si le dio tiempo.
-        apunte = self._leer(identificador) or {}
+        try:
+            apunte = self._leer(identificador) or {}
+        except Ilegible:  # no se sabe cuándo empezó
+            return None, None
         desde, tope = apunte.get("desde"), apunte.get("tope")
         antes = informe._numero(desde) and informe._numero(tope) and cuando - desde < tope * 60
         return (informe.OTRO if antes else informe.TOPE), cuando
@@ -384,7 +414,7 @@ class AgentesDeOpenCode:
                 "tope": configuracion.tope_agente,
                 "desde": self.reloj(),
             }
-            (suya / "agente.json").write_text(json.dumps(apunte, ensure_ascii=False, indent=1), encoding="utf-8")
+            boveda._escribir(suya / "agente.json", json.dumps(apunte, ensure_ascii=False, indent=1))
 
             conf = configuracion_del_agente(fichero, configuracion.boveda, afirmaciones)
             orden = orden_de_lanzamiento(
@@ -408,10 +438,12 @@ class AgentesDeOpenCode:
         return {"id": identificador, **lo_suyo}
 
     def listar(self, proyecto):
-        """Los agentes de OpenCode del proyecto, también los que ya acabaron; el más reciente, primero."""
-        suyos = [apunte for apunte in self._todos() if _misma(apunte.get("ruta"), proyecto.ruta)]
-        activos = self._activos([apunte["id"] for apunte in suyos])
-        lista = []
+        """Los agentes de OpenCode del proyecto, también los que ya acabaron; el más reciente, primero. Los que tienen
+        ilegible lo apuntado salen en todos: de qué proyecto son lo decía ese fichero."""
+        apuntes, ilegibles = self._todos()
+        suyos = [apunte for apunte in apuntes if _misma(apunte.get("ruta"), proyecto.ruta)]
+        activos = self._activos([*(apunte["id"] for apunte in suyos), *ilegibles])
+        lista = [self._ilegible(identificador, motivo, identificador in activos) for identificador, motivo in ilegibles.items()]
         for apunte in suyos:
             vivo = apunte["id"] in activos
             resultado, _ = (None, None) if vivo else self._como_acabo(apunte["id"])
@@ -436,6 +468,27 @@ class AgentesDeOpenCode:
             })
         return sorted(lista, key=lambda agente: agente["desde"], reverse=True)
 
+    def _ilegible(self, identificador, motivo, vivo):
+        """Uno del que solo se sabe lo que no estaba en su `agente.json`: su unidad, cómo acabó y cuándo se lanzó."""
+        resultado, _ = (None, None) if vivo else self._como_acabo(identificador)
+        try:  # se escriben justo antes de lanzarlo, y no se vuelven a tocar
+            desde = _fecha((self._suya(identificador) / "instrucciones.md").stat().st_mtime)
+        except OSError:
+            desde = ""
+        return {
+            "id": identificador,
+            "nombre": "",
+            "tarea": "",
+            "auto": True,
+            "estado": "trabajando" if vivo else {None: "desconocido", "success": "terminado"}.get(resultado, "parado"),
+            "vivo": vivo,
+            "desde": desde,
+            "rama": None,
+            "sesion": None,
+            "adjuntable": False,
+            "ilegible": motivo,
+        }
+
     def _sesion_de(self, apunte):
         if self.datos is None or not apunte.get("worktree"):
             return None
@@ -445,25 +498,36 @@ class AgentesDeOpenCode:
             return None
 
     def parar(self, proyecto, identificador):
-        apunte = self._del_proyecto(proyecto, identificador)
+        try:
+            self._del_proyecto(proyecto, identificador)
+        except Ilegible:  # para pararlo basta su identificador; si puede ser de este proyecto, lo ha mirado el panel
+            pass
         # Con SIGKILL al momento: con `systemctl stop` OpenCode no se para hasta el SIGKILL de los 5 s,
         # y systemd lo contaría como el tope (`timeout`).
-        resultado = self._correr(["systemctl", "--user", "kill", "--signal=KILL", unidad(apunte["id"])])
+        resultado = self._correr(["systemctl", "--user", "kill", "--signal=KILL", unidad(identificador)])
         if resultado.codigo != 0:
             raise Fallo(servicios.motivo(resultado))
         for _ in range(int(ESPERA_DE_PARADA / _PAUSA)):
-            if not self._activos([apunte["id"]]):
+            if not self._activos([identificador]):
                 return
             self.dormir(_PAUSA)
-        if self._activos([apunte["id"]]):
+        if self._activos([identificador]):
             raise Fallo(t("systemd ha recibido la orden, pero su unidad sigue en marcha."))
 
     def borrar(self, proyecto, identificador, rama=None):
         """Quita su worktree, su rama y lo apuntado de él. Como con Claude Code: solo si sus commits
-        están en otra rama y su worktree no tiene cambios sin commit. Lo que git no sigue se pierde."""
-        apunte = self._del_proyecto(proyecto, identificador)
-        if self._activos([apunte["id"]]):
+        están en otra rama y su worktree no tiene cambios sin commit. Lo que git no sigue se pierde.
+
+        `rama`, la que sabe el panel: solo cuenta con uno ilegible, que sin ella no se borra."""
+        ilegible = None
+        try:
+            apunte = self._del_proyecto(proyecto, identificador)
+        except Ilegible as fallo:
+            apunte, ilegible = {"id": identificador}, fallo
+        if self._activos([identificador]):
             raise Fallo(t("Sigue trabajando: páralo antes de borrarlo."))
+        if ilegible:
+            apunte |= self._por_su_rama(proyecto, identificador, rama, ilegible)
         rama, repo = apunte.get("rama"), proyecto.ruta
         worktree = Path(apunte.get("worktree") or "")
         existe = bool(rama) and self._git("rev-parse", "--verify", "-q", f"refs/heads/{rama}", donde=repo).codigo == 0
@@ -488,7 +552,25 @@ class AgentesDeOpenCode:
             borrada = self._git("branch", "-D", rama, donde=repo)
             if borrada.codigo != 0:
                 raise Fallo(t("Se quitó su worktree, pero no su rama: {motivo}", motivo=servicios.motivo(borrada)))
-        shutil.rmtree(self._suya(apunte["id"]), ignore_errors=True)
+        if ilegible and (sesion := self._sesion_de(apunte)):  # el panel no la conoce, y sin lo apuntado ya no se sabría cuál es
+            self.borrar_sesion(proyecto, sesion)
+        try:
+            shutil.rmtree(self._suya(identificador))
+        except OSError as error:
+            raise Fallo(t("Se quitaron su worktree y su rama, pero no lo apuntado de él: {error}", error=error)) from error
+
+    def _por_su_rama(self, proyecto, identificador, rama, ilegible):
+        """La rama y el worktree de uno ilegible, si el panel sabe la rama: `lanzar` los llama igual. Sin saberla no se
+        borra ni lo apuntado: quedarían un worktree y una rama que ya no serían de nadie."""
+        nombre = (rama or "").removeprefix("worktree-")
+        if not re.fullmatch(r"auto-[\w-]+", nombre):
+            raise Fallo(
+                t(
+                    "{motivo}. Sin eso no se sabe cuál es su worktree, y no se borra nada. Arregla ese fichero o, si no se puede, mira "
+                    "en {worktrees} si queda algo suyo y borra a mano la carpeta {carpeta}.",
+                    motivo=ilegible, worktrees=Path(proyecto.ruta) / ".claude" / "worktrees", carpeta=self._suya(identificador))
+            )
+        return {"rama": f"worktree-{nombre}", "worktree": str(Path(proyecto.ruta) / ".claude" / "worktrees" / nombre)}
 
     def borrar_sesion(self, proyecto, sesion):
         """Borra una conversación de OpenCode del proyecto (de su carpeta o de un worktree de sus agentes);
@@ -508,7 +590,7 @@ class AgentesDeOpenCode:
         return True
 
     def _apunte_de_sesion(self, carpeta):
-        return next((apunte for apunte in self._todos() if _misma(apunte.get("worktree"), carpeta)), None)
+        return next((apunte for apunte in self._todos()[0] if _misma(apunte.get("worktree"), carpeta)), None)
 
     def transcripcion(self, sesion):
         """Lo que hizo la sesión (`informe.Transcripcion`), con su worktree y cuánto duró, o None si ya no está."""

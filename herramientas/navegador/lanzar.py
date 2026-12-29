@@ -16,7 +16,7 @@ REPO = Path(__file__).resolve().parents[2]
 PROYECTO = Path(os.environ.get("RUTA_DEL_PROYECTO", REPO))
 sys.path.insert(0, str(REPO))
 
-from managents import agentes, config, editor, idioma, servidor, sesiones  # noqa: E402
+from managents import agentes, config, editor, idioma, servicios, servidor, sesiones  # noqa: E402
 
 modo, puerto, raiz = sys.argv[1], sys.argv[2], Path(sys.argv[3])
 ID = "11111111-1111-4111-8111-111111111111"
@@ -55,6 +55,9 @@ if os.environ.get("TOPE_AGENTE"):  # minutos del agente autónomo (para ver el t
     configuracion.tope_agente = int(os.environ["TOPE_AGENTE"])
 if os.environ.get("MODELO_AGENTE"):  # el que sale marcado al lanzar un agente
     configuracion.modelo_agente = os.environ["MODELO_AGENTE"]
+if os.environ.get("SERVICIO_DE_PRUEBA"):  # uno de verdad, en systemd, que no hace nada (ordenes-sin-respuesta.mjs)
+    uno = {"id": "prueba-sin-respuesta", "tipo": "proceso", "nombre": "Servicio de prueba", "orden": ["sleep", "600"]}
+    configuracion.servicios = servicios.definir({"ManAgents": [uno]})
 config.cargar = lambda: configuracion
 
 fuera = raiz / "fuera.log"

@@ -315,7 +315,15 @@ La ventana de un registro (o de un informe, o de los cambios de una rama), en la
 su consulta no contesta, los servicios se siguen mirando. Espera 20 segundos por el registro de un servicio y 60 por lo de un
 agente, sin lanzar otra mientras tanto, y sigue preguntando. Si aún no se ha leído nada, el motivo sale al primer fallo; si
 ya se leía algo, al tercero seguido y sin quitarlo. Al pasar a otro proyecto se cierra. Al cerrarla o abrir otra cosa en ella,
-lo que llegue tarde no se pinta: la web corta la consulta y la aplicación la deja acabar.
+lo que llegue tarde no se pinta: la web corta la consulta y la aplicación la deja acabar. En la web, la de «Tareas
+archivadas» se lee una sola vez, con un tope de 20 segundos: si no llega, se cierra y se dice.
+
+**Si no contesta a una orden.** La web espera 60 segundos por la de un servicio y 180 por la de un agente (pararlo, conservarlo,
+borrarlo o dejar de fusionarlo): más de lo que puede tardar el servidor en cumplirla, unos 45 la primera, si todo contesta
+justo antes de su tope. Pasado eso los botones vuelven, se dice que la orden puede haberse cumplido y se pregunta cómo está.
+La orden no se repite sola ni se retira: si el servidor la tenía ya, la hace. Repetirla a mano no estropea nada: arrancar uno en
+marcha o conservar uno conservado no hacen nada, y repetir lo demás, como mucho, da un error. Si conservar o borrar se cumplen
+sin que llegue la respuesta, el proyecto se vuelve a leer cuando se nota en la lista de agentes.
 
 ## Agente autónomo
 
@@ -455,6 +463,9 @@ son solo para leer; encima va el botón de aprobarlas.
 - **Qué se compara.** El commit del que salió la rama con el último del agente. Mientras trabaja se miran cada vez; cuando
   acaba son los que apuntó su informe, para que los dos digan lo mismo. Los commits posteriores y los ficheros que dejó
   sin commit se cuentan, pero no se enseñan.
+- **Si no se puede leer su informe.** Mientras trabaja, el borrador no hace falta. Si es el de la bóveda, salen los commits de
+  su sesión o, sin ella, los del borrador, y se avisa de que pueden no ser los que apuntó, con el fichero y el motivo; mientras
+  tanto no se aprueban. Si no hay de dónde sacarlos, el error dice qué fichero es.
 - **Quién lo interpreta.** El servidor (`managents/cambios.py`), para que la web y la aplicación enseñen lo mismo. Las
   líneas se piden fichero a fichero: uno enorme no deja fuera a los demás. De cada uno salen 2000 líneas como mucho.
 - **Sin sorpresas de git.** Las opciones de cada orden mandan sobre la configuración de la persona y del repo: no se

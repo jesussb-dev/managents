@@ -3568,7 +3568,7 @@ class Agentes(ConServidor):
 
     def test_solo_se_aprueba_lo_de_un_agente_de_managents_y_si_hizo_algo(self):
         agente = {"id": self.CORTO, "auto": True, "estado": "terminado"}
-        rama = SimpleNamespace(existe=True, base="1a", punta="2b", sin_commit=0, posteriores=0)
+        rama = SimpleNamespace(existe=True, base="1a", punta="2b", sin_commit=0, posteriores=0, ilegible=None)
         porque = self.panel._por_que_no_se_aprueba
         self.assertIsNone(porque(agente, rama))
         self.assertIn("que lanza ManAgents", porque({**agente, "auto": False}, rama))
@@ -3924,6 +3924,120 @@ class Agentes(ConServidor):
         estado, datos = self.de_guardado(ruta.name)
         self.assertEqual((estado, datos["punta"]), (200, None))
         self.assertIn("No consta de qué commit salió la rama", datos["aviso"])
+
+    def test_mientras_trabaja_un_borrador_ilegible_no_quita_sus_cambios(self):
+        base, punta = self.con_rama(estado="working")
+        self.borrador().write_text("---\nrama: otra\n---\n", encoding="utf-8")
+        como_siempre = self.cambios()
+        de_vuelta = self.ilegible(self.borrador())
+        self.assertEqual(self.cambios(), como_siempre)  # mientras trabaja mandan los de su sesión, así que no falta nada
+        self.assertEqual((como_siempre[1]["base"], como_siempre[1]["punta"], como_siempre[1]["aviso"]), (base, punta, None))
+        self.assertEqual(self.cambios(ruta="a.txt", base=base, punta=punta)[1]["trozos"][0]["lineas"][1], ["+", None, 2, "dos"])
+        self.transcripcion.unlink()
+        estado, datos = self.cambios()  # sin su sesión, los commits solo podían estar ahí
+        self.assertEqual(estado, 500)
+        self.assertTrue(datos["error"].startswith(f"No se puede leer {self.borrador()}: "), datos)
+        de_vuelta()
+        self.assertEqual(self.cambios()[0], 200)
+
+    def retomado(self, estado):
+        """Conservado con un commit y retomado después, con otro. Devuelve (base, el conservado, el último)."""
+        base, punta = self.con_rama()
+        self.listar()
+        self.assertEqual(self.conservar()[0], 200)
+        otra = self.suyo("Al retomarla", fecha="2026-12-20T10:20:00Z", **{"b.txt": "x\n"})
+        with self.transcripcion.open("a", encoding="utf-8") as fichero:
+            fichero.write(json.dumps({**self.FIN, "timestamp": "2026-12-20T10:21:00.000Z"}) + "\n")
+        sesion = self.sesion(sessionId=OTRO_ID, state=estado)
+        if estado != "working":
+            del sesion["pid"]
+        self.hay(sesion)
+        return base, punta, otra
+
+    def test_con_su_informe_conservado_ilegible_salen_los_de_su_sesion_y_se_dice(self):
+        for estado_del_agente in ("working", "done"):
+            with self.subTest(estado_del_agente):
+                self.setUp()
+                base, punta, otra = self.retomado(estado_del_agente)
+                ruta = Path(self.apunte()["informe"])
+                self.assertEqual((self.cambios()[1]["punta"], self.cambios()[1]["aviso"]), (punta, None))
+                de_vuelta = self.ilegible(ruta)
+                self.borrador().write_text(f"---\nbase: {base}\npunta: {punta}\n---\n", encoding="utf-8")  # atrasado: manda su sesión
+                estado, datos = self.cambios()
+                self.assertEqual((estado, datos.get("base"), datos.get("punta")), (200, base, otra), datos)
+                self.assertEqual([f["ruta"] for f in datos["ficheros"]], ["a.txt", "b.txt", "canción.txt"])
+                self.assertTrue(
+                    datos["aviso"].startswith(f"Estos commits pueden no ser los que apuntó su informe. No se puede leer {ruta}: "), datos)
+                self.assertEqual(self.cambios(ruta="b.txt", base=base, punta=otra)[0], 200)
+                # No se sabe qué se dio por bueno al conservarlo: no se fusiona otra cosa.
+                self.assertFalse(datos["aprobar"]["puede"])
+                self.assertEqual(self.aprobar(otra)[0], 409)
+                if estado_del_agente == "done":
+                    self.assertTrue(datos["aprobar"]["porque"].startswith(f"No se puede leer {ruta}: "), datos)
+                de_vuelta()
+                self.assertEqual((self.cambios()[1]["punta"], self.cambios()[1]["aviso"]), (punta, None))
+
+    def test_con_su_informe_conservado_ilegible_y_sin_su_sesion_se_dice_cual_es(self):
+        for estado_del_agente in ("working", "done", None):  # None: ya no está en la lista
+            with self.subTest(estado_del_agente):
+                self.setUp()
+                self.retomado(estado_del_agente or "done")
+                if estado_del_agente is None:
+                    self.hay()
+                self.transcripcion.unlink()
+                ruta = Path(self.apunte()["informe"])
+                self.ilegible(ruta)
+                respuestas = [self.cambios(), self.de_guardado(ruta.name)]
+                self.maquina.responder(["claude", "agents"], servicios.Resultado(1, "", "no contesta"))
+                respuestas.append(self.cambios())
+                for estado, datos in respuestas:
+                    self.assertEqual(estado, 500)
+                    self.assertTrue(datos["error"].startswith(f"No se puede leer {ruta}: "), datos)
+
+    def test_con_el_de_la_boveda_ilegible_valen_los_commits_de_su_borrador(self):
+        base, punta = self.con_rama()
+        self.listar()
+        ruta = Path(self.apunte()["informe"])
+        ruta.parent.mkdir(exist_ok=True)
+        ruta.write_text("de antes", encoding="utf-8")
+        self.ilegible(ruta)
+        self.transcripcion.unlink()
+        for quien in ("en la lista", "ya no está"):
+            with self.subTest(quien):
+                estado, datos = self.cambios()
+                self.assertEqual((estado, datos.get("base"), datos.get("punta")), (200, base, punta), datos)
+                self.assertIn(f"No se puede leer {ruta}", datos["aviso"])
+            self.hay()
+
+    def test_sin_su_agente_y_con_su_apunte_y_su_borrador_ilegibles_vale_el_conservado(self):
+        base, punta = self.con_rama()
+        self.listar()
+        self.conservar()
+        self.hay()
+        self.ilegible(self.ruta_del_apunte())
+        self.borrador().mkdir()
+        estado, datos = self.cambios()
+        self.assertEqual((estado, datos.get("base"), datos.get("punta"), datos.get("aviso")), (200, base, punta, None), datos)
+
+    @unittest.skipIf(os.geteuid() == 0, "root lee también lo que no tiene permiso")
+    def test_sin_permiso_para_leer_sus_informes_tambien_salen_sus_cambios(self):
+        _, _, otra = self.retomado("working")
+        ruta = Path(self.apunte()["informe"])
+        self.borrador().write_text("---\nrama: otra\n---\n", encoding="utf-8")
+        for cual in (ruta, self.borrador()):
+            cual.chmod(0)
+            self.addCleanup(cual.chmod, 0o644)
+        estado, datos = self.cambios()
+        self.assertEqual((estado, datos.get("punta")), (200, otra), datos)
+        self.assertIn(f"No se puede leer {ruta}: ", datos["aviso"])
+
+    def test_unos_informes_que_no_son_utf_8_se_leen_y_mandan_igual(self):
+        _, punta, _ = self.retomado("working")
+        ruta = Path(self.apunte()["informe"])
+        ruta.write_bytes(ruta.read_bytes() + b"\n\xff\xfe\x81 ma\xf1ana\n")
+        self.borrador().write_bytes(b"\xff\xfe\x00")
+        datos = self.cambios()[1]
+        self.assertEqual((datos["punta"], datos["aviso"]), (punta, None))
 
     def test_los_cambios_son_solo_de_los_agentes_que_lanza_managents(self):
         self.hay(self.sesion(name="Errores backend", state="done"))

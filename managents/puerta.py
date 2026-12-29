@@ -82,18 +82,32 @@ def que_no_sea_enterprise(servidor):
         raise guardian.RemotoDesconocido(t("{servidor} es un GitHub Enterprise y «gh» no tiene cuenta en él: gh auth login --hostname {servidor}", servidor=servidor))
 
 
-def remoto_de_github(ruta, ejecutar=servicios.ejecutar):
+def remoto_de_github(ruta, ejecutar=servicios.ejecutar, comprobar=que_no_sea_enterprise):
     """(nombre, repo) del remoto de GitHub del proyecto, o None si consta que no está allí. Si no se puede saber, `NoContesta`."""
     def pedir(orden):
         hecho = ejecutar(orden, directorio=ruta)
         return hecho.codigo, hecho.salida, hecho.error
 
     try:
-        return guardian.remoto_de_github(pedir, que_no_sea_enterprise)
+        return guardian.remoto_de_github(pedir, comprobar)
     except guardian.VariosEnGitHub as error:
         raise NoContesta(t("hay varios remotos de GitHub ({cuales}) y no se sabe cuál es el del proyecto: llama «origin» al suyo o elígelo con «gh repo set-default»", cuales=error)) from error
     except guardian.RemotoDesconocido as error:
         raise NoContesta(t("no se sabe si el proyecto está en GitHub: {motivo}", motivo=error)) from error
+
+
+def repos_sin_preguntar(ruta, ejecutar=servicios.ejecutar):
+    """El repo de GitHub del proyecto, sin salir a la red; si no se sabe cuál es, los de todos sus remotos. Vacío si no está allí."""
+    def no_se_pregunta(servidor):
+        raise guardian.RemotoDesconocido(servidor)
+
+    try:
+        suyo = remoto_de_github(ruta, ejecutar, no_se_pregunta)
+        return [suyo[1]] if suyo else []
+    except NoContesta:
+        nombres = ejecutar(["git", "remote"], directorio=ruta).salida.splitlines()
+        direcciones = [ejecutar(["git", "remote", "get-url", nombre], directorio=ruta).salida.strip() for nombre in nombres]
+        return [repo for repo in map(guardian.repo_de, direcciones) if repo]
 
 
 def situacion(ruta, ejecutar=servicios.ejecutar):

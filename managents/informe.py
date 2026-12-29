@@ -108,6 +108,7 @@ class Rama:
     # Los dos commits que se comparan, enteros; None si no se pudo.
     base: str | None = None
     punta: str | None = None
+    ilegible: str | None = None  # por qué no se puede leer el informe de la bóveda, que puede tener apuntados otros dos
 
 
 @dataclass

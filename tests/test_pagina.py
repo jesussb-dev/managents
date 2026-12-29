@@ -143,7 +143,7 @@ class LasEntradasDeUnRegistro(ConNode):
 
 
 @unittest.skipUnless(shutil.which("node"), "hace falta node")
-class ElRegistroQueNoContesta(unittest.TestCase):
+class ConLaPagina(unittest.TestCase):
     """Con la página entera en un documento de mentira: lo que se comprueba está en `pagina_de_mentira.mjs`."""
 
     def comprobar(self, prueba):
@@ -151,6 +151,8 @@ class ElRegistroQueNoContesta(unittest.TestCase):
         resultado = subprocess.run(orden, capture_output=True, text=True, timeout=60)
         self.assertEqual(resultado.returncode, 0, resultado.stderr)
 
+
+class ElRegistroQueNoContesta(ConLaPagina):
     def test_no_para_la_vigilancia_ni_acumula_consultas(self):
         self.comprobar("colgado no para la vigilancia")
 
@@ -165,3 +167,31 @@ class ElRegistroQueNoContesta(unittest.TestCase):
 
     def test_cambiar_de_proyecto_la_cierra_y_la_corta(self):
         self.comprobar("cambiar de proyecto")
+
+
+class LasOrdenesQueNoContestan(ConLaPagina):
+    def test_la_de_un_servicio_devuelve_sus_botones_y_no_dice_que_haya_fallado(self):
+        self.comprobar("orden a un servicio")
+
+    def test_la_de_un_agente_tambien_y_pregunta_como_esta(self):
+        self.comprobar("orden a un agente")
+
+    def test_si_se_cumple_mientras_se_espera_se_vuelve_a_leer_el_proyecto(self):
+        self.comprobar("conservar se nota sin respuesta")
+
+    def test_la_que_tarda_lo_que_puede_tardar_no_se_da_por_perdida(self):
+        self.comprobar("una orden lenta")
+
+    def test_la_que_falla_dice_el_motivo_del_servidor(self):
+        self.comprobar("una orden que falla")
+
+
+class LasArchivadasQueNoContestan(ConLaPagina):
+    def test_la_ventana_se_cierra_y_lo_dice(self):
+        self.comprobar("archivadas sin respuesta")
+
+    def test_lo_que_llega_tarde_ni_cierra_ni_pisa_lo_que_hay(self):
+        self.comprobar("archivadas que llegan tarde")
+
+    def test_cerrar_la_ventana_corta_su_consulta(self):
+        self.comprobar("cerrar corta las archivadas")

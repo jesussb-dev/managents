@@ -93,7 +93,9 @@ impl Panel {
             }
         }
         let toca = {
-            self.marcha.borrow().hay_que_preguntar_por_agentes()
+            let marcha = self.marcha.borrow();
+            marcha.hay_que_preguntar_por_agentes()
+                || marcha.falta_ver_alguno(&nombre)
                 || self.registro.borrow().is_some()
                 || self.sin_agentes.get() >= VUELTAS_SIN_AGENTES
         };
@@ -109,8 +111,11 @@ impl Panel {
                     (marcha.tope, marcha.modelos) = (Some(tope), modelos);
                 }
                 self.poner_agentes(agentes);
-            } else if self.marcha.borrow().agentes.is_none() {
-                self.poner_agentes(Vec::new()); // sin saberlo no se ofrece lanzar; al pulsarlo se dirá qué falla
+            } else {
+                let cambia = self.marcha.borrow_mut().no_contesta(&nombre);
+                if cambia {
+                    repasar(&self.marcha);
+                }
             }
         }
         let abierto = self.registro.borrow().clone();
@@ -127,8 +132,13 @@ impl Panel {
         }
     }
 
+    /// Los del proyecto que se mira, recién leídos.
     pub(super) fn poner_agentes(self: &Rc<Self>, agentes: Vec<Agente>) {
+        let faltaba = self.proyecto_que_se_ve().is_some_and(|proyecto| self.marcha.borrow_mut().contesta(&proyecto));
         if self.marcha.borrow().agentes.as_ref() == Some(&agentes) {
+            if faltaba {
+                repasar(&self.marcha);
+            }
             return;
         }
         let antes = self.marcha.borrow_mut().agentes.replace(agentes);
@@ -259,12 +269,10 @@ impl Panel {
                     }
                 }
                 Ok(DelAgente { agentes, tope, .. }) => {
-                    if panel.proyecto_que_se_ve().as_ref() == Some(&proyecto) {
-                        match agentes {
-                            Some(agentes) => panel.poner_agentes(agentes),
-                            // Está lanzado: hasta que se sepa cómo va, no se ofrece otro.
-                            None => panel.marcha.borrow_mut().agentes = None,
-                        }
+                    let mismo = panel.proyecto_que_se_ve().as_ref() == Some(&proyecto);
+                    match agentes.filter(|_| mismo) {
+                        Some(agentes) => panel.poner_agentes(agentes),
+                        None => panel.marcha.borrow_mut().lanzado_sin_ver(clave.clone()),
                     }
                     let con_que = match (modelo.herramienta.as_str(), &modelo.id) {
                         ("claude-code", None) => None,

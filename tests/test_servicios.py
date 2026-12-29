@@ -169,6 +169,17 @@ class Ordenes(Base):
         self.assertIn("--setenv=PERFIL=local", opciones)
         self.assertEqual(lanzada, [str(self.repo / "backend" / "mvnw"), "spring-boot:run"])
 
+    def test_systemd_no_cambia_las_variables_de_los_argumentos(self):
+        """systemd pone en `${VAR}` y `$VAR` su valor, o nada, y lee `$$` como un `$`: cada `$` va doble."""
+        (servicio,) = servicios.definir(
+            {"Demo": [{"id": "a", "tipo": "proceso", "orden": ["./$a/x", "-c", "echo ${HOME} $$", "$VAR", "%h"], "entorno": {"A": "${B}"}}]}
+        )["Demo"]
+        orden = servicios.orden_de_arranque(self.proyecto, servicio, CAMINO)
+        self.assertEqual(
+            orden[orden.index("--") + 1 :], [str(self.repo / "$a" / "x"), "-c", "echo $${HOME} $$$$", "$$VAR", "%h"]
+        )
+        self.assertIn("--setenv=A=${B}", orden)  # ahí systemd no cambia nada
+
     def test_un_ejecutable_sin_ruta_se_deja_para_que_se_busque_en_el_camino(self):
         orden = servicios.orden_de_arranque(self.proyecto, self.cola, CAMINO)
         self.assertEqual(orden[orden.index("--") + 1 :], ["python3", "cola.py"])

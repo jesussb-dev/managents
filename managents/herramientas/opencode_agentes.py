@@ -169,18 +169,9 @@ def orden_de_lanzamiento(
         "-c",
         CON_REINTENTO,
         "sh",
-        opencode,
-        "run",
-        "--auto",
-        "--format",
-        "json",
-        "--title",
-        nombre,
-        "--dir",
-        str(worktree),
-        "-m",
-        modelo,
-        encargo,
+        *servicios.tal_cual(
+            [opencode, "run", "--auto", "--format", "json", "--title", nombre, "--dir", str(worktree), "-m", modelo, encargo]
+        ),
     ]
 
 

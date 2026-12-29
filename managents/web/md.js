@@ -57,16 +57,35 @@ export function enLinea(texto) {
 
 const ITEM = /^(\s*)([-*]|\d+\.)\s+(.*)$/;
 
-// Elementos de primer nivel de una lista de Markdown, con sus líneas de continuación unidas.
-// Devuelve null si el texto no es solo una lista.
+const DENTRO = 2; // columnas de más con las que un elemento cuelga del de arriba
+const NIVEL_MAXIMO = 5; // el último con su clase en `entrada.css`
+
+// Columnas de una sangría: un tabulador llega hasta el siguiente múltiplo de cuatro.
+const columnas = (blancos) => [...blancos].reduce((ancho, c) => (c === '\t' ? ancho + 4 - (ancho % 4) : ancho + 1), 0);
+
+// Nivel y número de un elemento (null si va con guion). `abiertos`, los de encima de los que puede colgar, queda al día:
+// el nivel lo dan ellos y no la sangría, que cada nota escribe a su manera.
+function colocar(abiertos, blancos, marca) {
+  const sangria = columnas(blancos);
+  let hermano;
+  while (abiertos.length && sangria < abiertos[abiertos.length - 1].sangria + DENTRO) hermano = abiertos.pop();
+  const numero = /^\d/.test(marca) ? (hermano?.numero != null ? hermano.numero + 1 : parseInt(marca, 10)) : null;
+  abiertos.push({ sangria, numero });
+  return { nivel: Math.min(NIVEL_MAXIMO, abiertos.length - 1), numero };
+}
+
+// Elementos de primer nivel de una lista de Markdown, con sus líneas de continuación unidas, y las sublistas de cada uno
+// como Markdown en `debajo`. Devuelve null si el texto no es solo una lista.
 export function elementosDeLista(texto) {
   const elementos = [];
   for (const linea of texto.split('\n')) {
     if (!linea.trim()) continue;
+    const ultimo = elementos[elementos.length - 1];
     const item = linea.match(ITEM);
-    if (item && item[1].length === 0) elementos.push(item[3]);
-    else if (elementos.length && /^\s+\S/.test(linea)) elementos[elementos.length - 1] += ` ${linea.trim()}`;
-    else return null;
+    if (item && columnas(item[1]) < DENTRO) elementos.push({ texto: item[3], debajo: '' });
+    else if (!ultimo || !/^\s/.test(linea)) return null;
+    else if (item || ultimo.debajo) ultimo.debajo += `${linea}\n`;
+    else ultimo.texto += ` ${linea.trim()}`;
   }
   return elementos.length ? elementos : null;
 }
@@ -86,6 +105,7 @@ export function markdown(texto, { sinTitulo = false } = {}) {
   const raiz = h('div', { clase: 'texto-md' });
   const lineas = texto.split('\n');
   let parrafo = [];
+  let abiertos = []; // una línea en blanco no los cierra: lo hace un texto sin sangría
   const cerrarParrafo = () => {
     if (parrafo.length) raiz.append(h('p', {}, enLinea(parrafo.join(' '))));
     parrafo = [];
@@ -94,6 +114,7 @@ export function markdown(texto, { sinTitulo = false } = {}) {
   let i = 0;
   while (i < lineas.length) {
     const linea = lineas[i];
+    if (/^\S/.test(linea) && !ITEM.test(linea)) abiertos = [];
 
     if (/^\s*```/.test(linea)) {
       cerrarParrafo();
@@ -127,12 +148,12 @@ export function markdown(texto, { sinTitulo = false } = {}) {
       cerrarParrafo();
       const nodoLista = h(/^\s*\d/.test(linea) ? 'ol' : 'ul');
       while (i < lineas.length && ITEM.test(lineas[i])) {
-        const [, sangria, , inicio] = lineas[i].match(ITEM);
+        const [, sangria, marca, inicio] = lineas[i].match(ITEM);
         let contenido = inicio;
         i += 1;
         while (i < lineas.length && /^\s+\S/.test(lineas[i]) && !ITEM.test(lineas[i])) contenido += ` ${lineas[i++].trim()}`;
-        const nivel = Math.min(2, Math.floor(sangria.length / 2));
-        nodoLista.append(h('li', { clase: nivel ? `nivel-${nivel}` : null }, enLinea(contenido)));
+        const { nivel, numero } = colocar(abiertos, sangria, marca);
+        nodoLista.append(h('li', { clase: nivel ? `nivel-${nivel}` : null, 'data-numero': numero }, enLinea(contenido)));
       }
       raiz.append(nodoLista);
       continue;

@@ -14,8 +14,8 @@ use crate::datos::{self, Guardado};
 use crate::dialogo::Dialogo;
 use crate::http::{con_consulta, Cliente, Fallo};
 use crate::idioma::{self, t, t_con};
-use crate::md::{self, Apunte, Bloque, Clase, DeInforme};
-use crate::notas::{markdown, poner_bloque};
+use crate::md::{self, Apunte, Bloque, Clase, DeInforme, Elemento};
+use crate::notas::{con_su_marca, markdown, poner_bloque};
 use crate::piezas::{
     bajado, boton, boton_con, columna, dar_el_teclado, etiqueta, fila, icono, parrafo, trazos, vaciar, Renglones, CORAL, TINTA_3,
     VERDE,
@@ -538,19 +538,23 @@ fn informe(texto: &str) -> gtk::Widget {
 
 const DE_ROTULO: i32 = 208;
 
-fn lista_de_informe(elementos: &[(usize, String)]) -> gtk::Box {
+fn lista_de_informe(elementos: &[Elemento]) -> gtk::Box {
     let lista = columna(0, &[]);
     let mut con_rotulo = false;
-    for (nivel, elemento) in elementos {
-        if *nivel > 0 {
-            let suyo = parrafo(&md::en_linea(elemento), &["texto", "secundario"]);
-            suyo.set_margin_start(if con_rotulo { DE_ROTULO + 19 * (*nivel as i32 - 1) } else { 19 * *nivel as i32 });
+    for elemento in elementos {
+        let (nivel, texto) = (elemento.nivel as i32, &elemento.texto);
+        if nivel > 0 || elemento.numero.is_some() {
+            let suyo = match elemento.numero {
+                Some(_) => con_su_marca(elemento).upcast::<gtk::Widget>(),
+                None => parrafo(&md::en_linea(texto), &["texto", "secundario"]).upcast(),
+            };
+            suyo.set_margin_start(if con_rotulo && nivel > 0 { DE_ROTULO + 19 * (nivel - 1) } else { 19 * nivel });
             suyo.set_margin_bottom(8);
             lista.append(&suyo);
             continue;
         }
         let entero = fila(0, &[]);
-        let de_que = md::de_informe(elemento);
+        let de_que = md::de_informe(texto);
         con_rotulo = matches!(de_que, DeInforme::Medido(..));
         match de_que {
             DeInforme::Medido(rotulo, valor) => {

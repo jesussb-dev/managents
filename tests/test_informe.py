@@ -843,14 +843,48 @@ class Guardar(unittest.TestCase):
             informe.lista(self.notas),
             [
                 {"fichero": nuevo.name, "tarea": "X", "estado": "terminado", "cuando": "2026-12-20 09:05",
-                 "conservado": "2026-12-20 18:30", "registro": True},
+                 "conservado": "2026-12-20 18:30", "registro": True, "ilegible": None},
                 {"fichero": "2026-12-18-0229-auto-viejo.md", "tarea": "Viejo", "estado": "parado", "cuando": "2026-12-18 02:29",
-                 "conservado": None, "registro": False},
+                 "conservado": None, "registro": False, "ilegible": None},
             ],
         )
         self.assertEqual(informe.guardados(self.notas), [("Viejo", None, "2026-12-18-0229-auto-viejo.md"), ("X", None, nuevo.name)])
         self.assertEqual(informe.lista(self.notas / "no-existe"), [])
         self.assertEqual(informe.lista(None), [])
+
+    def test_en_la_lista_el_que_no_se_puede_leer_sale_con_el_motivo_y_los_demas_igual(self):
+        carpeta = self.notas / "Informes"
+        informe.guardar(carpeta / "2026-12-18-0229-auto-viejo.md", "---\ntarea: Viejo\nestado: parado\n---\n")
+        informe.guardar(carpeta / "2026-12-20-0905-auto-x.md", "---\ntarea: X\nestado: terminado\n---\n")
+        solos = informe.lista(self.notas)
+        roto = carpeta / "2026-12-19-1000-auto-roto.md"
+        roto.symlink_to(roto.name)  # a sí mismo: no lo lee ni root
+        informe.guardar(informe.del_registro(roto), "algo\n")
+        nuevo, suyo, viejo = informe.lista(self.notas)
+        self.assertEqual([nuevo, viejo], solos)
+        self.assertIn(str(roto), suyo.pop("ilegible"))
+        self.assertEqual(
+            suyo,
+            {"fichero": roto.name, "tarea": roto.stem, "estado": None, "cuando": "2026-12-19 10:00", "conservado": None, "registro": True},
+        )
+
+    def test_al_abrir_uno_que_no_se_puede_leer_se_dice_y_no_que_no_exista(self):
+        ruta = self.notas / "Informes" / "a.md"
+        ruta.parent.mkdir(parents=True)
+        ruta.symlink_to(ruta.name)
+        with self.assertRaises(boveda.NotaIlegible) as fallo:
+            informe.leer_guardado(self.notas, "a.md")
+        self.assertIn(str(ruta), str(fallo.exception))
+
+    @unittest.skipIf(os.geteuid() == 0, "root lee lo que no tiene permiso")
+    def test_sin_permiso_para_entrar_en_la_carpeta_salen_todos_como_ilegibles(self):
+        carpeta = self.notas / "Informes"
+        informe.guardar(carpeta / "a.md", "---\ntarea: X\n---\n")
+        carpeta.chmod(0o400)  # se ven los nombres y no se puede abrir nada
+        self.addCleanup(carpeta.chmod, 0o700)
+        (suyo,) = informe.lista(self.notas)
+        self.assertIn(str(carpeta / "a.md"), suyo["ilegible"])
+        self.assertFalse(suyo["registro"])
 
     def test_no_se_reescribe_si_solo_cambia_la_hora(self):
         ruta = self.notas / "Informes" / "a.md"

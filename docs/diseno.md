@@ -106,7 +106,8 @@ Las notas las escriben también otros programas, así que lo que le pase a una s
 - En otra codificación (UTF-16, o Windows-1252 entera o en parte) se lee igual, y el panel avisa de cuál es. Si ManAgents
   la reescribe, queda en UTF-8 sin perder ningún byte. Con la marca BOM delante, la ficha sigue valiendo.
 - La que el sistema no deja leer (permisos, un enlace a sí mismo) no se toma por vacía, porque se escribiría encima: el
-  proyecto sale con el motivo. Si es la ficha, no se sabe cuál es su carpeta y no se deja hacer nada en él.
+  proyecto sale con el motivo. Si es la ficha, no se sabe cuál es su carpeta y no se deja hacer nada en él. Si es un informe
+  guardado, sale en «Informes guardados» con el motivo, y los demás igual.
 
 ### Crear un proyecto
 

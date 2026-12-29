@@ -517,19 +517,25 @@ fn un_guardado(guardado: &Guardado) -> gtk::Box {
     if let Some(cuando) = &guardado.cuando {
         datos.append(&con_icono(trazos::RELOJ, &t_con("Lanzado el {cuando}", &[("cuando", cuando)])));
     }
-    let (estado, _, _, tono) = aspecto(guardado.estado.as_deref().unwrap_or_default());
-    datos.append(&etiqueta(&estado, &["negrita", tono]));
-    match &guardado.conservado {
-        Some(conservado) => {
-            datos.append(&etiqueta(&t_con("Conservado el {conservado}", &[("conservado", conservado)]), &["verde"]))
+    if guardado.ilegible.is_none() {
+        let (estado, _, _, tono) = aspecto(guardado.estado.as_deref().unwrap_or_default());
+        datos.append(&etiqueta(&estado, &["negrita", tono]));
+        match &guardado.conservado {
+            Some(conservado) => {
+                datos.append(&etiqueta(&t_con("Conservado el {conservado}", &[("conservado", conservado)]), &["verde"]))
+            }
+            None => datos.append(&etiqueta(&t("Guardado sin conservar"), &[])),
         }
-        None => datos.append(&etiqueta(&t("Guardado sin conservar"), &[])),
     }
     if guardado.registro {
         datos.append(&con_icono(trazos::DOCUMENTO, &t("con registro")));
     }
     let tarea = parrafo(&glib::markup_escape_text(&guardado.tarea), &["texto", "negrita"]);
-    columna(4, &[tarea.upcast_ref(), datos.upcast_ref()])
+    let hecha = columna(4, &[tarea.upcast_ref(), datos.upcast_ref()]);
+    if let Some(motivo) = &guardado.ilegible {
+        hecha.append(&parrafo(&glib::markup_escape_text(motivo), &["chico", "coral"]));
+    }
+    hecha
 }
 
 fn donde_esta(informe: &datos::Informe) -> String {
@@ -717,5 +723,27 @@ mod pruebas {
             assert!(esperar(|| ventana.visible_dialog().is_none()), "no se cierra");
         }
         ventana.destroy();
+    }
+
+    /// Necesita pantalla: `cargo test -- --ignored`, dentro de una sesión gráfica.
+    #[gtk::test]
+    #[ignore]
+    fn de_uno_guardado_que_no_se_puede_leer_se_dice_por_que_y_no_como_acabo() {
+        adw::init().unwrap();
+        let textos = |ilegible: Option<&str>| -> Vec<String> {
+            let guardado = Guardado {
+                fichero: "a.md".into(),
+                tarea: "a".into(),
+                estado: None,
+                cuando: None,
+                conservado: None,
+                registro: false,
+                ilegible: ilegible.map(Into::into),
+            };
+            let suyos = todos(un_guardado(&guardado).upcast_ref()).into_iter();
+            suyos.filter_map(|uno| uno.downcast::<gtk::Label>().ok()).map(|uno| uno.text().into()).collect()
+        };
+        assert_eq!(textos(Some("No se puede leer <a.md>")), ["a", "No se puede leer <a.md>"]);
+        assert_eq!(textos(None), ["a".to_owned(), t("No se sabe"), t("Guardado sin conservar")]);
     }
 }

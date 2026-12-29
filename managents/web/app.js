@@ -1313,10 +1313,13 @@ function filaDeGuardado(guardado) {
       h('span', { clase: 'block leading-tight font-semibold wrap-anywhere' }, guardado.tarea),
       h('span', { clase: 'mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-tinta-3' },
         guardado.cuando && h('span', { clase: 'inline-flex items-center gap-1' }, icono(RELOJ, 12), t('Lanzado el {cuando}', { cuando: guardado.cuando })),
-        h('span', { clase: `font-semibold ${aspecto.tono}` }, aspecto.nombre),
-        guardado.conservado
-          ? h('span', { clase: 'text-verde' }, t('Conservado el {conservado}', { conservado: guardado.conservado }))
-          : h('span', {}, t('Guardado sin conservar')),
+        // Si no se puede leer, no se sabe cómo acabó ni si se conservó.
+        ...(guardado.ilegible ? [h('span', { clase: 'min-w-0 wrap-anywhere text-coral' }, guardado.ilegible)] : [
+          h('span', { clase: `font-semibold ${aspecto.tono}` }, aspecto.nombre),
+          guardado.conservado
+            ? h('span', { clase: 'text-verde' }, t('Conservado el {conservado}', { conservado: guardado.conservado }))
+            : h('span', {}, t('Guardado sin conservar')),
+        ]),
         guardado.registro && h('span', { clase: 'inline-flex items-center gap-1' }, icono(DOCUMENTO, 12), t('con registro')))));
 }
 

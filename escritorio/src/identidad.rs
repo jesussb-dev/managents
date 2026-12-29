@@ -152,7 +152,8 @@ fn poner(todo: &gtk::Box, contenido: &Contenido, acciones: &Acciones) {
     }
 
     if d.servicios > 0 {
-        let servicios = marcha.servicios.as_deref().unwrap_or_default();
+        let sabidos = marcha.servicios.as_deref();
+        let servicios = sabidos.unwrap_or_default();
         let arriba = servicios.iter().filter(|servicio| servicio.estado == "en_marcha").count();
         let resumen = t_con("{arriba} de {n} en marcha", &[("arriba", &arriba), ("n", &servicios.len())]);
         let titulo = fila(
@@ -161,13 +162,14 @@ fn poner(todo: &gtk::Box, contenido: &Contenido, acciones: &Acciones) {
                 icono(trazos::SERVIDOR, 16).upcast_ref(),
                 etiqueta(&t("Servicios"), &["mediano", "negrita"]).upcast_ref(),
                 muelle().upcast_ref(),
-                etiqueta(&if servicios.is_empty() { String::new() } else { resumen }, &["menor", "cifras"]).upcast_ref(),
+                etiqueta(&if sabidos.is_none() { String::new() } else { resumen }, &["menor", "cifras"]).upcast_ref(),
             ],
         );
         titulo.add_css_class("secundario");
         todo.append(&bajado(19, titulo));
-        if servicios.is_empty() {
-            todo.append(&bajado(8, parrafo(&t("Preguntando a docker y a systemd…"), &["menor"])));
+        let preguntando = || sabidos.is_none().then(|| t("Preguntando a docker y a systemd…"));
+        if let Some(falta) = marcha.sin_noticias_de_servicios().or_else(preguntando) {
+            todo.append(&bajado(8, parrafo(&gtk::glib::markup_escape_text(&falta), &["menor"])));
         }
         for (i, servicio) in servicios.iter().enumerate() {
             todo.append(&bajado(if i == 0 { 9 } else { 8 }, un_servicio(&d.nombre, servicio, marcha, acciones)));
@@ -475,5 +477,45 @@ mod pruebas {
         let sesiones =
             [una("2026-12-03", Some(10), Some(4.0)), una("2026-12-01", Some(90), Some(16.0)), una("2026-12-02", None, None)];
         assert_eq!(alturas_de_coste(&sesiones, 50), [(1.0, true), (0.0, false), (0.5, false)]);
+    }
+
+    /// Necesita pantalla: `cargo test -- --ignored`, dentro de una sesión gráfica.
+    #[gtk::test]
+    #[ignore]
+    fn el_bloque_de_servicios_dice_por_que_no_se_sabe_como_van() {
+        fn textos(de: &gtk::Widget) -> String {
+            let suyo = de.downcast_ref::<gtk::Label>().map(|uno| uno.text().to_string() + "\n").unwrap_or_default();
+            let hijos = std::iter::successors(de.first_child(), |hijo| hijo.next_sibling());
+            suyo + &hijos.map(|hijo| textos(&hijo)).collect::<String>()
+        }
+        let detalle: Detalle = serde_json::from_value(serde_json::json!({
+            "nombre": "Faro", "resumen": "", "estado": "", "ruta": "/x", "existe": true, "tiene_ficha": true,
+            "servicios": 1, "sesiones": [], "planetas": [], "archivadas": 0, "ficha": "", "bitacora": [],
+            "arranque": null, "seguir_por": null, "actualizada": null, "herramienta": "claude-code", "tareas": [],
+            "herramientas": [],
+        }))
+        .unwrap();
+        let visto = |marcha: &Marcha| {
+            let (todo, abiertas) = (columna(0, &[]), Default::default());
+            let contenido = Contenido {
+                detalle: &detalle,
+                herramienta: None,
+                sin_poder: None,
+                marcha,
+                coste: None,
+                aviso: 1,
+                abiertas: &abiertas,
+            };
+            pintar(&todo, &contenido, &(std::rc::Rc::new(|_| {}) as Acciones));
+            textos(todo.upcast_ref())
+        };
+        let mut marcha = Marcha::default();
+        assert!(visto(&marcha).contains("Preguntando a docker"));
+        marcha.sin_servicios("exit <1> & nada".into());
+        let dicho = visto(&marcha);
+        assert!(dicho.contains("exit <1> & nada") && !dicho.contains("Preguntando"), "{dicho}");
+        marcha.poner_servicios(vec![]);
+        let dicho = visto(&marcha);
+        assert!(dicho.contains("0 de 0 en marcha") && !dicho.contains("Preguntando"), "ya se sabe: {dicho}");
     }
 }

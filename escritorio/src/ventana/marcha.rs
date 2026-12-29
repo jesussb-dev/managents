@@ -14,6 +14,10 @@ const TRANQUILO: Duration = Duration::from_millis(6000);
 const DEPRISA: Duration = Duration::from_millis(2500);
 /// Sin ninguno vivo, por los agentes se pregunta una de cada tantas veces: es la consulta más cara.
 const VUELTAS_SIN_AGENTES: u32 = 4;
+/// Lo que se espera a una respuesta, como en la web. A docker y a systemd el servidor les da 8 segundos: pasado esto, el que no
+/// contesta es él. Por los agentes puede preguntar a varias herramientas y leer sus informes.
+const TOPE_DE_SERVICIOS: Duration = Duration::from_secs(20);
+const TOPE_DE_AGENTES: Duration = Duration::from_secs(60);
 /// Para que «hace 20 s» no se quede viejo, y para la cuota.
 const REFRESCO: Duration = Duration::from_secs(5);
 const CADA_CUOTA: u32 = 12;
@@ -75,23 +79,12 @@ impl Panel {
         });
     }
 
-    /// Un fallo suelto no se dice ni borra lo que se sabía: se vuelve a preguntar enseguida.
+    /// Pregunta a la vez por los servicios y por los agentes, y espera a los dos: nunca hay más de una consulta de cada por
+    /// vuelta. Un fallo suelto no se dice ni borra lo que se sabía: se vuelve a preguntar enseguida.
     async fn preguntar(self: &Rc<Self>, vuelta: u64) {
         let Some(nombre) = self.proyecto_que_se_ve() else { return };
         let (con_servicios, existe) =
             self.detalle.borrow().as_ref().map_or((false, false), |detalle| (detalle.servicios > 0, detalle.existe));
-        let ruta = |que: &str| con_consulta(que, &[("nombre", &nombre)]);
-        // Lo que llega tarde (se ha mandado algo, se mira otro) ya no vale.
-        let sigue = || self.vuelta.get() == vuelta && self.proyecto_que_se_ve().as_ref() == Some(&nombre);
-        if con_servicios {
-            let contestado = pedir::<Servicios>(&self.cliente, ruta("/api/servicios")).await;
-            if !sigue() {
-                return;
-            }
-            if let Ok(Servicios { servicios, .. }) = contestado {
-                self.poner_servicios(servicios);
-            }
-        }
         let toca = {
             let marcha = self.marcha.borrow();
             marcha.hay_que_preguntar_por_agentes()
@@ -100,36 +93,19 @@ impl Panel {
                 || self.sin_agentes.get() >= VUELTAS_SIN_AGENTES
         };
         self.sin_agentes.set(if toca { 0 } else { self.sin_agentes.get() + 1 });
+        // Cada una se pinta al llegar: que una tarde no retiene lo que conteste la otra.
+        let servicios = con_servicios.then(|| {
+            let (panel, nombre) = (self.clone(), nombre.clone());
+            glib::spawn_future_local(async move { panel.preguntar_por_servicios(vuelta, &nombre).await })
+        });
         if existe && toca {
-            let ruta_de_agentes = con_consulta("/api/agentes", &[("nombre", &nombre), ("parcial", "1")]);
-            let contestado = pedir::<Agentes>(&self.cliente, ruta_de_agentes).await;
-            if !sigue() {
-                return;
-            }
-            match contestado {
-                Ok(Agentes { agentes, fallos, tope, modelos }) => {
-                    {
-                        let mut marcha = self.marcha.borrow_mut();
-                        (marcha.tope, marcha.modelos) = (Some(tope), modelos);
-                    }
-                    self.poner_los_que_contestan(agentes, fallos);
-                }
-                Err(fallo) => {
-                    let se_decia = self.lo_que_se_dice();
-                    let se_suelta = {
-                        let mut marcha = self.marcha.borrow_mut();
-                        marcha.sin_agentes(fallo.to_string());
-                        marcha.no_contesta(&nombre)
-                    };
-                    let cambia = self.lo_que_se_dice() != se_decia;
-                    if cambia {
-                        self.pintar_proyecto();
-                    }
-                    if cambia || se_suelta {
-                        repasar(&self.marcha);
-                    }
-                }
-            }
+            self.preguntar_por_agentes(vuelta, &nombre).await;
+        }
+        if let Some(servicios) = servicios {
+            let _ = servicios.await;
+        }
+        if !self.sigue(vuelta, &nombre) {
+            return;
         }
         let abierto = self.registro.borrow().clone();
         if let Some(abierto) = abierto {
@@ -137,11 +113,58 @@ impl Panel {
         }
     }
 
-    fn poner_servicios(self: &Rc<Self>, servicios: Vec<datos::Servicio>) {
-        let cambia = self.marcha.borrow().servicios.as_ref() != Some(&servicios);
+    /// Lo que llega tarde (se ha mandado algo, se mira otro) ya no vale.
+    fn sigue(&self, vuelta: u64, nombre: &str) -> bool {
+        self.vuelta.get() == vuelta && self.proyecto_que_se_ve().as_deref() == Some(nombre)
+    }
+
+    async fn preguntar_por_servicios(self: &Rc<Self>, vuelta: u64, nombre: &str) {
+        let ruta = con_consulta("/api/servicios", &[("nombre", nombre)]);
+        let contestado = pedir_con_tope::<Servicios>(&self.cliente, ruta, TOPE_DE_SERVICIOS).await;
+        if !self.sigue(vuelta, nombre) {
+            return;
+        }
+        let cambia = {
+            let mut marcha = self.marcha.borrow_mut();
+            match contestado {
+                Ok(Servicios { servicios, .. }) => marcha.poner_servicios(servicios),
+                Err(fallo) => marcha.sin_servicios(fallo.to_string()),
+            }
+        };
         if cambia {
-            self.marcha.borrow_mut().servicios = Some(servicios);
             self.pintar_proyecto();
+        }
+    }
+
+    async fn preguntar_por_agentes(self: &Rc<Self>, vuelta: u64, nombre: &str) {
+        let ruta = con_consulta("/api/agentes", &[("nombre", nombre), ("parcial", "1")]);
+        let contestado = pedir_con_tope::<Agentes>(&self.cliente, ruta, TOPE_DE_AGENTES).await;
+        if !self.sigue(vuelta, nombre) {
+            return;
+        }
+        match contestado {
+            Ok(Agentes { agentes, fallos, tope, modelos }) => {
+                {
+                    let mut marcha = self.marcha.borrow_mut();
+                    (marcha.tope, marcha.modelos) = (Some(tope), modelos);
+                }
+                self.poner_los_que_contestan(agentes, fallos);
+            }
+            Err(fallo) => {
+                let se_decia = self.lo_que_se_dice();
+                let se_suelta = {
+                    let mut marcha = self.marcha.borrow_mut();
+                    marcha.sin_agentes(fallo.to_string());
+                    marcha.no_contesta(nombre)
+                };
+                let cambia = self.lo_que_se_dice() != se_decia;
+                if cambia {
+                    self.pintar_proyecto();
+                }
+                if cambia || se_suelta {
+                    repasar(&self.marcha);
+                }
+            }
         }
     }
 

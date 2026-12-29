@@ -306,8 +306,9 @@ sale de `journalctl` o de `docker compose logs`, con un tope de 60.000 caractere
 
 **Si no contestan.** El servidor pregunta por todos los servicios a la vez y corta cada consulta a los 8 segundos. Si es
 docker o systemd quien no contesta, o contesta con un error, ese servicio sale como «No se sabe» con el motivo. Si es
-ManAgents, la web espera 20 segundos y lo dice en el bloque. En los dos casos sigue preguntando. En la web, con el estado ya
-sabido, un fallo suelto no se enseña: hacen falta tres seguidos, salvo si docker o systemd dan un error, que se ve enseguida.
+ManAgents, la web y la aplicación esperan 20 segundos y lo dicen en el bloque. En los dos casos siguen preguntando. Con el
+estado ya sabido, un fallo suelto no se enseña: hacen falta tres seguidos, salvo si docker o systemd dan un error, que se ve
+enseguida.
 
 ## Agente autónomo
 
@@ -757,7 +758,8 @@ o posteriores.
   `sin_moverse`). Una ventana suelta el teclado antes de cambiar lo que lleva dentro (`dialogo.rs` · `vaciar`): si no, GTK lo
   sigue dando por suyo del botón que ya no está y el campo nuevo no lo coge.
 - Lo que está en marcha (servicios y agentes) lo lleva `ventana/marcha.rs`: pregunta cada 6 s, o cada 2,5 s con algo
-  cambiando o un registro abierto, y solo repinta si la respuesta es otra. Con la ventana minimizada o sin verse
+  cambiando o un registro abierto, y solo repinta si la respuesta es otra. Pregunta por los dos a la vez y pinta cada uno al
+  llegar, con el mismo tope que la web: 20 s para los servicios y 60 s para los agentes. Con la ventana minimizada o sin verse
   (`is_suspended`) no pregunta: de los avisos de escritorio se encarga ManAgents. Mandar algo empieza otra vuelta y deja sin efecto la que hubiera, para que una respuesta
   vieja no tape la nueva.
 - Si al repintar desaparece el botón que tenía el teclado (el de arrancar, al arrancar), pasa al «Registro» de lo mismo.

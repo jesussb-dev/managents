@@ -63,7 +63,7 @@ Principios:
 | `managents/agentes.py`, `informe.py` | Agente autónomo de Claude Code e informe de cualquier agente |
 | `managents/aislamiento.py` | Con qué se aíslan las órdenes del agente de Claude Code |
 | `managents/adjuntados.py` | Renueva el tope de los agentes que tienen su pestaña abierta |
-| `managents/tope.py` | Lo que ejecuta el temporizador del tope: para al agente de Claude Code y deja dicho que fue él |
+| `managents/tope.py` | Lo que ejecuta el temporizador del tope: para al agente de Claude Code y deja dicho que fue él. También el provisional, que lo busca por su worktree y su nombre |
 | `managents/cambios.py` | Las líneas que cambió un agente en su rama, leídas de git |
 | `managents/fusion.py` | Lleva hasta la rama principal el trabajo que la persona aprueba, cuando pasa la CI |
 | `managents/guardian.py`, `reglas.py` | Hacen cumplir las reglas de las skills ([diseño](diseno-reglas.md)) |
@@ -365,6 +365,12 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   aunque el panel esté cerrado. Si no se puede poner el tope, aunque sea porque systemd falta o no contesta, el agente se
   para; y si no se deja, el error dice que sigue trabajando y con qué orden pararlo. Que esa orden se corte no dice que siga: se
   mira cómo está.
+- **Ni un momento sin tope.** El tope de Claude Code va por el identificador de la sesión, que solo se sabe con el agente ya en
+  marcha. Por eso antes de lanzarlo se pone uno provisional, y si no se puede, no se lanza. Se quita cuando el agente tiene el suyo
+  o consta que no lo hay. Se queda si ManAgents se cierra entre medias, si la orden de lanzar se corta o no dice qué sesión
+  abrió, o si el agente no se deja parar. Al cumplirse, busca una sesión en segundo plano con ese worktree **y** ese nombre, y la
+  para si sigue en pie y no tiene ya el suyo; si `claude` no contesta, insiste unos diez minutos. Cada lanzamiento tiene el suyo,
+  así que dos ManAgents no se lo quitan. No se espera a que ManAgents vuelva a abrirse, porque puede no volver.
 - **Controles.** Si el proyecto tiene activadas las [reglas](diseno-reglas.md), el agente de Claude Code las lleva
   con `--settings`; el de OpenCode solo encuentra los ganchos de git.
 - **Órdenes aisladas.** Las del agente de Claude Code solo pueden escribir en lo que necesita, y no llegan a sus controles ni al

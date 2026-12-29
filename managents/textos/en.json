@@ -187,6 +187,7 @@
   "El agente solo toma tareas abiertas marcadas con #auto.": "The agent only takes open tasks marked with #auto.",
   "Esa tarea ya tiene el worktree de un agente anterior ({carpeta}). Revisa su rama y bórralo con `claude rm` antes de lanzar otro.": "That task already has the worktree of a previous agent ({carpeta}). Review its branch and delete it with `claude rm` before launching another.",
   "No se pudo poner el tope de tiempo ({motivo}), así que el agente se ha parado.": "Could not set the time limit ({motivo}), so the agent has been stopped.",
+  "No se pudo poner el tope de tiempo ({motivo}), así que no se ha lanzado el agente.": "Could not set the time limit ({motivo}), so the agent has not been launched.",
   "No se pudo poner el tope de tiempo ({motivo}) y el agente no se deja parar ({fallo}): SIGUE TRABAJANDO sin tope. Páralo desde tu terminal: {orden}": "Could not set the time limit ({motivo}) and the agent will not stop ({fallo}): it is STILL WORKING with no limit. Stop it from your terminal: {orden}",
   "No se pudieron reponer los controles de las reglas: {error}": "Could not put the rule controls back: {error}",
   "Su rama `{rama}` tiene commits que no están en ninguna otra rama: mézclala (o bórrala a mano) antes de borrar el agente, o se perderían.": "Its branch `{rama}` has commits that are not on any other branch: merge it (or delete it by hand) before deleting the agent, or they would be lost.",

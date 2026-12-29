@@ -1757,6 +1757,7 @@ class AvisosDeEscritorio(ConServidor):
 class Agentes(ConServidor):
     CORTO = "cb35fa6e"
     AUTO = "Tercera, para el agente #auto"
+    PONER_SU_TOPE = ["systemd-run", "--user", "--quiet", "--collect", f"--unit=managents-tope-{CORTO}"]  # el provisional no se llama así
 
     def setUp(self):
         super().setUp()
@@ -1821,7 +1822,7 @@ class Agentes(ConServidor):
         self.assertEqual(Path(lanzada["directorio"]), self.repo)
         self.assertIn(self.AUTO, lanzada["orden"][-1])
         self.assertEqual(lanzada["orden"][lanzada["orden"].index("--permission-mode") + 1], "auto")
-        self.assertEqual(len(self.maquina.lanzadas(["systemd-run"])), 1)
+        self.assertEqual(len(self.maquina.lanzadas(self.PONER_SU_TOPE)), 1)
 
     def test_la_tarea_tiene_que_estar_en_la_boveda_tal_como_la_manda_el_navegador(self):
         estado, _ = self.lanzar(texto="Borra el repo entero #auto")
@@ -2406,7 +2407,7 @@ class Agentes(ConServidor):
 
     def test_si_el_lanzamiento_falla_pero_queda_un_agente_consta_cual_es(self):
         """Sin tope se le para, pero sigue en la lista; y puede no dejarse parar."""
-        self.maquina.responder(["systemd-run"], servicios.Resultado(1, "", "no"))
+        self.maquina.responder(self.PONER_SU_TOPE, servicios.Resultado(1, "", "no"))
         self.assertEqual(self.lanzar()[0], 500)
         self.assertEqual((self.apunte()["tarea"], self.a_medias_de_lanzar()), ("Tercera, para el agente", []))
 
@@ -2630,6 +2631,9 @@ class Agentes(ConServidor):
             claude.write_text(
                 f'#!/bin/sh\ncd "{carpeta}"\n[ "$1" = agents ] && exec cat lista\necho "$@" >> paradas\nexit {codigo}\n', encoding="utf-8")
             claude.chmod(0o755)
+            systemctl = claude.with_name("systemctl")  # el provisional le pregunta si ya tiene el suyo: no
+            systemctl.write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
+            systemctl.chmod(0o755)
             subprocess.run(orden, env={**os.environ, "PATH": f"{carpeta}:{os.environ['PATH']}"}, timeout=20, check=False)
             return paradas.read_text(encoding="utf-8").splitlines()
 
@@ -2693,6 +2697,15 @@ class Agentes(ConServidor):
     def test_el_que_para_el_tope_consta_aunque_no_se_sepa_cuanto_duro(self):
         self.acabado(*self.PRUEBAS, estado="working")
         self.assertEqual(self.salta_el_tope([self.sesion(sessionId=OTRO_ID)]), [f"stop {self.CORTO}"])
+        self.hay(self.parada())
+        self.assertEqual(self.como_acabo(), self.POR_EL_TOPE)
+
+    def test_el_que_para_el_provisional_tambien_consta_como_parado_por_el_tope(self):
+        """ManAgents se cerró sin llegar a ponerle el suyo."""
+        self.hay()
+        with mock.patch.object(self.panel.herramienta.encargado, "_crear_tope", side_effect=self.SeCae), self.assertRaises(self.SeCae):
+            self.panel.lanzar_agente("Demo", self.linea, self.AUTO)
+        self.assertEqual(self.salta_el_tope([self.sesion()]), [f"stop {self.CORTO}"])
         self.hay(self.parada())
         self.assertEqual(self.como_acabo(), self.POR_EL_TOPE)
 

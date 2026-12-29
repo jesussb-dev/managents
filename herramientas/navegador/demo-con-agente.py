@@ -87,7 +87,7 @@ def arrancar(argumentos):
 
     demo.preparar = con_agente
     fusion.CADA = 1
-    agentes.orden_de_tope = lambda *_: ["true"]  # el agente simulado acaba solo: sin temporizador de systemd
+    agentes.orden_de_tope = agentes.orden_de_tope_provisional = lambda *_: ["true"]  # el agente simulado acaba solo: sin temporizador de systemd
     # El diario de systemd guarda lo de las grabaciones anteriores con el mismo nombre de unidad: solo lo de esta.
     consultar, desde = servicios.Operador._consultar, f"--since=@{int(time.time())}"
     servicios.Operador._consultar = lambda self, orden, *mas: consultar(self, [*orden, desde] if orden[0] == "journalctl" else orden, *mas)

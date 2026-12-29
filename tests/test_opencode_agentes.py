@@ -26,7 +26,7 @@ from tests.test_servidor import ID, TAREAS, ConServidor
 
 FICHA = "---\nproyecto: Demo\nresumen: De qué va\nruta: {ruta}\n---\n\n# Demo\n\nUna cosa de prueba.\n"
 TEXTO = "Añadir prueba de la cola #auto → `tests/test_cola.py`"
-NOMBRE = "auto-anadir-prueba-de-la-cola"
+NOMBRE = "auto-anadir-prueba-de-la-cola-85f9c9"
 RAMA = f"worktree-{NOMBRE}"
 MODELO = "opencode/deepseek-v4.1-flash-free"
 BASE = "44d3187e93e673e2817f93b8e1de8b522d391d31"
@@ -142,7 +142,7 @@ class Lanzar(Base):
         (self.tarea,) = boveda.leer_tareas("- [ ] Arreglar la cola #auto\n  Falla solo a veces.\n  - nota de debajo\n")
         self.lanzar()
         ((*_, rama, worktree, _),) = self.lanzadas("git", "-C", str(self.repo), "worktree")
-        self.assertEqual((rama, Path(worktree).name), ("worktree-auto-arreglar-la-cola", "auto-arreglar-la-cola"))
+        self.assertEqual((rama, Path(worktree).name), ("worktree-auto-arreglar-la-cola-925ea3", "auto-arreglar-la-cola-925ea3"))
         apunte = json.loads((self.carpeta / "0a1b2c3d" / "agente.json").read_text(encoding="utf-8"))
         self.assertEqual((apunte["nombre"], apunte["tarea"]), ("auto · Demo · Arreglar la cola", "Arreglar la cola"))
         self.assertIn("- nota de debajo\n", (self.carpeta / "0a1b2c3d" / "instrucciones.md").read_text(encoding="utf-8"))
@@ -660,7 +660,7 @@ class ElPanel(ConServidor):
 
     AUTO = "Tercera, para el agente #auto"
     CORTO = "cb35fa6e"
-    WORKTREE = "auto-tercera-para-el-agente"
+    WORKTREE = "auto-tercera-para-el-agente-c77654"
 
     def setUp(self):
         super().setUp()

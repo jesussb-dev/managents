@@ -310,11 +310,17 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
 
 ### Límites
 
-- **Aislamiento.** Trabaja en un worktree propio (`.claude/worktrees/auto-<tarea>`) y en su rama.
+- **Aislamiento.** Trabaja en un worktree propio (`.claude/worktrees/auto-<tarea>-<huella>`) y en su rama.
 - **Uno por tarea.** Mientras su agente siga en la lista, aunque haya acabado, la tarea enseña cómo va en lugar del
   botón: para lanzar otro hay que borrarlo. Se emparejan por la rama, que sale de la primera línea de la tarea. Lo decide el
   servidor, que contesta 409 al segundo aunque lleguen a la vez desde la web y la aplicación. Tampoco se lanza si queda
   el worktree de uno que ya no está en la lista.
+- **Una rama por tarea.** El nombre lleva el principio del título, para leerlo, y una huella de la primera línea entera: dos
+  tareas que empiezan igual, o que solo se distinguen en signos o en letras que no son ASCII, no la comparten. En la huella no
+  entran las etiquetas ni el puntero, que cambian con el agente ya lanzado; cambiar otra cosa de esa línea separa a la tarea
+  de su agente. La rama de un agente no se deduce: es la que se apuntó al lanzarlo o la de la carpeta de su sesión.
+- **Las ramas de antes, sin huella.** Sus agentes e informes siguen siendo de la tarea que se titula igual. Si pueden ser de
+  dos, no se le dan a ninguna: no se lanza otro en ellas hasta borrar ese agente, y al fusionarlo la tarea la marca la persona.
 - **Reglas.** No hace `git push`, ni merge, ni PR. Si falta una decisión o la tarea toca un área de
   revisión manual, deja la pregunta y termina. Al acabar hace commit en su rama, sin firmarlo como
   suyo (ni `Co-Authored-By` ni nada parecido), y cambia `#auto` por `#revisar`, sin marcar la casilla.

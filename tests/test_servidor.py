@@ -1,4 +1,5 @@
 import base64
+import contextlib
 import http.client
 import io
 import json
@@ -1758,7 +1759,7 @@ class Agentes(ConServidor):
         datos = {
             "pid": 20831,
             "id": self.CORTO,
-            "cwd": str(self.repo / ".claude" / "worktrees" / "auto-tercera-para-el-agente"),
+            "cwd": str(self.repo / ".claude" / "worktrees" / "auto-tercera-para-el-agente-c77654"),
             "kind": "background",
             "startedAt": 1794520737284,
             "sessionId": ID,
@@ -1782,14 +1783,14 @@ class Agentes(ConServidor):
         return self.pedir("POST", "/api/agente", cuerpo)
 
     def test_la_lista_trae_las_sesiones_en_segundo_plano_del_proyecto_y_el_tope(self):
-        self.hay(self.sesion(), self.sesion(id="dddddddd", cwd="/otro/proyecto/.claude/worktrees/auto-tercera-para-el-agente"))
+        self.hay(self.sesion(), self.sesion(id="dddddddd", cwd="/otro/proyecto/.claude/worktrees/auto-tercera-para-el-agente-c77654"))
         estado, datos = self.pedir("GET", "/api/agentes?nombre=Demo")
         self.assertEqual(estado, 200)
         self.assertEqual(datos["tope"], 30)
         (agente,) = datos["agentes"]
         self.assertEqual(
             (agente["id"], agente["tarea"], agente["estado"], agente["auto"], agente["rama"]),
-            (self.CORTO, "Tercera, para el agente", "trabajando", True, "worktree-auto-tercera-para-el-agente"),
+            (self.CORTO, "Tercera, para el agente", "trabajando", True, "worktree-auto-tercera-para-el-agente-c77654"),
         )
         (consulta,) = self.maquina.lanzadas(["claude", "agents"])
         self.assertEqual(consulta["orden"], ["claude", "agents", "--json", "--all"])
@@ -1866,7 +1867,7 @@ class Agentes(ConServidor):
                 self.assertEqual(estado, 409)
                 self.assertIn("ya tiene un agente", datos["error"])
         self.assertEqual(self.maquina.lanzadas(["claude", "--bg"]), [])
-        self.assertEqual(self.lanzar(antes=[self.sesion(name="auto · Demo · Otra tarea")])[0], 200)
+        self.assertEqual(self.lanzar(antes=[self.sesion(name="auto · Demo · Otra tarea", cwd=str(self.repo))])[0], 200)
 
     def test_dos_lanzamientos_a_la_vez_abren_un_solo_agente(self):
         dentro, seguir, de_verdad = threading.Event(), threading.Event(), self.panel.herramienta.encargado.ejecutar
@@ -1903,7 +1904,7 @@ class Agentes(ConServidor):
         self.assertEqual((estado, datos["id"], datos["agentes"]), (200, self.CORTO, None))
 
     def test_lanzar_parar_y_borrar_no_olvidan_lo_que_esta_conservado(self):
-        otro = self.sesion(id="dddddddd", name="auto · Demo · Otra", state="done")
+        otro = self.sesion(id="dddddddd", name="auto · Demo · Otra", cwd=str(self.repo), state="done")
         self.hay(self.sesion(), otro)
         with mock.patch.object(self.panel, "_conservado", lambda proyecto, agente: agente["id"] == "dddddddd"):
             respuestas = [self.lanzar(antes=[otro])]
@@ -1918,7 +1919,88 @@ class Agentes(ConServidor):
         _, datos = self.pedir("GET", "/api/proyecto?nombre=Demo")
         (tarea,) = [tarea for tarea in datos["tareas"] if tarea["auto"]]
         _, lista = self.pedir("GET", "/api/agentes?nombre=Demo")
-        self.assertEqual(tarea["rama"], lista["agentes"][0]["rama"])
+        self.assertEqual(tarea["rama"], lista["agentes"][0]["rama_de_su_tarea"])
+
+    # ---- Dos tareas que empiezan igual ----
+
+    LARGA = "Arreglar la pantalla de facturas del cliente nuevo cuando no hay "  # el título se queda en «…cuando no…»
+    IMPORTES, FECHAS = f"{LARGA}importes #auto", f"{LARGA}fechas #auto"
+    DE_ANTES = "auto-arreglar-la-pantalla-de-facturas-del-cli"
+
+    def con_tareas(self, *tareas):
+        (self.notas / "Tareas.md").write_text(TAREAS + "".join(f"- [ ] {tarea}\n" for tarea in tareas), encoding="utf-8")
+
+    def de_importes(self, worktree, **cambios):
+        return self.sesion(name=agentes.nombre_de_sesion("Demo", self.IMPORTES), cwd=str(self.repo / ".claude" / "worktrees" / worktree), **cambios)
+
+    def con_agente(self):
+        """Las tareas que enseñan un agente en su sitio."""
+        suyas = {agente["rama_de_su_tarea"] for agente in self.pedir("GET", "/api/agentes?nombre=Demo")[1]["agentes"]}
+        return [tarea["texto"] for tarea in self.pedir("GET", "/api/proyecto?nombre=Demo")[1]["tareas"] if tarea["rama"] in suyas]
+
+    def test_dos_tareas_que_empiezan_igual_tienen_cada_una_su_agente(self):
+        self.con_tareas(self.IMPORTES, self.FECHAS)
+        suyo = self.de_importes(agentes.worktree(self.IMPORTES))
+        self.hay(suyo)
+        self.assertEqual(self.con_agente(), [self.IMPORTES])
+        self.assertEqual(self.lanzar(antes=[suyo], texto=self.IMPORTES)[0], 409)
+        self.assertEqual(self.lanzar(antes=[suyo], texto=self.FECHAS)[0], 200)
+        (lanzada,) = self.maquina.lanzadas(["claude", "--bg"])
+        self.assertEqual(lanzada["orden"][lanzada["orden"].index("-w") + 1], agentes.worktree(self.FECHAS))
+
+    def test_un_agente_de_antes_sigue_en_su_rama_y_en_su_tarea(self):
+        self.con_tareas(self.IMPORTES, self.AUTO)
+        for que, carpeta in (("la dice su carpeta", None), ("Claude Code de antes de la 2.1.353", self.repo)):
+            with self.subTest(que):
+                suyo = self.de_importes(self.DE_ANTES)
+                suyo["cwd"] = str(carpeta or suyo["cwd"])
+                self.hay(suyo)
+                (agente,) = self.pedir("GET", "/api/agentes?nombre=Demo")[1]["agentes"]
+                self.assertEqual(agente["rama"], f"worktree-{self.DE_ANTES}")
+                self.assertEqual(self.con_agente(), [self.IMPORTES])
+                self.assertEqual(self.lanzar(antes=[suyo], texto=self.IMPORTES)[0], 409)
+
+    def test_si_uno_de_antes_puede_ser_de_dos_tareas_no_se_le_da_a_ninguna_y_se_dice(self):
+        self.con_tareas(self.IMPORTES, self.FECHAS)
+        suyo = self.de_importes(self.DE_ANTES)
+        self.hay(suyo)
+        self.assertEqual(self.con_agente(), [])
+        for texto in (self.IMPORTES, self.FECHAS):
+            estado, datos = self.lanzar(antes=[suyo], texto=texto)
+            self.assertEqual(estado, 409)
+            self.assertIn(f"`worktree-{self.DE_ANTES}`", datos["error"])
+        self.assertEqual(self.maquina.lanzadas(["claude", "--bg"]), [])
+        self.hay(suyo)
+        self.assertIn("no se sabe cuál es", self.pedir("GET", f"/api/informe?nombre=Demo&id={self.CORTO}")[1]["informe"])
+
+    def test_su_rama_es_la_que_se_apunto_aunque_la_sesion_cambie_de_nombre_o_de_carpeta(self):
+        self.assertEqual(self.lanzar()[0], 200)
+        self.hay(self.sesion(name="otro nombre", cwd=str(self.repo)))
+        (agente,) = self.pedir("GET", "/api/agentes?nombre=Demo")[1]["agentes"]
+        self.assertEqual(
+            (agente["auto"], agente["tarea"], agente["rama"], agente["rama_de_su_tarea"]),
+            (True, "Tercera, para el agente", self.RAMA, self.RAMA))
+
+    def test_cada_tarea_enlaza_su_informe_y_no_el_de_la_que_empieza_igual(self):
+        def informes():
+            tareas = self.pedir("GET", "/api/proyecto?nombre=Demo")[1]["tareas"]
+            return [(tarea["borrador"], tarea["informe"]) for tarea in tareas if tarea["revisar"]]
+
+        importes, fechas = (tarea.replace("#auto", "#revisar") for tarea in (self.IMPORTES, self.FECHAS))
+        nombre, datos = agentes.titulo(importes), self.configuracion.datos
+        definitivo = self.notas / "Informes" / f"2026-12-20-1000-{agentes.worktree(importes)}.md"
+        informe.apuntar(datos, self.CORTO, {"proyecto": "Demo", "tarea": nombre, "lanzado": "2026-12-20T10:00", "informe": str(definitivo)})
+        informe.guardar(informe.borrador(datos, self.CORTO), f"---\ntarea: {nombre}\n---\n")
+        self.con_tareas(importes, fechas)
+        self.assertEqual(informes(), [(self.CORTO, None), (None, None)])
+        informe.borrador(datos, self.CORTO).unlink()
+        informe.guardar(definitivo, f"---\ntarea: {nombre}\nrama: {agentes.rama_de_tarea(importes)}\n---\n")
+        self.assertEqual(informes(), [(None, definitivo.name), (None, None)])
+        # Uno de antes, con la rama compartida, sigue en la suya; si pueden ser las dos, en ninguna.
+        informe.guardar(definitivo, f"---\ntarea: {nombre}\nrama: worktree-{self.DE_ANTES}\n---\n")
+        self.assertEqual(informes(), [(None, None), (None, None)])
+        self.con_tareas(importes, self.FECHAS)
+        self.assertEqual(informes(), [(None, definitivo.name)])
 
     def con_detalle(self):
         """Alguien apunta algo justo debajo de la tarea, que en Markdown sigue su texto."""
@@ -2192,7 +2274,7 @@ class Agentes(ConServidor):
         """Lanza el agente, le deja una transcripción y sus afirmaciones, y lo da por acabado."""
         self.assertEqual(self.lanzar()[0], 200)
         # Donde la deja Claude Code: la carpeta de su worktree (`<repo>/.claude/worktrees/<nombre>`).
-        worktree = self.repo / ".claude" / "worktrees" / "auto-tercera-para-el-agente"
+        worktree = self.repo / ".claude" / "worktrees" / "auto-tercera-para-el-agente-c77654"
         carpeta = sesiones.carpeta_de_sesiones(worktree, self.configuracion.sesiones)
         carpeta.mkdir(parents=True, exist_ok=True)
         self.transcripcion = carpeta / f"{OTRO_ID}.jsonl"
@@ -2231,8 +2313,8 @@ class Agentes(ConServidor):
         self.assertEqual((apunte["tarea"], apunte["tope"], apunte["herramienta"]), ("Tercera, para el agente", 30, "claude-code"))
         # Las afirmaciones, fuera de la bóveda; el informe irá a ella cuando se conserve.
         for clave, carpeta, final in (
-            ("afirmaciones", self.configuracion.datos / "agentes", "-auto-tercera-para-el-agente.afirmaciones.json"),
-            ("informe", self.notas / "Informes", "-auto-tercera-para-el-agente.md"),
+            ("afirmaciones", self.configuracion.datos / "agentes", "-auto-tercera-para-el-agente-c77654.afirmaciones.json"),
+            ("informe", self.notas / "Informes", "-auto-tercera-para-el-agente-c77654.md"),
         ):
             ruta = Path(apunte[clave])
             self.assertEqual(ruta.parent, carpeta)
@@ -2683,7 +2765,7 @@ class Agentes(ConServidor):
         # En una línea: un salto no abre otra entrada.
         self.assertEqual(lineas[:2], ["- Hecho: La tercera lista ## funciona", "- Pregunta: ¿Y la cuarta?"])
         self.assertEqual(lineas[2], f"- Informe → `{self.apunte()['informe']}`")
-        self.assertTrue(lineas[3].startswith("- Rama y commit: `worktree-auto-tercera-para-el-agente`"), lineas[3])
+        self.assertTrue(lineas[3].startswith("- Rama y commit: `worktree-auto-tercera-para-el-agente-c77654`"), lineas[3])
         self.assertIn("Bitácora: tiene una entrada que apunta a este informe.", self.borrador().read_text(encoding="utf-8"))
 
     def test_la_entrada_se_apunta_una_vez_y_si_la_persona_la_borra_no_vuelve(self):
@@ -2909,7 +2991,7 @@ class Agentes(ConServidor):
 
     # ---- Los cambios de su rama ----
 
-    RAMA = "worktree-auto-tercera-para-el-agente"
+    RAMA = "worktree-auto-tercera-para-el-agente-c77654"
 
     def git(self, *argumentos, donde=None, fecha="2026-12-20T09:00:00Z"):
         quien = {"GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@a", "GIT_COMMITTER_NAME": "a", "GIT_COMMITTER_EMAIL": "a@a"}
@@ -2924,7 +3006,7 @@ class Agentes(ConServidor):
         self.git("add", "a.txt")
         self.git("commit", "-q", "-m", "Base")
         base = self.git("rev-parse", "HEAD")
-        self.worktree = self.repo / ".claude" / "worktrees" / "auto-tercera-para-el-agente"
+        self.worktree = self.repo / ".claude" / "worktrees" / self.RAMA.removeprefix("worktree-")
         self.git("branch", self.RAMA)
         donde = {"originalHeadCommit": base, "worktreeBranch": self.RAMA, "worktreePath": str(self.worktree), "originalBranch": "main"}
         final = [self.FIN] if estado == "done" else []
@@ -3022,6 +3104,44 @@ class Agentes(ConServidor):
         self.panel.fusiones.paso(self.CORTO)
         self.assertEqual(self.panel.fusiones.leer(self.CORTO)["paso"], "fusionada")
         self.assertIn(f"- [x] {self.AUTO}\n  Falla solo a veces.\n", (self.notas / "Tareas.md").read_text(encoding="utf-8"))
+
+    def fusionado_de_antes(self, *tareas):
+        """Aprueba y fusiona, con git de verdad, lo de un agente de IMPORTES lanzado cuando las ramas no llevaban huella."""
+        self.AUTO, self.RAMA = self.IMPORTES, f"worktree-{self.DE_ANTES}"
+        self.con_tareas(self.IMPORTES)
+        _, punta = self.con_rama()
+        definitivo = self.apunte()["informe"].replace(agentes.worktree(self.IMPORTES), self.DE_ANTES)
+        informe.apuntar(self.configuracion.datos, self.CORTO, {"informe": definitivo})
+        self.con_tareas(*tareas)
+        self.con_git_de_verdad()
+        self.assertEqual(self.cambios()[1]["rama"], self.RAMA)
+        self.assertEqual(self.aprobar(punta)[0], 200)
+        self.panel.fusiones.paso(self.CORTO)
+        self.assertEqual((self.repo / "a.txt").read_text(encoding="utf-8"), "uno\ndos\n")
+        self.assertEqual(self.en_la_boveda()[0], Path(definitivo).name)
+        return self.panel.fusiones.leer(self.CORTO)["aviso"], (self.notas / "Tareas.md").read_text(encoding="utf-8")
+
+    def test_lo_de_un_agente_de_antes_se_fusiona_y_marca_su_tarea(self):
+        aviso, tareas = self.fusionado_de_antes(self.IMPORTES, "Otra #auto")
+        self.assertIsNone(aviso)
+        self.assertIn(f"- [x] {self.IMPORTES}\n- [ ] Otra", tareas)
+
+    def test_si_lo_de_antes_puede_ser_de_dos_tareas_no_se_marca_ninguna(self):
+        aviso, tareas = self.fusionado_de_antes(self.IMPORTES, self.FECHAS)
+        self.assertIn("márcala tú", aviso)
+        self.assertIn(f"- [ ] {self.IMPORTES}\n- [ ] {self.FECHAS}", tareas)
+
+    def test_con_su_apunte_ilegible_se_fusiona_y_marca_su_tarea(self):
+        _, punta = self.con_rama()
+        self.con_git_de_verdad()
+        self.aprobar(punta)
+        apunte = self.configuracion.datos / "agentes" / f"{self.CORTO}.json"
+        apunte.unlink(missing_ok=True)
+        apunte.mkdir()
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.panel.fusiones.paso(self.CORTO)
+        self.assertEqual(self.panel.fusiones.leer(self.CORTO)["paso"], "fusionada")
+        self.assertIn("- [x] Tercera, para el agente", (self.notas / "Tareas.md").read_text(encoding="utf-8"))
 
     def test_si_la_tarea_cambio_mientras_tanto_se_fusiona_y_se_dice_que_no_se_ha_marcado(self):
         _, punta = self.con_rama()

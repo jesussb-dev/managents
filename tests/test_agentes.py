@@ -24,7 +24,7 @@ def sesion(**cambios):
     datos = {
         "pid": 20831,
         "id": ID,
-        "cwd": "/repo/.claude/worktrees/auto-anadir-prueba-de-la-cola",
+        "cwd": "/repo/.claude/worktrees/auto-anadir-prueba-de-la-cola-85f9c9",
         "kind": "background",
         "startedAt": 1794520737284,
         "sessionId": SESION,
@@ -68,8 +68,8 @@ class Base(unittest.TestCase):
         informes = self.notas / "Informes"
         # Las afirmaciones, fuera de la bóveda; el informe llegará a ella cuando se conserve.
         self.rutas = {
-            "afirmaciones": str(raiz / "datos" / "agentes" / "Demo-2026-12-20-0905-auto-anadir-prueba-de-la-cola.afirmaciones.json"),
-            "informe": str(informes / "2026-12-20-0905-auto-anadir-prueba-de-la-cola.md"),
+            "afirmaciones": str(raiz / "datos" / "agentes" / "Demo-2026-12-20-0905-auto-anadir-prueba-de-la-cola-85f9c9.afirmaciones.json"),
+            "informe": str(informes / "2026-12-20-0905-auto-anadir-prueba-de-la-cola-85f9c9.md"),
         }
 
 
@@ -82,8 +82,44 @@ class Nombres(unittest.TestCase):
         self.assertLessEqual(len(largo), 60)
         self.assertTrue(largo.endswith("…"))
 
-    def test_el_worktree_sale_del_titulo_sin_acentos_ni_espacios(self):
-        self.assertEqual(agentes.worktree(TEXTO), "auto-anadir-prueba-de-la-cola")
+    def test_el_worktree_sale_del_titulo_sin_acentos_ni_espacios_y_de_su_huella(self):
+        self.assertEqual(agentes.worktree(TEXTO), "auto-anadir-prueba-de-la-cola-85f9c9")
+
+    def test_dos_tareas_distintas_no_comparten_worktree(self):
+        for una, otra in (
+            ("Arreglar la pantalla de facturas del cliente nuevo: importes", "Arreglar la pantalla de facturas del cliente nuevo: fechas"),
+            (f"{'Muy larga ' * 9}una", f"{'Muy larga ' * 9}otra"),  # iguales hasta en el título, que se recorta
+            ("Починить очередь", "Починить счёт"),
+            ("Mirar si el precio es < 3", "Mirar si el precio es > 3"),
+            ("Pasar de A → B", "Pasar de A → C"),
+        ):
+            with self.subTest(una):
+                self.assertNotEqual(agentes.worktree(f"{una} #auto"), agentes.worktree(f"{otra} #auto"))
+                self.assertLessEqual(len(agentes.worktree(una)), 64)
+
+    def test_lo_que_cambia_con_el_agente_ya_lanzado_no_cambia_su_worktree(self):
+        suyo = agentes.worktree("Añadir prueba de la cola #auto")
+        for ahora in ("Añadir prueba de la cola #revisar", "#revisar Añadir  prueba de la cola", TEXTO, "An\u0303adir prueba de la cola"):
+            with self.subTest(ahora):
+                self.assertEqual(agentes.worktree(ahora), suyo)
+
+    def test_de_que_tarea_es_una_rama(self):
+        larga = "Arreglar la pantalla de facturas del cliente nuevo cuando no hay "
+        importes, fechas, otra = f"{larga}importes #auto", f"{larga}fechas #revisar", "Otra #auto"
+        suya, de_antes, nombre = agentes.rama_de_tarea(importes), agentes.rama_de_antes(importes), agentes.titulo(importes)
+        for que, rama, lineas, posibles in (
+            ("con huella, la suya", suya, [importes, fechas], {suya}),
+            ("con huella y sin ella en la nota, ninguna", suya, [fechas, otra], set()),
+            ("de antes, la que se titula igual", de_antes, [importes, otra], {suya}),
+            ("de antes, sin elegir entre dos", de_antes, [importes, fechas], {suya, agentes.rama_de_tarea(fechas)}),
+            ("sin apuntar la rama, por el título", None, [importes, otra], {suya}),
+        ):
+            with self.subTest(que):
+                self.assertEqual(agentes.tareas_posibles(rama, nombre, lineas), posibles)
+        # Compartían rama, pero el título del agente dice de cuál es.
+        cortas = ["Arreglar la pantalla de facturas del cliente: importes", "Arreglar la pantalla de facturas del cliente: fechas"]
+        self.assertEqual(
+            agentes.tareas_posibles(agentes.rama_de_antes(cortas[0]), agentes.titulo(cortas[1]), cortas), {agentes.rama_de_tarea(cortas[1])})
 
     def test_un_titulo_sin_letras_tambien_da_un_worktree(self):
         self.assertRegex(agentes.worktree("¿¡…!? #auto"), r"^auto-[a-z0-9-]+$")
@@ -91,9 +127,12 @@ class Nombres(unittest.TestCase):
     def test_la_sesion_se_llama_como_el_proyecto_y_la_tarea(self):
         self.assertEqual(agentes.nombre_de_sesion("Demo", TEXTO), "auto · Demo · Añadir prueba de la cola")
 
-    def test_la_rama_se_deduce_del_nombre_de_la_sesion(self):
+    def test_la_rama_la_dice_su_carpeta_y_si_no_se_deduce_la_de_antes(self):
         nombre = agentes.nombre_de_sesion("Demo", TEXTO)
-        self.assertEqual(agentes.rama_de(nombre, "Demo"), "worktree-auto-anadir-prueba-de-la-cola")
+        suya = "/repo/.claude/worktrees/auto-anadir-prueba-de-la-cola-85f9c9"
+        self.assertEqual(agentes.rama_de(nombre, "Demo", suya), "worktree-auto-anadir-prueba-de-la-cola-85f9c9")
+        for sin_worktree in (None, "/repo", "/repo/.claude/worktrees/a-mano"):  # antes de que Claude Code la dijera
+            self.assertEqual(agentes.rama_de(nombre, "Demo", sin_worktree), "worktree-auto-anadir-prueba-de-la-cola")
         self.assertIsNone(agentes.rama_de("Errores backend en revision-codigo-main.md", "Demo"))
 
 
@@ -109,7 +148,7 @@ class Orden(Base):
                 "claude",
                 "--bg",
                 "-w",
-                "auto-anadir-prueba-de-la-cola",
+                "auto-anadir-prueba-de-la-cola-85f9c9",
                 "-n",
                 "auto · Demo · Añadir prueba de la cola",
                 "--permission-mode",
@@ -143,8 +182,8 @@ class Orden(Base):
         (self.tarea,) = boveda.leer_tareas("- [ ] Arreglar la cola #auto\n  Falla solo a veces.\n  - nota\n")
         self.assertEqual(self.orden()[:-1], antes[:-1])
         texto = agentes.instrucciones(self.proyecto, self.configuracion, self.tarea)
-        self.assertIn("en la rama `worktree-auto-arreglar-la-cola`", texto)
-        self.assertIn("-auto-arreglar-la-cola.afirmaciones.json", texto)
+        self.assertIn("en la rama `worktree-auto-arreglar-la-cola-925ea3`", texto)
+        self.assertIn("-auto-arreglar-la-cola-925ea3.afirmaciones.json", texto)
 
     def test_el_modelo_solo_se_pasa_si_la_configuracion_lo_pide(self):
         self.assertNotIn("--model", self.orden())
@@ -196,7 +235,7 @@ class Instrucciones(Base):
         texto = agentes.instrucciones(self.proyecto, self.configuracion, self.tarea)
         self.assertIn("Una cosa de prueba.", texto)
         self.assertIn("Busca primero en la bóveda.", texto)
-        for regla in ("git push", "worktree-auto-anadir-prueba-de-la-cola", "#revisar", "no preguntes"):
+        for regla in ("git push", "worktree-auto-anadir-prueba-de-la-cola-85f9c9", "#revisar", "no preguntes"):
             self.assertIn(regla, texto.replace("No preguntes", "no preguntes"))
         self.assertIn(str(self.notas / "Bitacora.md"), texto)
         self.assertIn(str(self.notas / "Tareas.md"), texto)
@@ -250,11 +289,11 @@ class Instrucciones(Base):
 
 
 class Borrar(Base):
-    RAMA = "worktree-auto-anadir-prueba-de-la-cola"
+    RAMA = "worktree-auto-anadir-prueba-de-la-cola-85f9c9"
     # Lo que contesta `claude rm` (2.1.353) cuando la rama no está en ningún remoto, aunque esté mezclada.
     SE_NIEGA = (
-        f"kept {ID} — its worktree is still at “/repo/.claude/worktrees/auto-anadir-prueba-de-la-cola”\n"
-        "  2 unpushed commits on “worktree-auto-anadir-prueba-de-la-cola”: 6777a55 “b” and 1 more. They exist on no remote,"
+        f"kept {ID} — its worktree is still at “/repo/.claude/worktrees/auto-anadir-prueba-de-la-cola-85f9c9”\n"
+        "  2 unpushed commits on “worktree-auto-anadir-prueba-de-la-cola-85f9c9”: 6777a55 “b” and 1 more. They exist on no remote,"
         " so deleting the worktree would lose them.\n"
         f"  push them and run 'claude rm {ID}' again, or discard the worktree and its commits: claude rm {ID}"
         " --discard-unpushed 6777a5538d1675b38a2bc6172d01d83320ba484a@1064f4f2d3211e2426aab9e1d9ea8c3c\n"
@@ -263,7 +302,7 @@ class Borrar(Base):
 
     def setUp(self):
         super().setUp()
-        (self.repo / ".claude" / "worktrees" / "auto-anadir-prueba-de-la-cola").mkdir(parents=True)
+        (self.repo / ".claude" / "worktrees" / "auto-anadir-prueba-de-la-cola-85f9c9").mkdir(parents=True)
 
     def contiene(self, *ramas):
         refs = "".join(f"refs/heads/{rama}\n" for rama in ramas)
@@ -284,7 +323,7 @@ class Borrar(Base):
             [paso["orden"] for paso in self.maquina.lanzadas(["claude", "rm"])],
             [["claude", "rm", ID], ["claude", "rm", ID, "--discard-unpushed", self.VALOR]],
         )
-        (estado,) = self.maquina.lanzadas(["git", "-C", str(self.repo / ".claude" / "worktrees" / "auto-anadir-prueba-de-la-cola")])
+        (estado,) = self.maquina.lanzadas(["git", "-C", str(self.repo / ".claude" / "worktrees" / "auto-anadir-prueba-de-la-cola-85f9c9")])
         self.assertEqual(estado["orden"][-3:], ["status", "--porcelain", "--untracked-files=all"])
 
     def test_si_su_rama_tiene_commits_que_no_estan_en_otra_no_se_borra(self):
@@ -298,7 +337,7 @@ class Borrar(Base):
     def test_si_su_worktree_tiene_cambios_sin_commit_no_se_borra(self):
         self.maquina.responder(["claude", "rm"], servicios.Resultado(1, self.SE_NIEGA, ""))
         self.contiene("main", self.RAMA)
-        worktree = str(self.repo / ".claude" / "worktrees" / "auto-anadir-prueba-de-la-cola")
+        worktree = str(self.repo / ".claude" / "worktrees" / "auto-anadir-prueba-de-la-cola-85f9c9")
         self.maquina.responder(["git", "-C", worktree, "status"], servicios.Resultado(0, "?? notas.txt\n", ""))
         with self.assertRaises(agentes.Fallo) as fallo:
             self.agentes.borrar(self.proyecto, ID, self.RAMA)
@@ -482,7 +521,7 @@ class Lista(Base):
                 "estado": "trabajando",
                 "vivo": True,
                 "desde": "2026-11-12T21:58:57.284Z",
-                "rama": "worktree-auto-anadir-prueba-de-la-cola",
+                "rama": "worktree-auto-anadir-prueba-de-la-cola-85f9c9",
                 "sesion": SESION,
                 "quieto": False,
             },
@@ -552,7 +591,7 @@ class Lanzar(Base):
     def test_lleva_como_ponerse_nombre_en_un_fichero_solo_suyo(self):
         fichero = self.ajustes()
         self.assertTrue(fichero.is_relative_to(self.configuracion.cache))
-        self.assertIn("auto-anadir-prueba-de-la-cola", fichero.name)
+        self.assertIn("auto-anadir-prueba-de-la-cola-85f9c9", fichero.name)
         ajustes = json.loads(fichero.read_text(encoding="utf-8"))
         nombre = str(vivo.fichero_de_nombre(self.rutas["afirmaciones"]))
         self.assertEqual(ajustes["env"], {"MANAGENTS_NOMBRE": nombre})
@@ -634,10 +673,10 @@ class Lanzar(Base):
         self.assertEqual(self.maquina.lanzadas(["systemd-run"]), [])
 
     def test_no_se_lanzan_dos_agentes_sobre_la_misma_tarea(self):
-        (self.repo / ".claude" / "worktrees" / "auto-anadir-prueba-de-la-cola").mkdir(parents=True)
+        (self.repo / ".claude" / "worktrees" / "auto-anadir-prueba-de-la-cola-85f9c9").mkdir(parents=True)
         with self.assertRaises(agentes.Fallo) as error:
             self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea)
-        self.assertIn("auto-anadir-prueba-de-la-cola", str(error.exception))
+        self.assertIn("auto-anadir-prueba-de-la-cola-85f9c9", str(error.exception))
         self.assertEqual(self.maquina.ordenes, [])
 
     def test_solo_toma_tareas_abiertas_marcadas_para_el_agente(self):

@@ -150,7 +150,7 @@ _DE_QUIEN_EJECUTA = {
     "time": ("fo", {"format": "f", "output": "o"}),
     "timeout": ("ks", {"kill-after": "k", "signal": "s"}),
     "xargs": ("adEeIiLlnPs", {
-        "arg-file": "a", "delimiter": "d", "max-args": "n", "max-procs": "P", "max-chars": "s", "process-slot-var": "s",
+        "arg-file": "a", "delimiter": "d", "max-args": "n", "max-procs": "P", "max-chars": "s", "process-slot-var": "s", "max-lines": "l", "replace": "i",
     }),
     "nice": ("n", {"adjustment": "n"}),
     "ionice": ("cnpPu", {"class": "c", "classdata": "n", "pid": "p", "pgid": "P", "uid": "u"}),
@@ -165,6 +165,9 @@ _SOLO_PEGADO = {"xargs": "eil"}  # las letras que pueden ir sin valor: lo que si
 _DELANTE = {"timeout": ".*", "flock": ".*", "taskset": ".*", "chrt": r"\d+|\$.*"}
 _CAMBIA_DE_CARPETA = {"env": "C", "sudo": "D"}
 _ESCRIBE_EN = {"time": "o"}  # el fichero en el que escribe quien ejecuta la orden, y no ella
+# Va delante de lo que `xargs -I` cambia por lo que le llega. Se lee como una variable de la que no se sabe el valor, esté entre
+# las comillas que esté y también en el texto que se da a otro shell.
+_LLEGA = "$\0x"
 # Opciones de git y de gh que van antes del subcomando y llevan un valor detrás.
 _GLOBALES = {"git": {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--exec-path"}, "gh": {"-R", "--repo"}}
 
@@ -189,6 +192,7 @@ class Orden:
         self.valores = {}  # lo que vale aquí cada variable de la que se sabe
         self.rodean = self.bucles = ()  # ver `_Pieza`
         self.asignadas = self.en_otra = ()  # ver `_orden`
+        self.anade = False  # si `xargs` le pone detrás lo que le llega, que no se sabe lo que es
         self.leida = False  # si le llega a un shell por su entrada: no se sabe a cuál de los de la línea
         self.git_dir = ""  # el `GIT_DIR` que le llega; None si no se sabe
         self.de_gh = {}  # lo mismo con las variables que dicen a `gh` a qué repo va, si le llega alguna
@@ -869,12 +873,23 @@ def _opcion(previa, partes):
     return letra, partes.pop(0) if partes else ""
 
 
+def _sin_marcas(cruda):
+    """Una palabra, o un trozo de ella, como está escrita."""
+    return _ES_SUSTITUCION.sub("", cruda).replace(_LLEGA, "")
+
+
+def _con_lo_que_llega(palabra, hueco):
+    """Una palabra de la orden que ejecuta `xargs -I hueco`, con `_LLEGA` donde irá lo que le llegue."""
+    puesta = re.sub(rf"\0[sd]\d+\0?|{re.escape(hueco)}", lambda h: h[0] if h[0][0] == "\0" else _LLEGA + h[0], palabra)
+    return palabra if puesta == palabra else puesta
+
+
 def _orden(trozos):
     partes, salidas, cadenas, documentos, pendiente = [], [], [], [], None
     for trozo in trozos:
         if pendiente is not None:
             if ">" in pendiente:
-                salidas.append(_ES_SUSTITUCION.sub("", trozo))
+                salidas.append(_sin_marcas(trozo))
             elif pendiente == "<<<":
                 cadenas.append(trozo)
             elif hallado := _ES_DOCUMENTO.fullmatch(trozo):
@@ -884,7 +899,7 @@ def _orden(trozos):
             pendiente = trozo
         else:
             partes.append(trozo)
-    asignaciones, sueltas, ajena, en_otra, limpia = [], len(partes), False, [], False
+    asignaciones, sueltas, ajena, en_otra, limpia, anade = [], len(partes), False, [], False, False
     while partes:
         if _ASIGNACION.match(partes[0]):
             asignaciones.append(partes.pop(0))
@@ -892,27 +907,36 @@ def _orden(trozos):
             partes.pop(0)
             ajena = ajena or previa not in _DE_ESTE_SHELL
             limpia = limpia or previa == "sudo"
-            suya = []
+            suya, hueco = [], None
             while partes and partes[0].startswith("-"):
                 letra, valor = _opcion(previa, partes)
                 limpia = limpia or previa == "env" and letra not in ("C", "S")
                 if letra and letra == _CAMBIA_DE_CARPETA.get(previa):
                     suya = [valor]  # si se repite, vale la última
                 elif valor and letra == _ESCRIBE_EN.get(previa):
-                    salidas.append(_ES_SUSTITUCION.sub("", valor))
+                    salidas.append(_sin_marcas(valor))
+                elif previa == "xargs" and letra in ("I", "i"):
+                    hueco = valor or "{}"
+                elif previa == "xargs" and (letra in ("L", "l") or letra == "n" and valor != "1"):  # quita el `-I` de antes
+                    hueco = None
                 elif letra == "S":  # `env -S 'git push'`: sus palabras son las que siguen
                     try:
                         partes[:0] = shlex.split(valor)
                     except ValueError:
                         partes[:0] = valor.split()
             en_otra += suya
+            if previa == "xargs":  # la orden no la cambia: solo lo que va detrás
+                anade = anade or not hueco
+                if hueco:
+                    partes[1:] = [_con_lo_que_llega(parte, hueco) for parte in partes[1:]]
             if partes and previa in _DELANTE and re.fullmatch(_DELANTE[previa], partes[0], re.S):
                 partes.pop(0)
             if previa == "flock" and partes and partes[0] in ("-c", "--command"):  # se la da a un shell
                 partes[:1] = ["sh", "-c"]
         else:
             break
-    orden = Orden([_ES_SUSTITUCION.sub("", p) for p in partes], [_ES_SUSTITUCION.sub("", a) for a in asignaciones], salidas)
+    orden = Orden([_sin_marcas(p) for p in partes], [_sin_marcas(a) for a in asignaciones], salidas)
+    orden.anade = anade
     orden.crudas, orden.cadenas, orden.documentos = partes, cadenas, documentos
     orden.ajena = ajena  # si la ejecuta otro programa: un `cd` suyo no mueve a este shell
     orden.en_otra = en_otra  # a qué carpetas la lleva, una tras otra, quien la ejecuta: `env -C`
@@ -1245,6 +1269,8 @@ def worktree_con_ignorados(orden, carpeta):
             partes = linea[3:].rstrip("/").split("/")
             if linea.startswith("!!") and not set(partes) & _REGENERABLES and not linea.endswith(".pyc"):
                 return True
+    if orden.anade:
+        raise SinSaber("carpeta")
     return False
 
 
@@ -1969,7 +1995,7 @@ def _toca_ganchos(orden):
         return True
     de_ganchos = [i for i, p in enumerate(resto) if _CONFIG_DE_GANCHOS.match(p)]
     # `git config hook.x.command`, sin nada detrás, solo lo enseña.
-    return bool(de_ganchos) and not (len(resto) == 1)
+    return bool(de_ganchos) and not (len(resto) == 1 and not orden.anade)
 
 
 class Guardian:
@@ -2118,7 +2144,7 @@ class Guardian:
             if orden.programa in ("cd", "pushd"):
                 aqui = donde[dentro] = os.path.join(aqui, os.path.expanduser(orden.partes[-1] if len(orden.partes) > 1 else "~"))
             for otra in orden.en_otra:  # y lo que ejecute ella, también va allí
-                aqui = donde[(*dentro, orden)] = os.path.join(aqui, os.path.expanduser(_ES_SUSTITUCION.sub("", otra)))
+                aqui = donde[(*dentro, orden)] = os.path.join(aqui, os.path.expanduser(_sin_marcas(otra)))
             # En la duda, valen todas: un `cd` puede no haber llegado a hacerse. Y, para los controles, también las que no
             # existen: `cd $X/.claude` dice bastante.
             posibles = _juntas(posibles, (aqui,) if _si_existe(aqui) else ())
@@ -2175,7 +2201,9 @@ class Guardian:
     def _mirar_gh(self, orden, posibles):
         exportadas = {nombre: valor for nombre, valor in orden.de_gh.items() if valor}
         escrita = [*orden.globales, *orden.partes[1:]], exportadas | dict(a.split("=", 1) for a in orden.asignaciones if "=" in a)
-        sabida = [s or p + _SIN_SABER for p, s in zip(escrita[0], orden.sabidas())], {n: v or _SIN_SABER for n, v in orden.de_gh.items()} | {
+        crudas = (_ES_SUSTITUCION.sub("", cruda.replace(_LLEGA, "$")) for cruda in orden.crudas[1:])
+        palabras = [s or c + _SIN_SABER for c, s in zip(crudas, orden.sabidas())] + (["$" + _SIN_SABER] if orden.anade else [])
+        sabida = palabras, {n: v or _SIN_SABER for n, v in orden.de_gh.items()} | {
             nombre: valor or _SIN_SABER for nombre, valor in (_asignada(a, orden.valores) for a in orden.asignadas) if nombre
         }
         motivo = None

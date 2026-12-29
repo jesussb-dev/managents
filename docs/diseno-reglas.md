@@ -116,6 +116,10 @@ Un guion nuevo, aparte de `gancho.py`, que es solo de apuntar y sale siempre con
   `taskset`, `stdbuf`, `setsid` y `flock` se sabe qué opciones llevan un valor detrás y qué va suelto antes de la orden
   (`_DE_QUIEN_EJECUTA`, `_SOLO_PEGADO`, `_DELANTE`). Sale de su `--help`; el de `time`, de su manual. De ellos, solo `time` escribe en
   un fichero que se le diga, con `-o` o `--output` (`_ESCRIBE_EN`): cuenta como una redirección de la orden.
+- **Lo que pone `xargs` no se sabe lo que es.** Le llega por su entrada, aunque la línea lo escriba con un `echo`. Con `-I %`, cada palabra
+  que lleve `%` se lee como si llevara una variable que no se sabe lo que vale (`_LLEGA`), también dentro de un `bash -c '…'`; sin él, es
+  que puede haber más palabras detrás (`Orden.anade`). Decide lo mismo que con `gh pr merge $N`: solo se rechaza si de eso depende a qué
+  repo va, en qué carpeta actúa, qué worktree se quita o si se cambia la configuración de los ganchos. `… | xargs rm` o `xargs grep` pasan.
 - **Excepciones.** Las da la persona desde su terminal con `managents reglas permitir <regla>`, para una sola
   vez. Es la misma orden para B y para D, y B se la prohíbe al agente.
 - **Dónde.** En `.claude/settings.local.json` del proyecto, conservando lo que haya, y anotado en
@@ -263,7 +267,8 @@ terminal, donde B se los rechaza al agente. La ventana da las órdenes de desact
 - De la carpeta y del repo, no ve lo que cambia un fichero que se carga (`. entorno.sh` con un `cd` dentro), ni un `GH_REPO` que
   ya estuviera en el entorno.
 - Los programas que ejecutan otra orden y no están en su tabla la esconden: `watch`, `script -c`, `su -c`, `systemd-run`,
-  `find … -exec`… Y de `xargs` no se ve lo que añade a la orden, que le llega por su entrada.
+  `find … -exec`… Tampoco se ve la orden que está entera, o su subcomando, en una variable o en lo que le llega a `xargs`
+  (`gh $X`, `echo pr merge 7 | xargs gh`).
 - Tampoco ve dos formas raras con `$(…)`: un documento abierto dentro, con el cuerpo después de cerrarlo y otro
   documento detrás; y un shell de dentro, en otra línea, que lee el documento de la orden de fuera.
 - Una sesión abierta a mano dentro de un worktree puede no llevar A y B; D sí está.

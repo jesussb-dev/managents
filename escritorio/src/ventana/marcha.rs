@@ -14,10 +14,6 @@ const TRANQUILO: Duration = Duration::from_millis(6000);
 const DEPRISA: Duration = Duration::from_millis(2500);
 /// Sin ninguno vivo, por los agentes se pregunta una de cada tantas veces: es la consulta más cara.
 const VUELTAS_SIN_AGENTES: u32 = 4;
-/// Lo que se espera a una respuesta, como en la web. A docker y a systemd el servidor les da 8 segundos: pasado esto, el que no
-/// contesta es él. Por los agentes puede preguntar a varias herramientas y leer sus informes.
-const TOPE_DE_SERVICIOS: Duration = Duration::from_secs(20);
-const TOPE_DE_AGENTES: Duration = Duration::from_secs(60);
 /// Para que «hace 20 s» no se quede viejo, y para la cuota.
 const REFRESCO: Duration = Duration::from_secs(5);
 const CADA_CUOTA: u32 = 12;
@@ -85,6 +81,10 @@ impl Panel {
         let Some(nombre) = self.proyecto_que_se_ve() else { return };
         let (con_servicios, existe) =
             self.detalle.borrow().as_ref().map_or((false, false), |detalle| (detalle.servicios > 0, detalle.existe));
+        // Sin esperarla: que no conteste no retiene lo demás.
+        if let Some(abierto) = self.registro.borrow().as_ref() {
+            abierto.releer();
+        }
         let toca = {
             let marcha = self.marcha.borrow();
             marcha.hay_que_preguntar_por_agentes()
@@ -103,13 +103,6 @@ impl Panel {
         }
         if let Some(servicios) = servicios {
             let _ = servicios.await;
-        }
-        if !self.sigue(vuelta, &nombre) {
-            return;
-        }
-        let abierto = self.registro.borrow().clone();
-        if let Some(abierto) = abierto {
-            abierto.releer().await;
         }
     }
 

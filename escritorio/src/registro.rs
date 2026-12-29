@@ -1,5 +1,5 @@
 //! La ventana donde se leen el registro de un servicio o de un agente y los informes. Se vuelve a pedir lo que enseña
-//! mientras está abierta (`ventana.rs` · `mirar`), sin mover lo que se está leyendo.
+//! mientras está abierta (`marcha.rs` · `preguntar`), sin mover lo que se está leyendo.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -8,10 +8,10 @@ use std::sync::Arc;
 use adw::prelude::*;
 use gtk::{gdk, glib};
 
-use crate::agentes::aspecto;
+use crate::agentes::{aspecto, otro_fallo, sin_noticias_de};
 use crate::cambios::{resumen, DeRama};
 use crate::datos::{self, Guardado};
-use crate::dialogo::Dialogo;
+use crate::dialogo::{decir, Dialogo};
 use crate::http::{con_consulta, Cliente, Fallo};
 use crate::idioma::{self, t, t_con};
 use crate::md::{self, Apunte, Bloque, Clase, DeInforme, Elemento};
@@ -20,7 +20,7 @@ use crate::piezas::{
     bajado, boton, boton_con, columna, dar_el_teclado, etiqueta, fila, icono, parrafo, trazos, vaciar, Renglones, CORAL, TINTA_3,
     VERDE,
 };
-use crate::ventana::{pedir, Acciones};
+use crate::ventana::{pedir_con_tope, Acciones, TOPE_DE_AGENTES, TOPE_DE_SERVICIOS};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum De {
@@ -110,6 +110,36 @@ impl Lectura {
             ruta: con_consulta("/api/informe", &[("nombre", proyecto), ("fichero", &guardado.fichero), ("registro", "1")]),
         }
     }
+
+    async fn pedir(&self, cliente: &Arc<Cliente>) -> Result<Leido, Fallo> {
+        let (ruta, pie) = (self.ruta.clone(), self.pie.clone());
+        match self.de {
+            De::Cambios => pedir_con_tope(cliente, ruta, TOPE_DE_AGENTES).await.map(|datos| Leido::Cambios(Box::new(datos))),
+            De::Informe => pedir_con_tope::<datos::Informe>(cliente, ruta, TOPE_DE_AGENTES).await.map(|informe| {
+                let donde = donde_esta(&informe);
+                Leido::Texto(informe.informe, if donde.is_empty() { pie } else { format!("{pie} {donde}") })
+            }),
+            De::Servicio | De::Agente => {
+                let tope = if self.de == De::Servicio { TOPE_DE_SERVICIOS } else { TOPE_DE_AGENTES };
+                pedir_con_tope::<datos::Registro>(cliente, ruta, tope).await.map(|leido| Leido::Texto(leido.registro, pie))
+            }
+        }
+    }
+}
+
+/// Lo que ha llegado.
+enum Leido {
+    /// Con lo que va al pie.
+    Texto(String, String),
+    Cambios(Box<datos::Cambios>),
+}
+
+/// Lo que se lee en la ventana y cómo va su consulta. Cada vez que se abre algo es otra, aunque sea lo mismo.
+struct Leyendose {
+    lectura: Lectura,
+    preguntando: Cell<bool>,
+    /// Las consultas que han fallado seguidas y el motivo de la última.
+    fallos: RefCell<Option<(u32, String)>>,
 }
 
 fn o_en_segundo_plano(tarea: &str) -> String {
@@ -123,10 +153,12 @@ fn o_en_segundo_plano(tarea: &str) -> String {
 pub struct Registro {
     dialogo: Dialogo,
     pie: gtk::Label,
+    /// Que lo que se lee ha dejado de llegar, y por qué.
+    falta: gtk::Label,
     cliente: Arc<Cliente>,
     acciones: Acciones,
     /// Lo que se está leyendo; con la lista de guardados, nada.
-    lectura: RefCell<Option<Lectura>>,
+    lectura: RefCell<Option<Rc<Leyendose>>>,
     /// Lo último que se ha puesto; `None` mientras no llega nada.
     puesto: RefCell<Option<String>>,
     apuntes: RefCell<Vec<Apunte>>,
@@ -140,7 +172,7 @@ pub struct Registro {
 impl Registro {
     /// La abre vacía. `al_cerrar`, cuando se va.
     pub fn nuevo(
-        ventana: &adw::ApplicationWindow,
+        ventana: &impl IsA<gtk::Widget>,
         cliente: Arc<Cliente>,
         acciones: &Acciones,
         al_cerrar: impl Fn() + 'static,
@@ -150,11 +182,16 @@ impl Registro {
         let cerrar = dialogo.boton_de_cerrar(&t("Cerrar"));
         cerrar.set_widget_name("cerrar");
         let pie = parrafo("", &["menor"]);
-        pie.set_hexpand(true);
-        dialogo.pie.append(&fila(16, &[pie.upcast_ref(), cerrar.upcast_ref()]));
+        let falta = parrafo("", &["chico", "coral"]);
+        falta.set_visible(false);
+        let al_pie = columna(2, &[pie.upcast_ref(), falta.upcast_ref()]);
+        al_pie.set_hexpand(true);
+        al_pie.set_valign(gtk::Align::Center);
+        dialogo.pie.append(&fila(16, &[al_pie.upcast_ref(), cerrar.upcast_ref()]));
         let hecho = Rc::new(Registro {
             dialogo,
             pie,
+            falta,
             cliente,
             acciones: acciones.clone(),
             lectura: RefCell::default(),
@@ -238,74 +275,87 @@ impl Registro {
         self.poner_nav(nav);
         self.dialogo.cuerpo.append(&parrafo(&t("Leyendo…"), &["menor"]));
         self.puesto.replace(None);
+        decir(&self.falta, None);
         // De un registro interesa el final; un informe se lee desde el principio.
         self.al_final.set(matches!(lectura.de, De::Servicio | De::Agente));
         self.rama
             .replace((lectura.de == De::Cambios).then(|| DeRama::nueva(self.cliente.clone(), &self.acciones, &lectura.ruta)));
         self.dialogo.desplaza.vadjustment().set_value(0.0);
-        self.lectura.replace(Some(lectura));
-        let suyo = self.clone();
-        glib::spawn_future_local(async move { suyo.releer().await });
+        let una = Leyendose { lectura, preguntando: Cell::new(false), fallos: RefCell::default() };
+        self.lectura.replace(Some(Rc::new(una)));
+        self.releer();
     }
 
-    /// Pide otra vez lo que se está leyendo y pone lo que haya cambiado.
-    pub async fn releer(self: Rc<Self>) {
-        let Some(Lectura { de, pie, ruta, .. }) = self.lectura.borrow().clone() else { return };
-        if de == De::Cambios {
-            return self.releer_cambios(&ruta).await;
-        }
-        let leido = if de == De::Informe {
-            pedir::<datos::Informe>(&self.cliente, ruta.clone()).await.map(|informe| {
-                let donde = donde_esta(&informe);
-                (informe.informe, if donde.is_empty() { pie } else { format!("{pie} {donde}") })
-            })
-        } else {
-            pedir::<datos::Registro>(&self.cliente, ruta.clone()).await.map(|leido| (leido.registro, pie))
-        };
-        if self.lectura.borrow().as_ref().is_none_or(|lectura| lectura.ruta != ruta) {
-            return;
-        }
+    /// Pide otra vez lo que se está leyendo y pone lo que haya cambiado, sin que nadie lo espere. Mientras una consulta espera
+    /// no se hace otra.
+    pub fn releer(self: &Rc<Self>) {
+        let una = self.lectura.borrow().clone().filter(|una| !una.preguntando.replace(true));
+        let Some(una) = una else { return };
+        // No sujeta la ventana: al cerrarla se va, aunque no hayan contestado.
+        let (cliente, suyo) = (self.cliente.clone(), Rc::downgrade(self));
+        glib::spawn_future_local(async move {
+            // La misma, aún abierta y sin haberse ido a otra cosa: lo que llega tarde no se pinta.
+            let sigue =
+                || suyo.upgrade().filter(|suyo| suyo.lectura.borrow().as_ref().is_some_and(|esta| Rc::ptr_eq(esta, &una)));
+            let leido = una.lectura.pedir(&cliente).await;
+            if let Ok(Leido::Cambios(datos)) = &leido {
+                let rama = sigue().and_then(|suyo| suyo.rama.borrow().clone());
+                if let Some(rama) = rama {
+                    rama.preparar(datos).await;
+                }
+            }
+            una.preguntando.set(false);
+            let Some(suyo) = sigue() else { return };
+            match leido {
+                Err(fallo) => suyo.poner_fallo(&una, &fallo),
+                Ok(leido) => {
+                    una.fallos.replace(None);
+                    decir(&suyo.falta, None);
+                    suyo.poner_leido(una.lectura.de, leido);
+                }
+            }
+        });
+    }
+
+    fn poner_leido(&self, de: De, leido: Leido) {
         match leido {
-            Err(fallo) => self.poner_fallo(&fallo),
-            Ok((texto, pie)) => {
+            Leido::Texto(texto, pie) => {
                 self.pie.set_text(&pie);
                 if self.puesto.borrow().as_ref() != Some(&texto) {
                     self.poner(de, &texto);
                     self.puesto.replace(Some(texto));
                 }
             }
-        }
-    }
-
-    async fn releer_cambios(&self, ruta: &str) {
-        let Some(rama) = self.rama.borrow().clone() else { return };
-        let leido = pedir::<datos::Cambios>(&self.cliente, ruta.into()).await;
-        if let Ok(datos) = &leido {
-            rama.preparar(datos).await;
-        }
-        if !self.rama.borrow().as_ref().is_some_and(|actual| Rc::ptr_eq(actual, &rama)) {
-            return; // mientras tanto se ha ido a otra cosa
-        }
-        match leido {
-            Err(fallo) => self.poner_fallo(&fallo),
-            Ok(datos) => {
+            Leido::Cambios(datos) => {
+                let Some(rama) = self.rama.borrow().clone() else { return };
                 self.pie.set_text(&resumen(&datos));
                 if rama.nodo.parent().is_none() {
                     self.vaciar();
                     self.dialogo.cuerpo.append(&rama.nodo);
                     self.puesto.replace(Some(String::new()));
                 }
-                rama.poner(datos);
+                rama.poner(*datos);
             }
         }
     }
 
-    /// Un fallo suelto no quita lo que ya se está leyendo.
-    fn poner_fallo(&self, fallo: &Fallo) {
-        if self.puesto.borrow().is_none() {
+    /// Como en los servicios: si aún no se ha leído nada se dice enseguida, en su sitio; si ya se leía algo se queda, y se dice
+    /// al pie cuando el fallo dura.
+    fn poner_fallo(&self, una: &Leyendose, fallo: &Fallo) {
+        otro_fallo(&mut una.fallos.borrow_mut(), fallo.to_string());
+        let leido = self.puesto.borrow().is_some();
+        let falta = sin_noticias_de(&una.fallos.borrow(), leido.then_some(true));
+        if leido {
+            decir(&self.falta, falta.as_deref());
+        } else {
             self.vaciar();
-            self.dialogo.cuerpo.append(&parrafo(&glib::markup_escape_text(&fallo.to_string()), &["texto", "coral"]));
+            let falta = glib::markup_escape_text(&falta.unwrap_or_default());
+            self.dialogo.cuerpo.append(&parrafo(&falta, &["texto", "coral"]));
         }
+    }
+
+    pub fn cerrar(&self) {
+        self.dialogo.nodo.close();
     }
 
     fn poner(&self, de: De, texto: &str) {
@@ -326,7 +376,7 @@ impl Registro {
                 self.vaciar();
                 cuerpo.append(&informe(texto));
             }
-            De::Cambios => {} // los pone `releer_cambios`
+            De::Cambios => {} // los pone `poner_leido`
             De::Agente => {
                 // Suele crecer por el final: lo que ya estaba se queda como está.
                 let nuevos = md::apuntes(texto, &idioma::actual().encargos);
@@ -356,6 +406,7 @@ impl Registro {
 
     fn pintar_guardados(self: &Rc<Self>) {
         self.lectura.replace(None);
+        decir(&self.falta, None);
         self.al_final.set(false);
         self.vaciar();
         self.poner_nav(&[]);
@@ -596,4 +647,75 @@ fn lista_de_informe(elementos: &[Elemento]) -> gtk::Box {
         lista.append(&entero);
     }
     lista
+}
+
+#[cfg(test)]
+mod pruebas {
+    use super::*;
+    use crate::dialogo::pruebas::{esperar, pulsar, servidor, todos};
+
+    /// Necesita pantalla: `cargo test -- --ignored`, dentro de una sesión gráfica.
+    #[gtk::test]
+    #[ignore]
+    fn al_cerrarla_se_suelta_entera_aunque_no_hayan_contestado() {
+        adw::init().unwrap();
+        let ventana = adw::Window::builder().default_width(900).default_height(700).content(&columna(0, &[])).build();
+        ventana.present();
+        let cambios =
+            r#"{"rama": "x", "base": "a", "punta": "b", "commits": 1, "posteriores": 0, "sin_commit": 0, "ficheros": []}"#;
+        for (que, cuerpo) in
+            [(De::Agente, r#"{"registro": "x"}"#), (De::Informe, r#"{"informe": "x", "estado": ""}"#), (De::Cambios, cambios)]
+        {
+            let (cliente, llegada, contestar) = servidor();
+            let cerradas = Rc::new(Cell::new(0));
+            let suya = cerradas.clone();
+            let abierto =
+                Registro::nuevo(&ventana, cliente.clone(), &(Rc::new(|_| {}) as Acciones), move || suya.set(suya.get() + 1));
+            match que {
+                De::Agente => abierto.leer(Lectura { de: que, titulo: "x".into(), pie: "x".into(), ruta: "/x".into() }),
+                _ => abierto.leer_informe(DeQuien::agente("Faro", "Una", "a"), que),
+            }
+            let dialogo = ventana.visible_dialog().expect("no se abre");
+            assert!(esperar(|| llegada.try_recv().is_ok()), "{que:?}: no pregunta");
+            let suyos: Vec<_> = todos(dialogo.upcast_ref()).iter().map(|uno| uno.downgrade()).collect();
+            let (suyo, rama) = (Rc::downgrade(&abierto), abierto.rama.borrow().as_ref().map(Rc::downgrade));
+            assert_eq!(rama.is_some(), que == De::Cambios);
+            pulsar(&dialogo, &["Cerrar"]);
+            drop((dialogo, abierto));
+            let sueltos = || suyos.iter().all(|uno| uno.upgrade().is_none()) && suyo.upgrade().is_none();
+            assert!(esperar(sueltos), "{que:?}: sigue viva con la consulta en marcha");
+            assert!(rama.is_none_or(|rama| rama.upgrade().is_none()), "sus cambios siguen vivos");
+            assert_eq!(cerradas.get(), 1, "{que:?}: veces que avisa");
+            contestar.send(Some((200, cuerpo))).unwrap();
+            assert!(esperar(|| Arc::strong_count(&cliente) == 1), "{que:?}: el cliente sigue en uso");
+            assert!(ventana.visible_dialog().is_none(), "{que:?}: ha vuelto a abrirse");
+        }
+        ventana.destroy();
+    }
+
+    /// Necesita pantalla: `cargo test -- --ignored`, dentro de una sesión gráfica.
+    #[gtk::test]
+    #[ignore]
+    fn lo_que_llega_tarde_no_se_pinta_en_lo_que_se_ha_abierto_despues() {
+        adw::init().unwrap();
+        let ventana = adw::Window::builder().default_width(900).default_height(700).content(&columna(0, &[])).build();
+        ventana.present();
+        for despues in [None, Some("Cambios")] {
+            let (cliente, llegada, contestar) = servidor();
+            let abierto = Registro::nuevo(&ventana, cliente.clone(), &(Rc::new(|_| {}) as Acciones), || {});
+            abierto.leer_informe(DeQuien::agente("Faro", "Una", "a"), De::Informe);
+            let dialogo = ventana.visible_dialog().expect("no se abre");
+            assert!(esperar(|| llegada.try_recv().is_ok()), "no pregunta");
+            despues.iter().for_each(|boton| pulsar(&dialogo, &[*boton]));
+            contestar.send(Some((200, r#"{"informe": "Lo del informe", "estado": ""}"#))).unwrap();
+            let se_lee = || {
+                let textos = todos(dialogo.upcast_ref()).into_iter().filter_map(|uno| uno.downcast::<gtk::Label>().ok());
+                textos.into_iter().any(|uno| uno.text() == "Lo del informe")
+            };
+            assert_eq!(esperar(se_lee), despues.is_none(), "después se ha abierto {despues:?}");
+            abierto.cerrar();
+            assert!(esperar(|| ventana.visible_dialog().is_none()), "no se cierra");
+        }
+        ventana.destroy();
+    }
 }

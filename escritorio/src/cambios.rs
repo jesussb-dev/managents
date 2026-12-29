@@ -18,7 +18,7 @@ use crate::piezas::{
     boton, boton_con, color, columna, dar_el_teclado, etiqueta, fila, parrafo, sin_perder_el_teclado, vaciar, Lienzo, CORAL,
     TINTA, TINTA_2, TINTA_3, VERDE,
 };
-use crate::ventana::{mandar, pedir, Accion, Acciones};
+use crate::ventana::{mandar, pedir_con_tope, Accion, Acciones, TOPE_DE_AGENTES};
 
 /// Lo de los lados: `… {suyo}` con las líneas añadidas en verde y las quitadas en coral.
 fn cuentas(mas: u64, menos: u64) -> String {
@@ -280,7 +280,8 @@ impl DeRama {
             return Ok(leido.clone());
         }
         let resto = con_consulta("", &[("ruta", ruta), ("base", &base), ("punta", &punta)]).replacen('?', "&", 1);
-        let leido = Rc::new(pedir::<Diferencias>(&self.cliente, format!("{}{resto}", self.ruta)).await?);
+        let leido = pedir_con_tope::<Diferencias>(&self.cliente, format!("{}{resto}", self.ruta), TOPE_DE_AGENTES).await?;
+        let leido = Rc::new(leido);
         self.leidos.borrow_mut().insert(clave, leido.clone());
         Ok(leido)
     }

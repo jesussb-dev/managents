@@ -294,6 +294,12 @@ pub struct Servicio {
     pub estado: String,
     pub detalle: String,
     pub contenedores: Vec<Contenedor>,
+    /// Docker o systemd no han contestado a tiempo: puede ser un tropiezo, no un error suyo.
+    #[serde(default)]
+    pub sin_contestar: bool,
+    /// Las veces seguidas que han dejado sin contestar por él mientras se sigue enseñando lo que se sabía.
+    #[serde(skip)]
+    pub tropiezos: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]

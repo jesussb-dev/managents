@@ -32,6 +32,23 @@ MODELO = "opencode/deepseek-v4.1-flash-free"
 BASE = "44d3187e93e673e2817f93b8e1de8b522d391d31"
 SES = "ses_d66909c62ffe7J3FB9M69eZzGQ"
 DESDE = 1797870000.0  # 2026-12-21T16:20:00Z
+def sin_permiso(ruta):
+    ruta.chmod(0)
+
+
+# Cómo se estropea un `agente.json` y lo que se dice de él.
+ESTROPICIOS = {
+    "sin permiso": (sin_permiso, "Permission denied"),
+    "cortado a medias": (lambda ruta: ruta.write_bytes(ruta.read_bytes()[:40]), "está roto"),
+    "vacío": (lambda ruta: ruta.write_bytes(b""), "está roto"),
+    "en otra codificación": (lambda ruta: ruta.write_bytes(ruta.read_bytes().decode("unicode_escape").encode("utf-16")), "está roto"),
+    "no es un objeto": (lambda ruta: ruta.write_text("[]"), "no son los suyos"),
+    "de otro agente": (lambda ruta: ruta.write_text(ruta.read_text().replace("0a1b2c3d", "ffffffff")), "no son los suyos"),
+    "sin proyecto": (lambda ruta: ruta.write_text('{"id": "0a1b2c3d"}'), "no son los suyos"),
+}
+NO_ES_ROOT = unittest.skipIf(os.geteuid() == 0, "root lee también lo que no tiene permiso")
+
+
 def poner_partes(datos, partes):
     """`partes`: (mensaje, papel, creada_ms, actualizada_ms, data) de la sesión SES."""
     with contextlib.closing(sqlite3.connect(Path(datos) / "opencode.db")) as base, base:
@@ -303,6 +320,22 @@ class Lanzar(Base):
              "modelo": MODELO, "tope": 20, "desde": DESDE},
         )
 
+    def test_lo_apuntado_nunca_se_ve_a_medias(self):
+        # Quien liste mientras se escribe lo ve entero o no lo ve; cortado, no queda un `agente.json` roto.
+        vistos = []
+        escribir = Path.write_text
+
+        def cortado(ruta, texto, **mas):
+            if "agente.json" in ruta.name:
+                escribir(ruta, texto[:40], **mas)
+                vistos.append((self.carpeta / "0a1b2c3d" / "agente.json").exists())
+                raise OSError(28, "No space left on device")
+            return escribir(ruta, texto, **mas)
+
+        with mock.patch.object(Path, "write_text", cortado), self.assertRaises(OSError):
+            self.lanzar()
+        self.assertEqual(vistos, [False])
+
     def test_no_repite_el_identificador_de_otro_agente(self):
         informe.apuntar(self.configuracion.datos, "0a1b2c3d", {"proyecto": "Demo"})  # uno de Claude Code
         self.apuntado("11112222")
@@ -522,6 +555,130 @@ class Borrar(Base):
         self.assertEqual(self.lanzadas(*self.repo_git, "worktree"), [[*self.repo_git, "worktree", "prune"]])
         self.assertEqual(self.lanzadas(*self.repo_git, "branch"), [])
         self.assertFalse((self.carpeta / "0a1b2c3d").exists())
+
+
+@NO_ES_ROOT
+class Ilegible(Base):
+    """Un `agente.json` que está y no se puede leer: su agente existe, y puede estar en marcha."""
+
+    ID = "0a1b2c3d"
+
+    def setUp(self):
+        super().setUp()
+        self.fichero = self.apuntado() / "agente.json"
+
+    def estropear(self, como="sin permiso"):
+        ESTROPICIOS[como][0](self.fichero)
+
+    def test_sale_en_la_lista_con_el_fichero_y_el_motivo_y_sin_perder_a_los_demas(self):
+        self.apuntado("1a1b2c3d")
+        self.activos("active", "inactive")
+        for como, (_, motivo) in ESTROPICIOS.items():
+            with self.subTest(como=como):
+                self.fichero.unlink()
+                self.apuntado()
+                self.estropear(como)
+                lista = {agente["id"]: agente for agente in self.agentes.listar(self.proyecto)}
+                self.assertEqual(set(lista), {self.ID, "1a1b2c3d"})
+                self.assertIn(str(self.fichero), lista[self.ID]["ilegible"])
+                self.assertIn(motivo, lista[self.ID]["ilegible"])
+                self.assertNotIn("ilegible", lista["1a1b2c3d"])
+
+    def test_se_dice_lo_que_consta_fuera_de_su_fichero_y_nada_mas(self):
+        escrito = self.fichero.with_name("instrucciones.md")
+        escrito.write_text("x", encoding="utf-8")
+        os.utime(escrito, (DESDE, DESDE))
+        self.estropear()
+        for unidad, fin, estado in (
+            ("active", None, "trabajando"), ("inactive", None, "desconocido"),
+            ("inactive", "success exited 0", "terminado"), ("inactive", "signal killed KILL", "parado"),
+        ):
+            with self.subTest(unidad=unidad, fin=fin):
+                self.activos(unidad)
+                if fin:
+                    self.acabo(self.ID, fin)
+                (agente,) = self.agentes.listar(self.proyecto)
+                del agente["ilegible"]
+                self.assertEqual(agente, {
+                    "id": self.ID, "nombre": "", "tarea": "", "auto": True, "estado": estado, "vivo": unidad == "active",
+                    "desde": "2026-12-21T16:20:00.000Z", "rama": None, "sesion": None, "adjuntable": False,
+                })
+
+    def test_si_no_hay_fichero_no_es_que_no_se_pueda_leer(self):
+        self.fichero.unlink()
+        self.assertEqual(self.agentes.listar(self.proyecto), [])
+
+    def test_si_no_se_puede_mirar_la_carpeta_de_todos_se_cuenta(self):
+        for modo in (0, 0o300):  # sin poder entrar, y sin poder ver qué hay
+            with self.subTest(modo=modo):
+                self.carpeta.chmod(modo)
+                self.addCleanup(self.carpeta.chmod, 0o700)
+                with self.assertRaisesRegex(FalloDeHerramienta, f"{self.carpeta}.*Permission denied"):
+                    self.agentes.listar(self.proyecto)
+                self.carpeta.chmod(0o700)
+
+    def test_en_marcha_se_puede_parar(self):
+        self.estropear()
+        self.activos("inactive")
+        self.agentes.parar(self.proyecto, self.ID)
+        self.assertEqual(self.lanzadas("systemctl", "--user", "kill"), [["systemctl", "--user", "kill", "--signal=KILL", f"managents-opencode-{self.ID}"]])
+
+    def test_por_que_paro_no_se_da_por_el_tope_si_no_se_sabe_cuando_empezo(self):
+        self.acabo(self.ID, "timeout killed KILL", DESDE + 1201)
+        self.assertEqual(self.agentes.como_se_paro(self.ID), (informe.TOPE, DESDE + 1201))
+        self.estropear()
+        self.assertEqual(self.agentes.como_se_paro(self.ID), (None, None))
+        self.acabo(self.ID, "exit-code exited 1")
+        self.assertEqual(self.agentes.como_se_paro(self.ID), (informe.SOLO, DESDE + 600))
+
+    def test_adjuntarlo_dice_por_que_no_se_puede(self):
+        self.estropear()
+        with self.assertRaisesRegex(FalloDeHerramienta, str(self.fichero)):
+            self.agentes.orden_de_adjuntar(self.ID)
+
+    def test_borrarlo_sin_saber_su_worktree_no_quita_nada_y_dice_que_hacer(self):
+        self.worktree.mkdir(parents=True)
+        self.estropear()
+        self.activos("inactive")
+        for rama in (None, "main", "worktree-../../.."):
+            with self.subTest(rama=rama):
+                with self.assertRaisesRegex(FalloDeHerramienta, "no se sabe cuál es su worktree") as visto:
+                    self.agentes.borrar(self.proyecto, self.ID, rama)
+                self.assertIn(str(self.fichero.parent), str(visto.exception))
+                self.assertEqual(self.lanzadas("git"), [])
+                self.assertTrue(self.fichero.exists())
+
+    def test_borrarlo_sabiendo_su_rama_lleva_los_mismos_controles_y_quita_todo_lo_suyo(self):
+        crear_base(self.datos_opencode, [{"id": SES, "directory": str(self.worktree)}], esquema=ESQUEMA_1_19_6 + PARTES)
+        self.worktree.mkdir(parents=True)
+        self.estropear()
+        self.activos("inactive")
+        repo_git = ["git", "-C", str(self.repo)]
+        self.maquina.responder([*repo_git, "for-each-ref"], servicios.Resultado(0, f"refs/heads/{RAMA}\n", ""))
+        with self.assertRaisesRegex(FalloDeHerramienta, "tiene commits que no están en ninguna otra rama"):
+            self.agentes.borrar(self.proyecto, self.ID, RAMA)
+        self.assertEqual((self.lanzadas(*repo_git, "worktree"), self.fichero.exists()), ([], True))
+        self.maquina.responder([*repo_git, "for-each-ref"], servicios.Resultado(0, f"refs/heads/{RAMA}\nrefs/heads/main\n", ""))
+        self.agentes.borrar(self.proyecto, self.ID, RAMA)
+        self.assertEqual(self.lanzadas(*repo_git, "worktree"), [[*repo_git, "worktree", "remove", str(self.worktree)]])
+        self.assertEqual(self.lanzadas(*repo_git, "branch"), [[*repo_git, "branch", "-D", RAMA]])
+        self.assertEqual(self.lanzadas("opencode"), [["opencode", "session", "delete", SES]])
+        self.assertFalse(self.fichero.parent.exists())
+
+    def test_en_marcha_no_se_borra(self):
+        self.estropear()
+        self.activos("active")
+        with self.assertRaisesRegex(FalloDeHerramienta, "Sigue trabajando"):
+            self.agentes.borrar(self.proyecto, self.ID, RAMA)
+
+    def test_si_lo_apuntado_no_se_deja_borrar_se_cuenta(self):
+        suya = self.fichero.parent
+        suya.chmod(0o500)
+        self.addCleanup(suya.chmod, 0o700)
+        self.activos("inactive")
+        self.maquina.responder(["git", "-C", str(self.repo), "for-each-ref"], servicios.Resultado(0, "refs/heads/main\n", ""))
+        with self.assertRaisesRegex(FalloDeHerramienta, "no lo apuntado de él"):
+            self.agentes.borrar(self.proyecto, self.ID)
 
 
 class BorrarSesion(Base):
@@ -933,6 +1090,150 @@ class ElPanel(ConServidor):
         self.assertFalse((self.carpeta / "0a1b2c3d").exists())
         libro = (self.configuracion.datos / "libro.jsonl").read_text(encoding="utf-8").splitlines()
         self.assertIn(("Demo", "opencode", SES, 0.3), [(l["p"], l["h"], l["s"], l["c"]) for l in map(json.loads, libro)])
+
+    # ---- Con su `agente.json` ilegible ----
+
+    def ilegible(self, sabido=True, **mas):
+        """El de `de_opencode`, sin poder leer su fichero. `sabido`: ManAgents apuntó aparte de qué tarea es."""
+        self.de_opencode(**mas)
+        if sabido:
+            self.apuntar_lanzamiento("Demo")
+        self.fichero = self.carpeta / "0a1b2c3d" / "agente.json"
+        self.fichero.chmod(0)
+
+    def apuntar_lanzamiento(self, proyecto):
+        informe.apuntar(self.configuracion.datos, "0a1b2c3d", {
+            "proyecto": proyecto, "herramienta": "opencode", "tarea": "Tercera, para el agente", "tope": 30,
+            "informe": str(self.notas / "Informes" / f"2026-12-21-1720-{self.WORKTREE}.md"),
+        })
+
+    def otro_proyecto(self):
+        notas, repo = self.notas.with_name("Otro"), self.repo.with_name("Otro")
+        notas.mkdir()
+        repo.mkdir()
+        (notas / "Ficha.md").write_text(FICHA.replace("Demo", "Otro").format(ruta=repo), encoding="utf-8")
+
+    def suyo(self, proyecto="Demo"):
+        estado, datos = self.pedir("GET", f"/api/agentes?nombre={proyecto}&parcial=1")
+        self.assertEqual((estado, datos["fallos"]), (200, []), datos)
+        return next((agente for agente in datos["agentes"] if agente["id"] == "0a1b2c3d"), None)
+
+    @NO_ES_ROOT
+    def test_el_ilegible_sale_con_el_motivo_y_con_lo_que_managents_apunto_de_el(self):
+        self.ilegible(estado="active", fin=None)
+        agente = self.suyo()
+        for dicho in (str(self.fichero), "Permission denied"):
+            self.assertIn(dicho, agente["nombre"])
+        self.assertEqual(
+            {clave: agente[clave] for clave in ("tarea", "rama", "rama_de_su_tarea", "estado", "vivo", "adjuntable", "sesion")},
+            {"tarea": "Tercera, para el agente", "rama": f"worktree-{self.WORKTREE}", "rama_de_su_tarea": f"worktree-{self.WORKTREE}",
+             "estado": "trabajando", "vivo": True, "adjuntable": False, "sesion": None},
+        )
+
+    @NO_ES_ROOT
+    def test_el_ilegible_sale_solo_en_su_proyecto_o_en_todos_si_no_se_sabe_cual_es(self):
+        self.otro_proyecto()
+        self.ilegible()
+        self.assertTrue(self.suyo())
+        self.assertIsNone(self.suyo("Otro"))
+        self.apuntar_lanzamiento("Uno que ya no se llama así")
+        self.assertTrue(self.suyo() and self.suyo("Otro"))
+        informe._apunte(self.configuracion.datos, "0a1b2c3d").unlink()
+        for agente in (self.suyo(), self.suyo("Otro")):
+            self.assertEqual((agente["tarea"], agente["rama"], agente["rama_de_su_tarea"]), ("", None, None))
+
+    @NO_ES_ROOT
+    def test_la_rama_del_ilegible_no_se_deduce_de_su_tarea(self):
+        self.ilegible(sabido=False)
+        informe.apuntar(self.configuracion.datos, "0a1b2c3d", {"proyecto": "Demo", "tarea": "Tercera, para el agente"})
+        agente = self.suyo()
+        self.assertEqual((agente["tarea"], agente["rama"]), ("Tercera, para el agente", None))
+
+    @NO_ES_ROOT
+    def test_con_el_ilegible_no_se_lanza_otro_en_su_tarea(self):
+        self.ilegible()
+        for herramienta in ("claude-code", "opencode"):
+            estado, datos = self.lanzar(herramienta=herramienta)
+            self.assertEqual((estado, datos["error"]), (409, "Esa tarea ya tiene un agente. Para lanzar otro, borra antes ese."))
+
+    @NO_ES_ROOT
+    def test_sin_saber_la_tarea_del_ilegible_lo_impide_el_worktree_que_dejo(self):
+        self.ilegible(sabido=False)
+        self.worktree.mkdir(parents=True)
+        for herramienta in ("claude-code", "opencode"):
+            estado, datos = self.lanzar(herramienta=herramienta)
+            self.assertEqual(estado, 500, datos)
+            self.assertIn(f"el worktree de un agente anterior ({self.worktree})", datos["error"])
+        self.assertEqual(self.maquina.lanzadas(["claude", "--bg"]) + self.maquina.lanzadas(["systemd-run"]), [])
+
+    @NO_ES_ROOT
+    def test_en_marcha_el_ilegible_impide_borrar_el_proyecto_y_se_puede_parar(self):
+        self.ilegible(sabido=False, estado="active", fin=None)
+        impedimentos = self.pedir("GET", "/api/baja?nombre=Demo")[1]["impedimentos"]
+        self.assertIn("Tiene un agente en marcha: «0a1b2c3d». Páralo antes.", impedimentos)
+        activa, parada = servicios.Resultado(0, "active\n", ""), servicios.Resultado(3, "inactive\n", "")
+        self.maquina.responder(["systemctl", "--user", "is-active"], [activa, parada])
+        self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": "0a1b2c3d"})[0], 200)
+        self.assertEqual(len(self.maquina.lanzadas(["systemctl", "--user", "kill", "--signal=KILL", "managents-opencode-0a1b2c3d"])), 1)
+
+    @NO_ES_ROOT
+    def test_del_ilegible_no_se_hace_un_informe_sin_lo_que_falta(self):
+        self.ilegible()
+        with mock.patch.object(self.panel, "_informe") as hacerlo:  # tampoco se intenta en cada consulta
+            self.suyo()
+        hacerlo.assert_not_called()
+        borrador = informe.borrador(self.configuracion.datos, "0a1b2c3d")
+        for metodo, ruta, cuerpo in (
+            ("GET", "/api/informe?nombre=Demo&id=0a1b2c3d", None),
+            ("GET", "/api/agente?nombre=Demo&id=0a1b2c3d", None),
+            ("POST", "/api/agente", {"proyecto": "Demo", "accion": "conservar", "id": "0a1b2c3d"}),
+        ):
+            with self.subTest(ruta=ruta, metodo=metodo):
+                estado, datos = self.pedir(metodo, ruta, cuerpo)
+                self.assertEqual(estado, 500, datos)
+                self.assertIn(str(self.fichero), datos["error"])
+        self.assertFalse(borrador.exists())
+        self.assertFalse((self.notas / "Informes").exists())
+        self.fichero.chmod(0o600)
+        self.suyo()
+        hecho = borrador.read_text(encoding="utf-8")
+        self.fichero.chmod(0)
+        self.assertEqual(self.pedir("GET", "/api/informe?nombre=Demo&id=0a1b2c3d")[0], 200)
+        # El que ya había se enseña, pero ni se conserva sin su registro ni se aprueba lo que hizo.
+        for accion, codigo in (("conservar", 500), ("fusionar", 409)):
+            estado, datos = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": accion, "id": "0a1b2c3d", "commit": BASE})
+            self.assertEqual(estado, codigo, datos)
+            self.assertIn(str(self.fichero), datos["error"])
+        self.assertEqual(borrador.read_text(encoding="utf-8"), hecho)
+
+    @NO_ES_ROOT
+    def test_borrar_el_ilegible_solo_si_se_sabe_su_worktree(self):
+        self.ilegible(sabido=False)
+        self.worktree.mkdir(parents=True)
+        refs = f"refs/heads/worktree-{self.WORKTREE}\nrefs/heads/main\n"
+        self.maquina.responder(["git", "-C", str(self.repo), "for-each-ref"], servicios.Resultado(0, refs, ""))
+        borrar = lambda: self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "borrar", "id": "0a1b2c3d"})
+        estado, datos = borrar()
+        self.assertEqual((estado, self.fichero.exists()), (409, True), datos)
+        self.assertIn("no se sabe cuál es su worktree", datos["error"])
+        self.apuntar_lanzamiento("Demo")
+        self.assertEqual(borrar()[0], 200)
+        self.assertEqual([p["orden"][-1] for p in self.maquina.lanzadas(["git", "-C", str(self.repo), "worktree", "remove"])], [str(self.worktree)])
+        self.assertEqual([p["orden"] for p in self.maquina.lanzadas(["opencode"])], [["opencode", "session", "delete", SES]])
+        self.assertFalse(self.fichero.parent.exists())
+
+    @NO_ES_ROOT
+    def test_borrar_el_ilegible_no_quita_el_worktree_de_otro_agente(self):
+        self.ilegible()
+        otro = {**self.de_claude, "state": "done", "cwd": str(self.worktree), "name": "auto · Demo · Tercera, para el agente"}
+        self.maquina.responder(["claude", "agents"], servicios.Resultado(0, json.dumps([otro]), ""))
+        refs = f"refs/heads/worktree-{self.WORKTREE}\nrefs/heads/main\n"
+        self.maquina.responder(["git", "-C", str(self.repo), "for-each-ref"], servicios.Resultado(0, refs, ""))
+        self.worktree.mkdir(parents=True)
+        estado, datos = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "borrar", "id": "0a1b2c3d"})
+        self.assertEqual((estado, self.fichero.exists()), (409, True), datos)
+        self.assertIn("no se sabe cuál es su worktree", datos["error"])
+        self.assertEqual(self.maquina.lanzadas(["git", "-C", str(self.repo), "worktree", "remove"]), [])
 
     def test_el_coste_de_sus_agentes_va_al_libro_sin_salir_en_la_lista(self):
         _, datos = self.pedir("GET", "/api/proyecto?nombre=Demo")

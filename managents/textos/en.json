@@ -863,6 +863,7 @@
   "Sin salto de línea al final": "No newline at end of file",
   "No consta de qué commit salió la rama ni cuál fue el último del agente: el informe es de antes de que ManAgents los apuntara, o su conversación ya no está.": "There is no record of which commit the branch started from or which was the agent's last: the report predates ManAgents noting them down, or its conversation is gone.",
   "Git ya no tiene los commits de este agente: sus cambios no se pueden enseñar.": "Git no longer has this agent's commits: its changes cannot be shown.",
+  "Estos commits pueden no ser los que apuntó su informe. {error}": "These commits may not be the ones its report noted down. {error}",
   "La rama del agente ha cambiado: vuelve a abrir sus cambios.": "The agent's branch has changed: open its changes again.",
   "El agente no cambió ese fichero.": "The agent did not change that file.",
   "Cambios": "Changes",

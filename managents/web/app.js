@@ -16,6 +16,8 @@ const estado = {
   llave: null, proyectos: [], aviso: 150000, elegido: null, detalle: null,
   pestana: 'tareas', busqueda: '', sesion: null, orden: 'recientes',
   servicios: null, ocupados: new Set(), registro: null, agentes: null, tope: null, anteriores: false,
+  agentesSinContestar: null, // las consultas de agentes que han fallado seguidas: { veces, motivo }
+  lanzadoSinVer: false, // se ha lanzado un agente y aún no se ha podido leer cómo queda la lista
   modelos: null, herramientaDe: {}, // la herramienta elegida para «Nueva sesión», por proyecto
   motivoDe: {}, // la herramienta que no se puede usar cuyo motivo se está enseñando, por proyecto
   modo: 'cabina', // 'cabina' o 'sesion': las terminales abiertas dentro del panel
@@ -413,7 +415,7 @@ function pintarIdentidad() {
   const primera = d.tareas.find((tarea) => !tarea.hecha);
   let siguiente = null;
   if (d.seguir_por) {
-    siguiente = { titulo: t('Por dónde seguir'), texto: d.seguir_por.texto, pie: d.seguir_por.entrada, pestana: 'bitacora' };
+    siguiente = { titulo: t('Por dónde seguir'), texto: d.seguir_por.texto, debajo: d.seguir_por.debajo, pie: d.seguir_por.entrada, pestana: 'bitacora' };
   } else if (primera) {
     siguiente = { titulo: t('Lo primero de la lista'), texto: sinEtiquetas(primera.texto).split(' → ')[0], pie: t('Ver todas las tareas'), pestana: 'tareas' };
   }
@@ -449,7 +451,8 @@ function pintarIdentidad() {
     arranque,
     siguiente && h('div', { clase: 'mt-5 rounded-xl border border-oro/30 bg-linear-to-br from-oro/14 via-oro/4 to-transparent p-4' },
       h('h2', { clase: 'flex items-center gap-2 text-sm font-semibold text-oro' }, icono(BRUJULA, 16), siguiente.titulo),
-      h('p', { clase: 'mt-2 leading-snug' }, enLinea(siguiente.texto)),
+      siguiente.texto && h('p', { clase: 'mt-2 leading-snug' }, enLinea(siguiente.texto)),
+      loDeDebajo(siguiente, 'mt-2'),
       h('button', {
         clase: 'mt-2.5 inline-flex items-center gap-1 text-left text-xs text-enlace underline decoration-enlace/40 underline-offset-4 hover:decoration-enlace',
         type: 'button', on: { click: () => cambiarPestana(siguiente.pestana) },
@@ -807,29 +810,38 @@ let relojServicios;
 let turnoServicios = 0;
 let turnosSinAgentes = 0;
 
+// Con estos fallos seguidos ya no es uno suelto: se dice, y si aún no se sabe qué agentes hay se pregunta menos. En un
+// equipo sin `claude` fallan todas.
+const FALLOS_SEGUIDOS = 3;
+const agentesPorSaber = () => estado.agentes === null || estado.lanzadoSinVer;
+
 async function vigilar() {
   clearTimeout(relojServicios);
   const turno = ++turnoServicios;
   const d = estado.detalle;
   if (!d || document.hidden) return;
   const nombre = encodeURIComponent(d.nombre);
-  const tocaAgentes = d.existe && (estado.agentes === null || dialogo.open || turnosSinAgentes >= 4
-    || estado.agentes.some((agente) => agente.vivo || fusionEnCurso(agente.fusion)));
+  const tocaAgentes = d.existe && (dialogo.open || turnosSinAgentes >= 4
+    || (agentesPorSaber() && !(estado.agentesSinContestar?.veces >= FALLOS_SEGUIDOS))
+    || (estado.agentes || []).some((agente) => agente.vivo || fusionEnCurso(agente.fusion)));
   turnosSinAgentes = tocaAgentes ? 0 : turnosSinAgentes + 1;
+  // Que falle una consulta no cambia lo que se sabía ni tira lo que conteste la otra.
+  const preguntar = (ruta) => api(`${ruta}?nombre=${nombre}`).catch((error) => {
+    if (error instanceof SinLlave) throw error;
+    return { fallo: error.message };
+  });
   try {
     const [servicios, agentes] = await Promise.all([
-      d.servicios ? api(`/api/servicios?nombre=${nombre}`) : null,
-      tocaAgentes ? api(`/api/agentes?nombre=${nombre}`).catch((error) => {
-        if (error instanceof SinLlave) throw error;
-        return { agentes: [], tope: estado.tope };
-      }) : null,
+      d.servicios ? preguntar('/api/servicios') : null,
+      tocaAgentes ? preguntar('/api/agentes') : null,
     ]);
     if (turno !== turnoServicios) return;
-    if (servicios && JSON.stringify(servicios.servicios) !== JSON.stringify(estado.servicios)) {
+    if (servicios?.servicios && JSON.stringify(servicios.servicios) !== JSON.stringify(estado.servicios)) {
       estado.servicios = servicios.servicios;
       pintarServicios();
     }
-    if (agentes) ponerAgentes(agentes);
+    if (agentes?.fallo) apuntarFalloDeAgentes(agentes.fallo);
+    else if (agentes) ponerAgentes(agentes);
     if (dialogo.open) await leerRegistro();
   } catch (error) {
     if (error instanceof SinLlave) {
@@ -1277,10 +1289,18 @@ function confirmarBorrado({ texto, clase = '', foco, alBorrar, alCancelar }) {
     }, t('Cancelar')));
 }
 
+// Por qué no se sabe cómo van los agentes, si hay que decirlo: enseguida si nunca se ha sabido, o cuando el fallo dura.
+function sinNoticias() {
+  const { veces, motivo } = estado.agentesSinContestar || {};
+  if (estado.agentes !== null && !(veces >= FALLOS_SEGUIDOS)) return undefined;
+  return estado.agentes?.length ? `${t('Esto es lo último que se supo.')} ${motivo}` : motivo;
+}
+
 function pintarAgentes() {
   const lista = estado.agentes || [];
-  bloqueAgentes.hidden = lista.length === 0;
-  if (!lista.length) return;
+  const falta = sinNoticias();
+  bloqueAgentes.hidden = !lista.length && !falta;
+  if (bloqueAgentes.hidden) return;
   const foco = bloqueAgentes.contains(document.activeElement) ? document.activeElement.dataset.foco : null;
   const trabajando = lista.filter((agente) => agente.estado === 'trabajando').length;
   // Cada agente deja su sesión hasta que se borra con `claude rm`: a la vista, las vivas y las últimas.
@@ -1290,7 +1310,8 @@ function pintarAgentes() {
     h('h2', { clase: 'flex items-center gap-2 text-sm font-semibold text-tinta-2' },
       icono(AGENTE, 16), t('Agentes'),
       h('span', { clase: 'ml-auto text-xs font-normal tabular-nums text-tinta-3' },
-        trabajando ? t('{n} trabajando', { n: trabajando }) : plural(lista.length, t('sesión'), t('sesiones')))),
+        trabajando ? t('{n} trabajando', { n: trabajando }) : lista.length ? plural(lista.length, t('sesión'), t('sesiones')) : '')),
+    ...(falta ? [h('p', { clase: 'mt-2 text-xs wrap-anywhere text-tinta-3' }, falta)] : []),
     h('ul', { clase: 'mt-2.5 grid gap-2' }, visibles.map(filaDeAgente)),
     // `replaceChildren` pinta un `false` como texto: el botón va solo si hace falta.
     ...(lista.length <= recientes.length ? [] : [h('button', {
@@ -1304,15 +1325,32 @@ function pintarAgentes() {
 // Los que aún no han acabado: al dejar de estarlo pueden haber escrito en la bóveda.
 const SIN_ACABAR = ['trabajando', 'esperando'];
 
+function repasarAgentes() {
+  pintarAgentes();
+  repasarBotonesDeAgente();
+}
+
+// Se queda lo que se sabía: el cambio se nota cuando vuelva a contestar.
+function apuntarFalloDeAgentes(motivo) {
+  const antes = sinNoticias();
+  estado.agentesSinContestar = { veces: (estado.agentesSinContestar?.veces || 0) + 1, motivo };
+  if (sinNoticias() !== antes) repasarAgentes();
+}
+
 function ponerAgentes(datos) {
   if (!datos.agentes) return; // lo pedido se ha hecho, pero no se ha podido leer cómo quedan: se vuelve a preguntar
   const antes = estado.agentes;
+  const faltaba = sinNoticias() || estado.lanzadoSinVer;
+  estado.agentesSinContestar = null;
+  estado.lanzadoSinVer = false;
   estado.tope = datos.tope;
   if (datos.modelos) estado.modelos = datos.modelos;
-  if (JSON.stringify(datos.agentes) === JSON.stringify(antes)) return;
+  if (JSON.stringify(datos.agentes) === JSON.stringify(antes)) {
+    if (faltaba) repasarAgentes();
+    return;
+  }
   estado.agentes = datos.agentes;
-  pintarAgentes();
-  repasarBotonesDeAgente();
+  repasarAgentes();
   // Un agente que acaba deja escritas la bitácora y la tarea: se vuelve a leer la bóveda.
   const acabo = (antes || []).some((previo) => SIN_ACABAR.includes(previo.estado)
     && datos.agentes.some((agente) => agente.id === previo.id && agente.estado !== previo.estado && agente.estado !== 'trabajando'));
@@ -1384,7 +1422,8 @@ function repasarBotonesDeAgente() {
 function botonDeAgente(tarea) {
   const caja = h('div', { clase: 'flex flex-wrap items-center gap-1.5', 'data-lanzador': tarea.rama });
   const foco = `agente-${tarea.linea}`;
-  const clave = `${estado.detalle.nombre}/tarea/${tarea.rama}`;
+  const proyecto = estado.detalle.nombre; // el de la tarea: el elegido puede ser ya otro, que aún se está leyendo
+  const clave = `${proyecto}/tarea/${tarea.rama}`;
   let reloj;
   let eligiendo = false;
 
@@ -1404,8 +1443,8 @@ function botonDeAgente(tarea) {
     }
     const boton = h('button', {
       clase: `${BOTON} disabled:cursor-wait disabled:opacity-50`, type: 'button', 'data-foco': foco,
-      disabled: lanzando || estado.agentes === null, // sin saber aún si ya tiene uno, no se ofrece
-      title: t('Abre un agente en segundo plano, en su propio worktree, para esta tarea'),
+      disabled: lanzando || agentesPorSaber(), // sin saber aún si ya tiene uno, no se ofrece
+      title: (agentesPorSaber() && estado.agentesSinContestar?.motivo) || t('Abre un agente en segundo plano, en su propio worktree, para esta tarea'),
       on: { click: elegir },
     }, icono(AGENTE, 13), lanzando ? t('Lanzando…') : t('Lanzar agente'));
     caja.replaceChildren(boton);
@@ -1419,7 +1458,6 @@ function botonDeAgente(tarea) {
 
   const lanzar = async (modelo) => {
     if (estado.ocupados.has(clave)) return;
-    const proyecto = estado.elegido;
     estado.ocupados.add(clave);
     reposo(false);
     const cuerpo = { proyecto, accion: 'lanzar', linea: tarea.linea, texto: tarea.texto };
@@ -1430,7 +1468,7 @@ function botonDeAgente(tarea) {
       const datos = await api('/api/agente', cuerpo);
       if (estado.elegido === proyecto) {
         if (datos.agentes) ponerAgentes({ agentes: datos.agentes, tope: datos.tope });
-        else estado.agentes = null; // está lanzado: hasta que se sepa cómo va, no se ofrece otro
+        else estado.lanzadoSinVer = true; // hasta que se sepa cómo va, no se ofrece otro
       }
       avisar(`${conQue ? t('Agente lanzado con {modelo}.', { modelo: conQue }) : t('Agente lanzado.')} ${t('Trabaja en su rama y se parará solo a los {tope} minutos.', { tope: datos.tope })}`);
     } catch (error) {
@@ -1492,7 +1530,7 @@ function partesDeTarea(texto, hecha, ...etiquetas) {
   ];
 }
 
-// Lo que la tarea lleva dentro tras su texto: notas, listas, código…
+// Lo que una tarea (o «Por dónde seguir») lleva dentro tras su texto: notas, listas, código…
 const loDeDebajo = ({ debajo }, clase = '') => debajo && h('div', { clase: `debajo ${clase}` }, markdown(debajo));
 
 const numero = (n) => h('span', { clase: 'mt-0.5 grid size-5.5 shrink-0 place-items-center rounded-full bg-oro/15 text-xs font-bold text-oro ring-1 ring-oro/40' }, n);
@@ -1528,7 +1566,7 @@ function vistaTareas(d) {
       h('ul', { clase: 'filas' }, tareas.map((tarea) => {
         const texto = sinEtiquetas(tarea.texto);
         const casilla = h('input', { clase: 'casilla', type: 'checkbox', checked: tarea.hecha, 'data-linea': tarea.linea });
-        casilla.addEventListener('change', () => marcar(tarea, casilla));
+        casilla.addEventListener('change', () => marcar(d, tarea, casilla));
         return h('li', { clase: 'tarea' },
           h('label', { clase: 'grid cursor-pointer grid-cols-[1.25rem_1.15rem_minmax(0,1fr)] items-start gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-niebla/6' },
             turno.has(tarea.linea) ? numero(turno.get(tarea.linea)) : h('span'),
@@ -1545,8 +1583,8 @@ function vistaTareas(d) {
               title: tarea.informe ? t('El informe conservado de su agente') : t('El informe que dejó el agente al acabar, aún sin conservar'),
               on: {
                 click: () => abrirInforme(texto.split(' → ')[0], tarea.informe
-                  ? `/api/informe?nombre=${encodeURIComponent(estado.elegido)}&fichero=${encodeURIComponent(tarea.informe)}`
-                  : `/api/informe?nombre=${encodeURIComponent(estado.elegido)}&id=${encodeURIComponent(tarea.borrador)}`),
+                  ? `/api/informe?nombre=${encodeURIComponent(d.nombre)}&fichero=${encodeURIComponent(tarea.informe)}`
+                  : `/api/informe?nombre=${encodeURIComponent(d.nombre)}&id=${encodeURIComponent(tarea.borrador)}`),
               },
             }, icono(HECHO, 13), t('Ver el informe'))));
       }))));
@@ -1559,7 +1597,7 @@ function vistaTareas(d) {
 // Archivar las hechas y volver a ver las ya archivadas, que si no desaparecerían del panel.
 function pieDeTareas(d, hechas) {
   return h('div', { clase: 'mt-5 flex flex-wrap items-center gap-2 px-2' },
-    hechas > 0 && h('button', { clase: `${BOTON} archivar`, type: 'button', on: { click: archivarHechas } },
+    hechas > 0 && h('button', { clase: `${BOTON} archivar`, type: 'button', on: { click: () => archivarHechas(d) } },
       icono(HECHO, 14), hechas === 1 ? t('Archivar la tarea hecha') : t('Archivar las {hechas} tareas hechas', { hechas })),
     d.archivadas > 0 && h('button', {
       clase: BOTON, type: 'button', 'data-foco': 'archivadas', title: t('Las tareas hechas que ya se archivaron, con su fecha'),
@@ -1902,7 +1940,13 @@ async function abrirDentro(boton, ruta, extra = {}) {
 
 // ---------- Acciones ----------
 
+let turnoDeCarga = 0; // la última carga pedida
+let turnoPintado = 0; // la última que se ha pintado
+let cargaEnCurso = 0; // la última pedida, mientras no acabe
+
 async function cargar() {
+  const turno = ++turnoDeCarga;
+  cargaEnCurso = turno;
   botonActualizar.firstElementChild.classList.add('animate-spin');
   try {
     const datos = await api('/api/proyectos');
@@ -1923,7 +1967,9 @@ async function cargar() {
     const detalle = await api(`/api/proyecto?nombre=${encodeURIComponent(elegido)}`);
     const costes = await api('/api/coste').catch((error) => { if (error instanceof SinLlave) throw error; return { proyectos: {} }; });
     // Mientras llegaba se ha pasado a otro proyecto: lo pinta su propia carga. Pintar este taparía el elegido.
-    if (estado.elegido !== elegido) return;
+    // Tampoco se pinta una carga más vieja que la que ya se ve.
+    if (estado.elegido !== elegido || turno < turnoPintado) return;
+    turnoPintado = turno;
     estado.detalle = detalle;
     estado.costes = costes.proyectos;
     // La elegida puede haber dejado paso a otra con un `/clear`: se sigue en su hilo.
@@ -1932,6 +1978,7 @@ async function cargar() {
     pintarTodo();
     vigilar();
   } finally {
+    if (cargaEnCurso === turno) cargaEnCurso = 0;
     botonActualizar.firstElementChild.classList.remove('animate-spin');
   }
 }
@@ -2033,6 +2080,8 @@ async function elegir(nombre) {
   estado.sesion = null;
   estado.servicios = null;
   estado.agentes = null;
+  estado.agentesSinContestar = null;
+  estado.lanzadoSinVer = false;
   estado.anteriores = false;
   if (dialogo.open) dialogo.close();
   guardado('managents-proyecto', nombre);
@@ -2065,28 +2114,32 @@ async function lanzar(boton, ruta, extra, hecho) {
   }
 }
 
-async function repintarTareas(tareas, lineaConFoco) {
-  estado.detalle.tareas = tareas;
-  pintarLateral(true);
-  pintarTareasDeSesion();
-  pintarIdentidad();
-  if (lineaConFoco != null) {
-    const donde = estado.modo === 'sesion' ? tareasDeSesion : lateral;
-    const casilla = donde.querySelector(`input[data-linea="${lineaConFoco}"]`);
-    if (casilla) casilla.focus();
+// `d` es el proyecto en el que se pulsó, y suyas son las tareas: cuando contesta el servidor puede verse otro.
+async function repintarTareas(d, tareas, foco) {
+  d.tareas = tareas;
+  if (estado.detalle === d) {
+    pintarLateral(true);
+    pintarTareasDeSesion();
+    pintarIdentidad();
+    (estado.modo === 'sesion' ? tareasDeSesion : lateral).querySelector(foco)?.focus();
+  }
+  // Se ha vuelto a leer entretanto, o se está leyendo: pudo ser antes de este cambio.
+  if (estado.elegido === d.nombre && (estado.detalle !== d || cargaEnCurso)) {
+    await cargar();
+    return;
   }
   const datos = await api('/api/proyectos');
   estado.proyectos = datos.proyectos;
   pintarBarra();
 }
 
-async function marcar(tarea, casilla) {
+async function marcar(d, tarea, casilla) {
   casilla.disabled = true;
   try {
     const datos = await api('/api/tarea', {
-      proyecto: estado.elegido, linea: tarea.linea, texto: tarea.texto, hecha: casilla.checked,
+      proyecto: d.nombre, linea: tarea.linea, texto: tarea.texto, hecha: casilla.checked,
     });
-    await repintarTareas(datos.tareas, tarea.linea);
+    await repintarTareas(d, datos.tareas, `input[data-linea="${tarea.linea}"]`);
   } catch (error) {
     fallo(error);
     if (!(error instanceof SinLlave)) cargar().catch(fallo);
@@ -2435,14 +2488,13 @@ async function activarReglas(nombre, boton) {
   ventanaReglas.querySelector('[data-foco="cerrar-reglas"]').focus();
 }
 
-async function archivarHechas() {
+async function archivarHechas(d) {
   try {
-    const datos = await api('/api/archivar', { proyecto: estado.elegido });
-    estado.detalle.archivadas = datos.archivadas;
-    await repintarTareas(datos.tareas);
-    // El botón pulsado ya no está: el foco pasa al que enseña dónde han ido.
-    (estado.modo === 'sesion' ? tareasDeSesion : lateral).querySelector('[data-foco="archivadas"]')?.focus();
+    const datos = await api('/api/archivar', { proyecto: d.nombre });
+    d.archivadas = datos.archivadas;
     avisar(datos.movidas === 1 ? t('Tarea archivada en Tareas-hechas.md.') : t('{movidas} tareas archivadas en Tareas-hechas.md.', { movidas: datos.movidas }));
+    // El botón pulsado ya no está: el foco pasa al que enseña dónde han ido.
+    await repintarTareas(d, datos.tareas, '[data-foco="archivadas"]');
   } catch (error) {
     fallo(error);
   }

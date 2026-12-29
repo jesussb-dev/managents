@@ -7,7 +7,7 @@ use crate::cabecera::nombre_de_herramienta;
 use crate::datos::{Contenedor, Coste, Detalle, Herramienta, Servicio, Sesion};
 use crate::idioma::{cifra, dicho_del_contexto, el_contexto, en_dolares, en_miles, t, t_con};
 use crate::md;
-use crate::notas::sin_etiquetas;
+use crate::notas::{markdown, sin_etiquetas};
 use crate::piezas::{
     bajado, barra, boton, boton_con, columna, columnas_de_coste, dar_el_teclado, etiqueta, fila, icono, luz, medidor, muelle,
     parrafo, reparto, rosco, sin_perder_el_teclado, trazos, vaciar, Renglones, CORAL, ENLACE, ORO, TINTA_3, VERDE, VIOLETA,
@@ -122,14 +122,16 @@ fn poner(todo: &gtk::Box, contenido: &Contenido, acciones: &Acciones) {
     // Lo siguiente que toca: lo que dejó apuntado la bitácora o, si no, la primera tarea abierta.
     let primera = d.tareas.iter().find(|tarea| !tarea.hecha);
     let siguiente = match (&d.seguir_por, primera) {
-        (Some(seguir), _) => Some((t("Por dónde seguir"), seguir.texto.clone(), seguir.entrada.clone(), "bitacora")),
+        (Some(seguir), _) => {
+            Some((t("Por dónde seguir"), seguir.texto.clone(), seguir.debajo.as_str(), seguir.entrada.clone(), "bitacora"))
+        }
         (None, Some(tarea)) => {
             let texto = sin_etiquetas(&tarea.texto).split(" → ").next().unwrap_or_default().to_string();
-            Some((t("Lo primero de la lista"), texto, t("Ver todas las tareas"), "tareas"))
+            Some((t("Lo primero de la lista"), texto, "", t("Ver todas las tareas"), "tareas"))
         }
         (None, None) => None,
     };
-    if let Some((titulo, texto, pie, cara)) = siguiente {
+    if let Some((titulo, texto, debajo, pie, cara)) = siguiente {
         let titulo = fila(8, &[icono(trazos::BRUJULA, 16).upcast_ref(), etiqueta(&titulo, &["mediano", "negrita"]).upcast_ref()]);
         titulo.add_css_class("oro");
         let pie = parrafo(&gtk::glib::markup_escape_text(&pie), &["chico", "enlace", "subrayado"]);
@@ -137,10 +139,14 @@ fn poner(todo: &gtk::Box, contenido: &Contenido, acciones: &Acciones) {
         let ir = fila(4, &[pie.upcast_ref(), icono(trazos::FLECHA, 12).upcast_ref()]);
         ir.add_css_class("enlace");
         let ir = bajado(9, boton_con(&ir, &["suelto"], hacer(Accion::VerCara(cara.into()))));
-        let tarjeta = columna(
-            0,
-            &[titulo.upcast_ref(), bajado(8, parrafo(&md::en_linea(&texto), &["texto"])).upcast_ref(), ir.upcast_ref()],
-        );
+        let tarjeta = columna(0, &[titulo.upcast_ref()]);
+        if !texto.is_empty() {
+            tarjeta.append(&bajado(8, parrafo(&md::en_linea(&texto), &["texto"])));
+        }
+        if !debajo.is_empty() {
+            tarjeta.append(&bajado(8, markdown(debajo, false, None)));
+        }
+        tarjeta.append(&ir);
         tarjeta.add_css_class("seguir");
         todo.append(&bajado(19, tarjeta));
     }

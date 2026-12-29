@@ -474,7 +474,7 @@ mod pruebas {
 
     /// Lo más estrecha que puede ser la ventana en cada corte de `ventana.rs`, con la cuota puesta y una sesión abierta.
     /// Necesita pantalla: `cargo test -- --ignored`, dentro de una sesión gráfica.
-    #[test]
+    #[gtk::test]
     #[ignore]
     fn con_una_sesion_abierta_la_cabecera_cabe_en_cada_corte() {
         crate::piezas::cargar_letra();
@@ -516,7 +516,6 @@ mod pruebas {
             cabecera.sacar_notas.set_visible(false);
             cabecera.de_la_cuota.set_visible(true);
         }
-        // En la misma prueba: GTK no se deja arrancar desde dos hilos.
         la_barra_sale_solo_si_no_caben_y_no_cambia_el_alto(&cabecera);
     }
 

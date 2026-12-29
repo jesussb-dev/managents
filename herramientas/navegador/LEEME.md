@@ -19,7 +19,7 @@ node $H/falso-1-abrir.mjs $T        # abrir, teclas, pegado largo, tamaño, reca
 node $H/falso-2-pestanas.mjs $T     # cabina ↔ sesiones, reanudar, «Volver», pestañas, fin, cierre, Konsole
 node $H/falso-3-vivo.mjs $T         # «En vivo» y la órbita: vacía, trabajando, fin de turno, ancha, recarga, cabina
 node $H/falso-4-tareas.mjs $T       # «Tareas» en la columna, marcar desde el modo sesión, buscador en los dos modos
-node $H/tareas-con-detalle.mjs $T   # una tarea entera, con lo que lleva debajo: en la cabina, al buscar y archivada (cambia las notas: el último; código 1 si algo va mal)
+node $H/tareas-con-detalle.mjs $T   # una tarea y «Por dónde seguir», enteros, con lo que llevan debajo: en la cabina, al buscar y archivada (cambia las notas: el último; código 1 si algo va mal)
 node $H/un-planeta.mjs $T           # con `/clear` el planeta sigue siendo el mismo, y el número del proyecto es el de planetas (código 1 si no)
 # Ponerle nombre a una sesión y a un agente (otro ManAgents)
 AGENTE_DE_MENTIRA=1 RUTA_DEL_PROYECTO=$T/repo python3 $H/lanzar.py falso 8791 $T/datos-falso > $T/managents-falso.log 2>&1 &
@@ -42,7 +42,7 @@ AGENTE_DE_MENTIRA=1 CON_CAMBIOS=1 RUTA_DEL_PROYECTO=$T/repo python3 $H/lanzar.py
 node $H/cambios-agente.mjs $T       # del informe a los cambios, un fichero de cada clase, la rama que avanza, anchos, conservar y borrar la rama
 # Lanzar un agente una sola vez (otro ManAgents: la demostración, con un agente simulado que espera a que el guion le dé paso)
 LC_ALL=es_ES.UTF-8 MANAGENTS_DEMO_PASO=$T/paso python3 $H/demo-con-agente.py > $T/demo.log 2>&1 &
-node $H/lanzar-agente.mjs $T         # «Lanzando…», el segundo rechazado, su estado en la tarea, parar, borrar y hasta que acaba
+node $H/lanzar-agente.mjs $T         # «Lanzando…», el segundo rechazado, su estado en la tarea, que falle la consulta de agentes, parar, borrar y hasta que acaba (código 1 si algo va mal)
 # Aprobar su trabajo (otro ManAgents: la demostración, con un GitHub de mentira; `$T/github` no puede existir, lo crea él)
 LC_ALL=es_ES.UTF-8 MANAGENTS_DEMO_GITHUB=$T/github python3 $H/demo-con-agente.py > $T/demo.log 2>&1 &
 node $H/aprobar-agente.mjs $T        # confirmar, esperar a la CI, dejarla, que falle, volver a intentarlo, fusionado y lo que deja hecho
@@ -197,12 +197,14 @@ node herramientas/navegador/leyenda.mjs $T 1366x768x16,400x850x24   # solo estos
 
 ## Pasar de un proyecto a otro
 
-Igual, con la demostración y un Chrome que use la gráfica. Retrasa, multiplica o corta las respuestas desde la página, y
-falla si se pinta un proyecto que no es el elegido, si el sistema de antes sigue girando, si los planetas tardan en salir
-o si no se pueden apuntar:
+Igual, con la demostración recién arrancada y un Chrome que use la gráfica. Retrasa, multiplica o corta las respuestas desde
+la página, y falla si se pinta un proyecto que no es el elegido, si el sistema de antes sigue girando, si los planetas tardan
+en salir o si no se pueden apuntar. También si marcar o archivar tareas, o lanzar un agente con una, justo antes o después de
+cambiar de proyecto toca o enseña las de otro. Con `tareas` solo mira esto último, y vale cualquier Chrome:
 
 ```bash
-node herramientas/navegador/cambio-de-proyecto.mjs $T # captura en $T
+node herramientas/navegador/cambio-de-proyecto.mjs $T        # captura en $T
+node herramientas/navegador/cambio-de-proyecto.mjs $T tareas # solo las tareas
 ```
 
 ## Las tarjetas de cifras

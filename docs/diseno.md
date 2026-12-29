@@ -156,7 +156,7 @@ tareas abiertas, la última entrada de la bitácora y las reglas de uso. El tope
 primero. El resto se reparte entre la ficha, las tareas y la entrada, y lo que una no gasta pasa a las
 otras; así una nota larga se recorta ella y no echa a las demás. Lo recortado dice dónde está entero: las
 tareas se acortan, empezando por lo que llevan debajo, pero siguen estando las cinco, y de la entrada se conserva
-«Seguir por». Detrás van las
+«Seguir por» (si es más largo que la mitad de su sitio, se acorta lo que lleva debajo). Detrás van las
 lecciones de proceso, con un tope propio de 4.500 caracteres. El resto de la bóveda se lee solo cuando
 hace falta.
 
@@ -350,6 +350,9 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   systemd con el disco en solo lectura.
 - **Revisión humana.** Nada del agente llega a la rama principal sin que la persona lo apruebe en «Cambios», y aun así
   tiene que pasar la CI ([cómo](#aprobar-y-fusionar)).
+- **Si no se puede preguntar cómo van.** La página deja lo último que se supo y sigue preguntando; al tercer fallo seguido
+  lo dice, con el motivo. Si nunca ha contestado, lo dice al primero, no ofrece lanzar y desde el tercero pregunta una de
+  cada cinco veces: en un equipo sin `claude` fallan todas.
 
 Cada herramienta lo hace a su manera. Con Claude Code es una sesión en segundo plano (`claude --bg -w`)
 y un temporizador que ejecuta `claude stop`. Con OpenCode es una unidad de systemd con el tope incluido
@@ -505,8 +508,9 @@ Una ventana cuyo reinicio ya pasó se muestra sin datos: su porcentaje ya no es 
 
 La **cabina** ocupa una sola pantalla. A la izquierda, qué es el proyecto, «Nueva sesión», por dónde
 seguir, los servicios y los agentes; en el centro, una escena 3D y la lista de sesiones; a la derecha,
-tareas, bitácora y ficha; arriba, los proyectos y el buscador. «Por dónde seguir» es la línea «Seguir
-por» de la última entrada de la bitácora o, si no la hay, la primera tarea abierta.
+tareas, bitácora y ficha; arriba, los proyectos y el buscador. «Por dónde seguir» es el punto «Seguir
+por» de la última entrada de la bitácora, entero y con lo que Markdown pinta dentro de él (una lista, otro
+párrafo, código), como una tarea; o, si no lo hay, la primera tarea abierta.
 
 **La escena** (`managents/web/escena.js`, con three.js) es otra vista de la lista de sesiones. El proyecto
 es un astro y sus sesiones lo orbitan:

@@ -428,7 +428,7 @@ class Proyectos(ConServidor):
         )
         self.assertEqual(datos["bitacora"][0]["titulo"], "2026-11-12 · Sesión de ayer")
         self.assertEqual(
-            datos["seguir_por"], {"texto": "`fichero.py`", "entrada": "2026-11-12 · Sesión de ayer"}
+            datos["seguir_por"], {"texto": "`fichero.py`", "debajo": "", "entrada": "2026-11-12 · Sesión de ayer"}
         )
         self.assertEqual(
             [(s["id"], s["titulo"], s["contexto"]) for s in datos["sesiones"]],
@@ -442,6 +442,11 @@ class Proyectos(ConServidor):
         _, datos = self.pedir("GET", "/api/proyecto?nombre=Demo")
         self.assertNotIn("tope", datos["ficha"])
         self.assertIn("Usa `<!--` aquí\n\ny `-->` allí", datos["ficha"])
+
+    def test_un_paso_siguiente_que_es_solo_una_lista_tambien_llega(self):
+        (self.notas / "Bitacora.md").write_text("## Hoy\n\n- Seguir por:\n  - uno\n  - dos\n- Rama y commit: `main`\n", encoding="utf-8")
+        _, datos = self.pedir("GET", "/api/proyecto?nombre=Demo")
+        self.assertEqual(datos["seguir_por"], {"texto": "", "debajo": "- uno\n- dos", "entrada": "Hoy"})
 
     def test_un_proyecto_sin_ficha_no_tiene_paso_siguiente(self):
         _, datos = self.pedir("GET", "/api/proyecto?nombre=SinFicha")

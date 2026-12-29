@@ -445,9 +445,9 @@ class Panel:
                 notas=str(proyecto.notas),
                 editor=editor.boton(self.configuracion.editor, proyecto.notas / "Ficha.md"),
             )
-            paso = boveda.seguir_por(entradas[0].cuerpo) if entradas else ""
-            if paso:
-                datos["seguir_por"] = {"texto": paso, "entrada": entradas[0].titulo}
+            paso, debajo = boveda.seguir_por(entradas[0].cuerpo) if entradas else ("", "")
+            if paso or debajo:
+                datos["seguir_por"] = {"texto": paso, "debajo": debajo, "entrada": entradas[0].titulo}
         return datos
 
     def abrir_notas(self, nombre):

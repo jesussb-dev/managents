@@ -23,7 +23,6 @@ _CASILLA = re.compile(r"^(\s*[-*] \[)([ xX])(\] )(.*)$")
 _AUTO = re.compile(r"(^|\s)#auto\b")
 _REVISAR = re.compile(r"(^|\s)#revisar\b")
 _HECHA = re.compile(r"- (?:(\d{4}-\d{2}-\d{2}) · )?(.+)")  # como las escribe `archivar_hechas`
-_ITEM = re.compile(r"^\s*[-*]\s+")
 _SANGRIA = re.compile(r"[ \t]*")
 # Lo que en Markdown empieza algo nuevo aunque vaya pegado a un párrafo; cualquier otra línea lo continúa, sin sangrar también.
 _EMPIEZA_ALGO = re.compile(r"[-*+](\s|$)|\d{1,9}[.)](\s|$)|#{1,6}(\s|$)|>|<|```|~~~|([-*_][ \t]*){3,}$")
@@ -553,19 +552,15 @@ def anadir_a_bitacora(ruta, entrada, salvo_si=None):
 
 
 def seguir_por(cuerpo):
-    """Paso siguiente que dejó apuntado una entrada de la bitácora, o cadena vacía."""
-    lineas = cuerpo.splitlines()
-    for indice, linea in enumerate(lineas):
-        hallado = _SEGUIR_POR.match(linea)
-        if not hallado:
-            continue
-        partes = [hallado.group(1)]
-        for siguiente in lineas[indice + 1 :]:
-            if not siguiente.strip() or _ITEM.match(siguiente):
-                break
-            partes.append(siguiente)
-        return " ".join(parte.strip() for parte in partes if parte.strip())
-    return ""
+    """Paso siguiente que dejó apuntado una entrada de la bitácora: su primer párrafo en una línea y el Markdown que lleva debajo.
+
+    Los dos vacíos si no apuntó ninguno. Sin párrafo, y con algo debajo, si el campo es solo una lista.
+    """
+    lineas = _leer_lineas(cuerpo.splitlines())
+    for indice, linea in lineas.sueltas():
+        if hallado := _SEGUIR_POR.match(linea):
+            return _enteras(lineas, {indice: hallado.group(1)})[0]
+    return "", ""
 
 
 def _reglas_de_lecciones(texto):
@@ -622,13 +617,18 @@ def _recortar_tareas(cabecera, lineas, detalles, cupo, ruta):
 
 
 def _recortar_entrada(texto, cuerpo, cupo, ruta):
-    """Se corta por el final, donde suele estar «Seguir por»: si se queda fuera, se repite tras el aviso."""
+    """Se corta por el final, donde suele estar «Seguir por»: si se queda fuera, se repite tras el aviso. Si no cabe
+    en la mitad del sitio, se acorta lo que lleva debajo."""
     aviso = t("\n\n[Entrada recortada: entera, en `{ruta}`]\n", ruta=ruta)
     corto = _recortar(texto, cupo, aviso)
-    paso = seguir_por(cuerpo)
-    if not paso or paso in corto or len(paso) > cupo // 2:
+    (paso, debajo), (ya, ya_debajo) = ((suyo, textwrap.indent(resto, "  ")) for suyo, resto in map(seguir_por, (cuerpo, corto)))
+    hueco = cupo // 2 - len(paso)
+    debajo = _recortar(debajo, hueco, "…") if hueco > 2 else ""
+    se_ve = ya == paso and len(ya_debajo) >= len(debajo)
+    if not (paso or debajo) or hueco < 0 or se_ve:
         return corto
-    return _recortar(texto, cupo, f"{aviso}\n- {t('Seguir por')}: {paso}\n")
+    repetido = "\n".join(filter(None, [f"- {t('Seguir por')}: {paso}".rstrip(), debajo]))
+    return _recortar(texto, cupo, f"{aviso}\n{repetido}\n")
 
 
 def construir_resumen(nombre, carpeta, reglas, tope=TOPE_RESUMEN, lecciones=""):

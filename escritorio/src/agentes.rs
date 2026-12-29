@@ -365,7 +365,7 @@ pub fn boton_de_lanzar(proyecto: &str, tarea: &Tarea, marcha: &Rc<RefCell<Marcha
     let caja = columna(6, &[]);
     caja.set_halign(gtk::Align::Start);
     let suyo = Rc::new(Lanzador {
-        caja: caja.clone(),
+        caja: caja.downgrade(),
         nombre: format!("agente-{}", tarea.linea),
         clave: clave(proyecto, "tarea", &tarea.texto),
         rama: tarea.rama.clone(),
@@ -377,7 +377,12 @@ pub fn boton_de_lanzar(proyecto: &str, tarea: &Tarea, marcha: &Rc<RefCell<Marcha
         eligiendo: Cell::new(false),
     });
     suyo.reposo();
-    marcha.borrow().lanzadores.0.borrow_mut().push(Rc::downgrade(&suyo));
+    {
+        let marcha = marcha.borrow();
+        let mut puestos = marcha.lanzadores.0.borrow_mut();
+        puestos.retain(|uno| uno.strong_count() > 0); // los de antes de repintar
+        puestos.push(Rc::downgrade(&suyo));
+    }
     // La caja es la dueña: se va con ella.
     let dueno = RefCell::new(Some(suyo));
     caja.connect_destroy(move |_| drop(dueno.take()));
@@ -387,7 +392,6 @@ pub fn boton_de_lanzar(proyecto: &str, tarea: &Tarea, marcha: &Rc<RefCell<Marcha
 /// Ha cambiado lo que hay en marcha: cada botón se pone al día, sin cerrar la elección que esté abierta en otro.
 pub fn repasar(marcha: &Rc<RefCell<Marcha>>) {
     let vivos: Vec<Rc<Lanzador>> = marcha.borrow().lanzadores.0.borrow().iter().filter_map(Weak::upgrade).collect();
-    *marcha.borrow().lanzadores.0.borrow_mut() = vivos.iter().map(Rc::downgrade).collect();
     for uno in vivos {
         uno.repasar();
     }
@@ -416,7 +420,8 @@ fn puede(marcha: &Marcha, clave: &str, rama: Option<&str>) -> Puede {
 }
 
 struct Lanzador {
-    caja: gtk::Box,
+    /// Es su dueña: con una referencia de las que cuentan, ninguno de los dos se iría nunca.
+    caja: gtk::glib::WeakRef<gtk::Box>,
     nombre: String,
     clave: String,
     rama: Option<String>,
@@ -442,9 +447,10 @@ impl Lanzador {
     }
 
     fn reposo(self: &Rc<Self>) {
+        let Some(caja) = self.caja.upgrade() else { return };
         self.veces.set(self.veces.get() + 1);
         self.eligiendo.set(false);
-        vaciar(&self.caja);
+        vaciar(&caja);
         let puede = self.puede();
         if let Puede::Tiene(estado) = &puede {
             let (nombre, tono, encendida, clase) = aspecto(estado);
@@ -452,9 +458,9 @@ impl Lanzador {
             punto.set_valign(gtk::Align::Center);
             let dicho = etiqueta(&nombre, &["chico", "negrita", clase]);
             dicho.set_widget_name(&self.nombre);
-            self.caja.append(&fila(7, &[punto.upcast_ref(), dicho.upcast_ref()]));
+            caja.append(&fila(7, &[punto.upcast_ref(), dicho.upcast_ref()]));
             if !matches!(estado.as_str(), "trabajando" | "esperando") {
-                self.caja.append(&parrafo(&t("Para lanzar otro, borra antes este agente."), &["menor"]));
+                caja.append(&parrafo(&t("Para lanzar otro, borra antes este agente."), &["menor"]));
             }
             return;
         }
@@ -469,20 +475,22 @@ impl Lanzador {
         lanzar.set_widget_name(&self.nombre);
         lanzar.set_halign(gtk::Align::Start);
         lanzar.set_sensitive(puede == Puede::Lanzar);
-        self.caja.append(&lanzar);
+        caja.append(&lanzar);
     }
 
     fn volver(self: &Rc<Self>) {
-        let con_el_teclado = self.caja.root().and_then(|raiz| raiz.focus()).is_some_and(|foco| foco.is_ancestor(&self.caja));
+        let Some(caja) = self.caja.upgrade() else { return };
+        let con_el_teclado = caja.root().and_then(|raiz| raiz.focus()).is_some_and(|foco| foco.is_ancestor(&caja));
         self.reposo();
         if con_el_teclado {
-            dar_el_teclado(&self.caja, &self.nombre);
+            dar_el_teclado(&caja, &self.nombre);
         }
     }
 
     fn elegir(self: &Rc<Self>) {
+        let Some(caja) = self.caja.upgrade() else { return };
         self.eligiendo.set(true);
-        vaciar(&self.caja);
+        vaciar(&caja);
         let marcha = self.marcha.borrow();
         let modelos = if marcha.modelos.is_empty() {
             let nota = String::new();
@@ -496,7 +504,7 @@ impl Lanzador {
             Some(tope) => t_con("Trabajará solo hasta {tope} min.", &[("tope", &tope)]),
             None => t("Trabajará solo."),
         };
-        self.caja.append(&parrafo(&format!("{cuanto} {pregunta}"), &["chico", "secundario"]));
+        caja.append(&parrafo(&format!("{cuanto} {pregunta}"), &["chico", "secundario"]));
         let opciones = Renglones::nuevos(6, 6);
         for modelo in &modelos {
             let dentro = fila(6, &[]);
@@ -522,7 +530,7 @@ impl Lanzador {
             elegir.set_tooltip_text(Some(modelo.nota.as_str()).filter(|nota| !nota.is_empty()));
             opciones.append(&elegir);
         }
-        self.caja.append(&opciones);
+        caja.append(&opciones);
         let suyo = Rc::downgrade(self);
         let cancelar = boton_con(&etiqueta(&t("Cancelar"), &["enlazado"]), &["suelto"], move || {
             if let Some(suyo) = suyo.upgrade() {
@@ -531,10 +539,10 @@ impl Lanzador {
         });
         cancelar.set_widget_name("sin-lanzar");
         cancelar.set_halign(gtk::Align::Start);
-        self.caja.append(&cancelar);
+        caja.append(&cancelar);
         // Sin ninguno por defecto, el teclado no va a un modelo: un Intro de más lo lanzaría.
-        if !dar_el_teclado(&self.caja, "por-defecto") {
-            dar_el_teclado(&self.caja, "sin-lanzar");
+        if !dar_el_teclado(&caja, "por-defecto") {
+            dar_el_teclado(&caja, "sin-lanzar");
         }
         // Si se deja abierto, se cierra solo: que no quede armado para un clic despistado.
         let vez = self.veces.get() + 1;
@@ -651,5 +659,74 @@ mod pruebas {
         assert!(con("terminado").hay_que_releer(None, &[tarea(None)]));
         assert!(!con("terminado").hay_que_releer(None, &[tarea(Some("a"))]));
         assert!(!con("trabajando").hay_que_releer(None, &[tarea(None)]));
+    }
+
+    /// Las notas de un proyecto con una tarea `#auto`, vueltas a pintar.
+    fn pintar(donde: &gtk::Box, marcha: &Rc<RefCell<Marcha>>, acciones: &Acciones) {
+        let detalle = serde_json::from_value(serde_json::json!({
+            "nombre": "Faro", "resumen": "", "estado": "", "ruta": "/x", "existe": true, "tiene_ficha": true,
+            "servicios": 0, "sesiones": [], "planetas": [], "archivadas": 0, "ficha": "", "bitacora": [],
+            "arranque": null, "seguir_por": null, "actualizada": null, "herramientas": [],
+            "herramienta": "claude-code",
+            "tareas": [{"linea": 7, "ambito": "", "texto": "Ordenar los muelles", "hecha": false, "auto": true, "revisar": false}],
+        }));
+        vaciar(donde);
+        donde.append(&crate::notas::tareas(&detalle.unwrap(), "", marcha, acciones));
+    }
+
+    fn pulsar(donde: &gtk::Box, nombre: &str) {
+        let boton = crate::piezas::buscar_por_nombre(donde.upcast_ref(), nombre).and_downcast::<gtk::Button>();
+        boton.unwrap_or_else(|| panic!("no está «{nombre}»")).emit_clicked();
+    }
+
+    fn vivos(marcha: &Rc<RefCell<Marcha>>) -> usize {
+        marcha.borrow().lanzadores.0.borrow().iter().filter(|uno| uno.strong_count() > 0).count()
+    }
+
+    /// Necesita pantalla: `cargo test -- --ignored`, dentro de una sesión gráfica.
+    #[gtk::test]
+    #[ignore]
+    fn al_repintar_se_sueltan_los_botones_de_antes() {
+        let marcha = Rc::new(RefCell::new(Marcha { agentes: Some(vec![]), ..Default::default() }));
+        let (donde, lanzados) = (columna(0, &[]), Rc::new(Cell::new(0)));
+        // Al lanzar se repinta todo: el botón que se acaba de pulsar se va a mitad de su propia pulsación.
+        let (suya, cuantos) = (donde.downgrade(), lanzados.clone());
+        let acciones: Acciones = Rc::new(move |accion| {
+            assert!(matches!(accion, Accion::Lanzar { linea: 7, .. }));
+            cuantos.set(cuantos.get() + 1);
+            vaciar(&suya.upgrade().unwrap());
+        });
+        for _ in 0..20 {
+            pintar(&donde, &marcha, &acciones);
+        }
+        assert_eq!(vivos(&marcha), 1, "en reposo");
+        assert_eq!(marcha.borrow().lanzadores.0.borrow().len(), 1, "los que se fueron siguen apuntados");
+        pulsar(&donde, "agente-7");
+        pintar(&donde, &marcha, &acciones);
+        assert_eq!(vivos(&marcha), 1, "con la elección abierta");
+        pulsar(&donde, "agente-7");
+        pulsar(&donde, "por-defecto");
+        assert_eq!((lanzados.get(), vivos(&marcha)), (1, 0), "al lanzarlo");
+        // El que se ve sigue siendo de su caja: se pone al día.
+        pintar(&donde, &marcha, &acciones);
+        marcha.borrow_mut().ocupados.insert("Faro/tarea/Ordenar los muelles".into());
+        repasar(&marcha);
+        let boton = crate::piezas::buscar_por_nombre(donde.upcast_ref(), "agente-7").unwrap();
+        assert!(!boton.is_sensitive(), "no dice que se está lanzando");
+    }
+
+    /// Necesita pantalla: `cargo test -- --ignored`, dentro de una sesión gráfica.
+    #[gtk::test]
+    #[ignore]
+    fn un_boton_que_ya_no_se_ve_no_se_rompe_al_ponerlo_al_dia() {
+        let marcha = Rc::new(RefCell::new(Marcha { agentes: Some(vec![]), ..Default::default() }));
+        let donde = columna(0, &[]);
+        pintar(&donde, &marcha, &(Rc::new(|_| {}) as Acciones));
+        let suyo = marcha.borrow().lanzadores.0.borrow()[0].upgrade().unwrap();
+        vaciar(&donde);
+        assert!(suyo.caja.upgrade().is_none(), "su caja sigue viva");
+        suyo.elegir();
+        suyo.repasar();
+        suyo.reposo();
     }
 }

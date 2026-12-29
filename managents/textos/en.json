@@ -961,5 +961,6 @@
   "managents: no se pudo guardar el nombre de la sesión: {error}": "managents: could not save the session name: {error}",
   "Ponerle nombre": "Give it a name",
   "Si lo dejas vacío, vuelve el automático.": "Leave it empty to go back to the automatic one.",
-  "Guardar": "Save"
+  "Guardar": "Save",
+  "Esto es lo último que se supo.": "This is the last that was known."
 }

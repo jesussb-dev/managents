@@ -59,6 +59,7 @@ await c.evaluar(`(() => {
     if (nombre !== window.montaje.muchas) return respuesta;
     const datos = await respuesta.json();
     datos.sesiones = Array.from({ length: 50 }, (_, i) => ({ ...datos.sesiones[i % datos.sesiones.length], id: 'de-mas-' + i, contexto: 20000 + 5000 * i }));
+    datos.planetas = datos.sesiones.map((sesion, i) => ({ ...datos.planetas[i % datos.planetas.length], id: sesion.id, sesion: sesion.id, contexto: sesion.contexto }));
     return new Response(JSON.stringify(datos), { headers: { 'Content-Type': 'application/json' } });
   };
 })()`);

@@ -299,8 +299,16 @@ class Estado(Base):
         self.assertIn("permission denied", estado["detalle"])
 
     def test_si_no_contesta_a_tiempo_no_se_sabe(self):
-        self.maquina.responder(["docker"], servicios.Resultado(None, "", ""))
-        self.assertEqual(self.operador.estado(self.proyecto, self.infra)["estado"], "desconocido")
+        # La página lo distingue de un error: con docker al borde del tope, cada consulta diría una cosa.
+        for servicio, orden in ((self.infra, "docker"), (self.backend, "systemctl")):
+            with self.subTest(orden):
+                self.maquina.responder([orden], servicios.Resultado(None, "", ""))
+                estado = self.operador.estado(self.proyecto, servicio)
+                self.assertEqual((estado["estado"], estado.get("sin_contestar")), ("desconocido", True))
+
+    def test_un_error_no_es_quedarse_sin_contestar(self):
+        self.maquina.responder(["docker"], servicios.Resultado(1, "", "permission denied\n"))
+        self.assertNotIn("sin_contestar", self.operador.estado(self.proyecto, self.infra))
 
     def test_si_la_carpeta_del_servicio_no_existe_se_dice(self):
         (self.repo / "backend").rmdir()

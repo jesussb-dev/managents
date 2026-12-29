@@ -304,6 +304,11 @@ El puerto se prueba por IPv4 y por IPv6, porque algunos servidores de desarrollo
 `::1`. Una orden que tarda más de 20 segundos sigue en segundo plano y el panel lo dice. El registro
 sale de `journalctl` o de `docker compose logs`, con un tope de 60.000 caracteres.
 
+**Si no contestan.** El servidor pregunta por todos los servicios a la vez y corta cada consulta a los 8 segundos. Si es
+docker o systemd quien no contesta, o contesta con un error, ese servicio sale como «No se sabe» con el motivo. Si es
+ManAgents, la web espera 20 segundos y lo dice en el bloque. En los dos casos sigue preguntando. En la web, con el estado ya
+sabido, un fallo suelto no se enseña: hacen falta tres seguidos, salvo si docker o systemd dan un error, que se ve enseguida.
+
 ## Agente autónomo
 
 Un agente toma una tarea y trabaja en ella sin nadie delante. Solo se lanza sobre tareas abiertas con

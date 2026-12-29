@@ -1576,6 +1576,18 @@ class Servicios(ConServidor):
         )
         self.assertEqual(datos["servicios"][0]["contenedores"], [{"servicio": "bd", "estado": "running", "salud": ""}])
 
+    def test_se_pregunta_por_todos_a_la_vez(self):
+        # Uno tras otro, con docker y systemd sin contestar la espera sería la suma, y la página se cansaría antes.
+        juntos = threading.Barrier(2)
+
+        def estado_de(_, servicio):
+            juntos.wait(5)
+            return {"id": servicio.id}
+
+        with mock.patch.object(self.panel.operador, "estado", side_effect=estado_de):
+            estado, datos = self.pedir("GET", "/api/servicios?nombre=Demo")
+        self.assertEqual((estado, datos), (200, {"servicios": [{"id": "infra"}, {"id": "api"}]}))
+
     def test_un_proyecto_sin_servicios_definidos_no_tiene_ninguno(self):
         estado, datos = self.pedir("GET", "/api/servicios?nombre=SinFicha")
         self.assertEqual((estado, datos), (200, {"servicios": []}))

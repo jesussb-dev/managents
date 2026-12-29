@@ -215,6 +215,16 @@ demostración y cualquier Chrome; los servicios, los agentes y las respuestas lo
 node herramientas/navegador/botones-del-anterior.mjs $T
 ```
 
+## Los servicios que no contestan
+
+Igual, con la demostración recién arrancada, en cualquiera de los dos idiomas y con cualquier Chrome. La página recibe
+respuestas de mentira (nada, a medias, un error, docker sin contestar, lentas o de otro proyecto) y las esperas duran la
+décima parte. Falla si el bloque «Servicios» no lo dice, no se recupera solo, parpadea o enseña lo de otro proyecto:
+
+```bash
+node herramientas/navegador/servicios-sin-respuesta.mjs $T   # capturas en $T
+```
+
 ## Las tarjetas de cifras
 
 Igual, en cualquiera de los dos idiomas (en inglés las palabras son más largas). Recorre todos los proyectos a

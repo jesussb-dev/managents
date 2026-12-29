@@ -440,6 +440,7 @@
   "Notas del proyecto": "Project notes",
   "Tareas del proyecto": "Project tasks",
   "ManAgents no responde. Comprueba que sigue en marcha en su terminal.": "ManAgents is not responding. Check that it is still running in its terminal.",
+  "ManAgents no ha contestado a la orden sobre «{nombre}», y puede haberla cumplido. Mira cómo está antes de repetirla. Si sigue sin contestar, comprueba que está en marcha en su terminal.": "ManAgents has not answered the command on “{nombre}”, and may have carried it out. Check its state before repeating it. If it still does not answer, check that it is running in its terminal.",
   "ManAgents respondió con un error {status}.": "ManAgents answered with an error {status}.",
   "Este enlace no abre ManAgents": "This link does not open ManAgents",
   "Cada vez que arranca, ManAgents crea una llave nueva y la pone en el enlace que imprime.": "Each time it starts, ManAgents creates a new key and puts it in the link it prints.",

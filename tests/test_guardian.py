@@ -415,6 +415,38 @@ class LasOrdenes(unittest.TestCase):
             with self.subTest(linea):
                 self.assertIn("gh pr merge 3", textos(linea))
 
+    def test_las_de_los_demas_que_ejecutan_otra_orden_tampoco(self):
+        """La orden es la que dice la ayuda de cada programa. Aquí no se ejecutan: no hace falta tenerlos."""
+        for linea in (
+            "timeout -s KILL 5 gh pr merge 3", "timeout -k 5 10 gh pr merge 3", "timeout --signal KILL --kill-after=5 10m gh pr merge 3", "timeout --sig KILL 5 gh pr merge 3", "timeout -vs KILL 5 gh pr merge 3",
+            "timeout -sKILL 5 gh pr merge 3", "timeout $T gh pr merge 3", 'timeout "$(cat t)" gh pr merge 3', "timeout -- 5 gh pr merge 3",
+            "xargs -I % gh pr merge 3", "xargs -I {} gh pr merge 3", "xargs -n 1 -P 4 -d '\\n' gh pr merge 3", "xargs -rn1 gh pr merge 3", "xargs -0L 1 gh pr merge 3", "xargs -a lista -E fin gh pr merge 3",
+            "xargs --max-args 1 --delimiter , gh pr merge 3", "xargs --arg-file=lista --max-procs 4 gh pr merge 3", "xargs --process-slot-var V gh pr merge 3", "xargs -s 1000 gh pr merge 3",
+            "nice -n 5 gh pr merge 3", "nice -5 gh pr merge 3", "nice -n -5 gh pr merge 3", "nice --adjustment 5 gh pr merge 3", "ionice -c 3 gh pr merge 3", "ionice -c2 -n 0 -t gh pr merge 3", "ionice --class idle gh pr merge 3",
+            "chrt -b 0 gh pr merge 3", "chrt -b gh pr merge 3", "chrt -f $P gh pr merge 3", "chrt -d --sched-runtime 9 -P 9 0 gh pr merge 3", "taskset 0x3 gh pr merge 3", "taskset -c 0,1 gh pr merge 3",
+            "exec -a nombre gh pr merge 3", "exec -cla nombre gh pr merge 3", "exec gh pr merge 3", "nohup gh pr merge 3", "time -p gh pr merge 3", "/usr/bin/time -f %e -o f gh pr merge 3", "command time --format %e gh pr merge 3",
+            "stdbuf -oL gh pr merge 3", "stdbuf -o L -e 0 gh pr merge 3", "stdbuf --output L gh pr merge 3", "setsid gh pr merge 3", "setsid -fw gh pr merge 3",
+            "flock f gh pr merge 3", "flock -n f gh pr merge 3", "flock -w 5 -E 3 f gh pr merge 3", "flock --timeout 5 f gh pr merge 3", "flock --fcntl --start 0 --length 1 f gh pr merge 3", "flock $F gh pr merge 3",
+            "flock f -c 'gh pr merge 3'", "flock -x f --command 'cd /x && gh pr merge 3'", "exec 9>f; flock -n 9; gh pr merge 3", "echo 'gh pr merge 3' | flock f bash",
+            "sudo flock f timeout -s KILL 5 xargs -I % nice -n 5 gh pr merge 3",
+        ):
+            with self.subTest(linea):
+                self.assertIn("gh pr merge 3", textos(linea))
+
+    def test_un_valor_que_solo_va_pegado_no_se_come_la_orden(self):
+        for opcion in ("-i", "-i%", "-0i", "-l", "-l2", "-e", "-efin", "--replace", "--replace=%", "--eof", "--max-lines", "--max-lines=2"):
+            with self.subTest(opcion):
+                self.assertEqual(textos(f"xargs {opcion} gh pr merge 3"), ["gh pr merge 3"])
+
+    def test_lo_que_no_es_la_orden_que_ejecutan_no_se_toma_por_ella(self):
+        for linea, suya in (
+            ("timeout 5 echo gh pr merge 3", "echo gh pr merge 3"), ("flock f echo gh pr merge 3", "echo gh pr merge 3"), ("flock -n f grep -c 'gh pr merge 3' notas", "grep -c gh pr merge 3 notas"),
+            ("setsid git commit -m 'gh pr merge 3'", "git commit -m gh pr merge 3"), ("flock gh pr merge 3", "pr merge 3"), ("flock -n 9", ""), ("taskset -p 700", ""), ("ionice -c 3 -p 700", ""), ("chrt -m", ""), ("xargs -n 1", ""),
+            ("exec -a gh true pr merge 3", "true pr merge 3"), ("timeout -s gh 5 pr merge 3", "pr merge 3"),
+        ):
+            with self.subTest(linea):
+                self.assertEqual(textos(linea), [suya])
+
     def test_muy_anidada_no_lo_atasca(self):
         orden = "from managents import guardian; guardian.ordenes('echo ' + '$((1+' * 30 + '1' + '))' * 30)"
         subprocess.run([sys.executable, "-c", orden], cwd=Path(__file__).parents[1], timeout=20, check=True)
@@ -939,6 +971,7 @@ class EnQueCarpeta(ConSkills):
             ("git --work-tree ../otro --git-dir ../otro/.git push", "otro/.git"), ("GIT_DIR=../otro/.git git push", "otro/.git"), ("env GIT_DIR=../otro/.git git push", "otro/.git"), ("GIT_DIR=x git --git-dir ../otro/.git push", "otro/.git"),
             ("cd ../otro; GIT_DIR=.git git push", "otro/.git"), ("GIT_DIR=../otro/.git bash -c 'git push'", "otro/.git"), ("GIT_DIR=../otro/.git; git push", "uno/.git"), ("S=../otro; git --git-dir=$S/.git push", "otro/.git"),
             ('GIT_DIR=../otro/.git echo "$(git push)"', "uno/.git"), ("GIT_WORK_TREE=../otro git push", "uno/.git"),
+            ("export GIT_DIR=../otro/.git; git push", "otro/.git"), ("declare -x GIT_DIR=../otro/.git; git push", "otro/.git"), ("(export GIT_DIR=../otro/.git); git push", "uno/.git"), ("export GIT_DIR=../otro/.git; unset GIT_DIR; git push", "uno/.git"),
         ):
             with self.subTest(linea):
                 apunte.write_text("")
@@ -948,11 +981,46 @@ class EnQueCarpeta(ConSkills):
                 self.assertNotIn(None, creidas)
                 self.assertEqual({guardian._ejecutar(["git", "rev-parse", "--absolute-git-dir"], una).stdout for una in creidas}, {f"{self.repo / cual}\n"})
         for linea in (
-            "git --git-dir $S push", "git --git-dir=$S/.git push", 'git --git-dir "$(echo x)" push', "git --git-dir nada push", "GIT_DIR=$S git push", "export GIT_DIR=../otro/.git; git push", "declare -x GIT_DIR=../otro/.git; git push",
+            "git --git-dir $S push", "git --git-dir=$S/.git push", 'git --git-dir "$(echo x)" push', "git --git-dir nada push", "GIT_DIR=$S git push", "export GIT_DIR=$S; git push", "false || export GIT_DIR=../otro/.git; git push",
             "echo 'git push' | GIT_DIR=../otro/.git bash",
         ):
             with self.subTest(linea):
                 self.assertEqual(cree(linea), {None})
+
+    def test_la_variable_que_exporta_la_linea(self):
+        """Contra bash: un `gh` que solo apunta el `GH_REPO` que le llega."""
+        programas, apunte = self.raiz / "bin", self.raiz / "apunte"
+        programas.mkdir()
+        (programas / "gh").write_text(f'#!/bin/bash\necho "$GH_REPO" >> "{apunte}"\n')
+        (programas / "gh").chmod(0o755)
+
+        def cree(linea):
+            return [orden.de_gh.get("GH_REPO", "") for orden, _ in guardian.con_carpetas(linea, str(self.repo)) if orden.programa == "gh"]
+
+        for linea, cual in (
+            ("export GH_REPO=yo/a; gh x", "yo/a"), ("export GH_REPO='yo/a' && gh x", "yo/a"), ("true && export GH_REPO=yo/a && gh x", "yo/a"), ("GH_REPO=yo/a; export GH_REPO; gh x", "yo/a"), ("export GH_REPO\nGH_REPO=yo/a\ngh x", "yo/a"),
+            ("declare -x GH_REPO=yo/a; gh x", "yo/a"), ("typeset -gx GH_REPO=yo/a; gh x", None), ("R=yo/a; export GH_REPO=$R; gh x", "yo/a"), ("export A=1 GH_REPO=yo/a B; gh x", "yo/a"), ("export -- GH_REPO=yo/a; gh x", "yo/a"),
+            ("export GH_REPO=yo/a; export GH_REPO=yo/b; gh x", "yo/b"), ("export GH_REPO=yo/a; GH_REPO=yo/b; gh x", "yo/b"), ("export GH_REPO=yo/a; GH_REPO=yo/b gh x", "yo/b"), ("export GH_REPO=yo/a; echo $GH_REPO; gh x", "yo/a"),
+            ("export GH_REPO=yo/a; unset GH_REPO; gh x", ""), ("export GH_REPO=yo/a; export -n GH_REPO; gh x", ""), ("export GH_REPO=yo/a; declare +x GH_REPO; gh x", ""), ("export GH_REPO=yo/a; unset GH_REPO; export GH_REPO=yo/b; gh x", "yo/b"),
+            ("GH_REPO=yo/a; gh x", ""), ("declare GH_REPO=yo/a; gh x", ""), ("gh x; export GH_REPO=yo/a", ""), ("export OTRO_GH_REPO=yo/a; gh x", ""),
+            # Lo de un subshell no sale de él, y lo de fuera entra.
+            ("(export GH_REPO=yo/a); gh x", ""), ("(export GH_REPO=yo/a; gh x)", "yo/a"), ("export GH_REPO=yo/a; (unset GH_REPO); gh x", "yo/a"), ("export GH_REPO=yo/a; (gh x)", "yo/a"), ("bash -c 'export GH_REPO=yo/a'; gh x", ""),
+            ("export GH_REPO=yo/a; bash -c 'gh x'", "yo/a"), ("GH_REPO=yo/a bash -c 'gh x'", "yo/a"), ("GH_REPO=yo/a bash -c 'export GH_REPO=yo/b; gh x'", "yo/b"), ("export GH_REPO=yo/a; bash -c 'unset GH_REPO; gh x'", ""),
+            ('export GH_REPO=yo/a; echo "$(gh x)"', "yo/a"), ('echo "$(gh x)"; export GH_REPO=yo/a', ""), ('echo "$(export GH_REPO=yo/a)"; gh x', ""), ("export GH_REPO=yo/a; timeout -s KILL 5 gh x", "yo/a"), ("export GH_REPO=yo/a; env A=1 gh x", "yo/a"),
+            ("(export GH_REPO=yo/a); env -u A gh x", ""), ("cat <<'F'\nexport GH_REPO=yo/a\nF\ngh x", ""),
+            # Puede no hacerse, o cambiarla algo que no se sigue.
+            ("false && export GH_REPO=yo/a; gh x", None), ("if true; then export GH_REPO=yo/a; fi; gh x", None), ("export GH_REPO=yo/a & wait; gh x", None), ("export GH_REPO=$S; gh x", None), ('export GH_REPO="$(echo yo/a)"; gh x', None),
+            ("export GH_REPO=yo/a; read GH_REPO <<< yo/b; gh x", None), ("export GH_REPO=yo/a; eval 'GH_REPO=yo/b'; gh x", None), ("f() { gh x; }; export GH_REPO=yo/a; f", None), ("export GH_REPO=yo/a; . ./entorno.sh; gh x", None), ("for i in 1 2; do gh x; export GH_REPO=yo/a; done", None),
+            ("export GH_REPO=yo/a; env -u GH_REPO gh x", None), ("export GH_REPO=yo/a; env -i $PWD/../bin/gh x", None), ("set -a; GH_REPO=yo/a; gh x", None), ("declare -ux GH_REPO=yo/a; gh x", None), ("export GH_REPO=yo; GH_REPO+=/a; gh x", None),
+            ("export GH_REPO=yo/a; unset -f GH_REPO; gh x", None), ("echo 'gh x' | GH_REPO=yo/a bash", None), ("GH_REPO=$S gh x", None),
+        ):
+            with self.subTest(linea):
+                apunte.write_text("")
+                subprocess.run(["bash", "-c", linea], cwd=self.repo, env={"PATH": f"{programas}:/usr/bin:/bin", "HOME": str(self.casa)}, stdin=subprocess.DEVNULL, timeout=20, capture_output=True)
+                self.assertTrue(apunte.read_text())
+                if cual is not None:
+                    self.assertEqual(set(apunte.read_text().splitlines()), {cual})
+                self.assertEqual(set(cree(linea)), {cual})
 
     def test_en_una_linea_que_no_se_entiende_una_sustitucion_puede_ir_en_cualquiera(self):
         self.assertEqual(self.cree('cd a\necho "$(git push)\ncd ../b'), {".", "a", "b"})
@@ -985,10 +1053,12 @@ class EnQueCarpeta(ConSkills):
                 decision, motivo = self.bash(linea)
                 self.assertEqual(decision, "deny")
                 self.assertTrue(motivo.startswith("Regla «subir»") or "-C ''" in linea, motivo)
-        for linea in (f"env -C {mal}/wt git push", f"env --chdir {mal}/wt git push", f"cd {bien}/wt; git --git-dir {mal}/wt/.git push", f"cd {bien}/wt; GIT_DIR={mal}/wt/.git git push"):
+        for linea in (f"env -C {mal}/wt git push", f"env --chdir {mal}/wt git push", f"cd {bien}/wt; git --git-dir {mal}/wt/.git push", f"cd {bien}/wt; GIT_DIR={mal}/wt/.git git push",
+                      f"cd {bien}/wt; export GIT_DIR={mal}/wt/.git; git push", f"cd {mal}/wt; timeout -s KILL 5 git push", f"flock f -c 'cd {mal}/wt && git push'", f"cd {bien}; setsid xargs -I % git -C {mal}/wt push origin %"):
             with self.subTest(linea):
                 self.assertTrue(self.bash(linea)[1].startswith("Regla «subir»"))
-        for linea in (f"cd {mal}/wt; env -C {bien}/wt git push", f"cd {mal}/wt; env -C {bien}/wt bash -c 'git push'", f"cd {mal}/wt; git --git-dir={bien}/wt/.git push"):
+        for linea in (f"cd {mal}/wt; env -C {bien}/wt git push", f"cd {mal}/wt; env -C {bien}/wt bash -c 'git push'", f"cd {mal}/wt; git --git-dir={bien}/wt/.git push",
+                      f"cd {bien}/wt; flock f timeout -s KILL 5 git push", f"cd {mal}/wt; flock f echo git push", f"cd {bien}/wt; (export GIT_DIR={mal}/wt/.git); git push"):
             with self.subTest(linea):
                 self.assertEqual(self.bash(linea), (None, ""))
         for linea in ("cd $S/wt; git push", "git -C $S push", "cd nada; git push", "env --chdir=$S git push", "git --git-dir=$S/.git push", f"cd {bien}/wt; for d in a; do cd $d; git push; done"):

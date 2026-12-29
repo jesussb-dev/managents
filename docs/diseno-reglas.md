@@ -102,11 +102,16 @@ Un guion nuevo, aparte de `gancho.py`, que es solo de apuntar y sale siempre con
     vez, a la vista (`S=/ruta; cd $S/wt`), y que nada más nombra. Entre comillas simples o escapado, `$S` es texto.
   - **No se sabe** con una variable del entorno, `$(…)`, un comodín, `cd -`, `popd`, una carpeta que se crea en la misma línea, ni
     con un `cd` dentro de un bucle o en una línea que define una función.
-  - **El repo es otro** con `--git-dir` o con `GIT_DIR` delante de la orden, y se mira ese (`Orden.repo`); si la línea exporta
-    `GIT_DIR`, no se sabe. `--work-tree` no cambia de repo.
+  - **El repo es otro** con `--git-dir` o `GIT_DIR`, y se mira ese (`Orden.repo`); y, para `gh`, con `GH_REPO` o `GH_HOST`.
+    `--work-tree` no cambia de repo. Esas tres variables valen delante de la orden, delante del shell que la ejecuta o exportadas
+    antes en la línea (`_Exportada`): se siguen `export`, `declare -x`, `unset` y `export -n`, y lo de un subshell no sale de él.
+    No se sabe si puede no llegar a hacerse, o si algo más de la línea la nombra o puede cambiarla.
   - Con `gh -R $R`, lo mismo si hay alguna puerta puesta en el equipo. También con `gh pr merge $N`, aunque lleve `-R`: si la variable
     trae la dirección de una PR, `gh` va a su repo y no mira ni la carpeta ni `-R` (visto en 2.103.3).
   - Se rechaza escribir o quitar, en una carpeta que no se sabe, algo que sería un control si fuera la suya.
+- **Lo que ejecuta otra orden no la esconde.** De `env`, `sudo`, `exec`, `time`, `timeout`, `xargs`, `nice`, `ionice`, `chrt`,
+  `taskset`, `stdbuf`, `setsid` y `flock` se sabe qué opciones llevan un valor detrás y qué va suelto antes de la orden
+  (`_DE_QUIEN_EJECUTA`, `_SOLO_PEGADO`, `_DELANTE`). Sale de su `--help`; el de `time`, de su manual.
 - **Excepciones.** Las da la persona desde su terminal con `managents reglas permitir <regla>`, para una sola
   vez. Es la misma orden para B y para D, y B se la prohíbe al agente.
 - **Dónde.** En `.claude/settings.local.json` del proyecto, conservando lo que haya, y anotado en
@@ -252,9 +257,9 @@ terminal, donde B se los rechaza al agente. La ventana da las órdenes de desact
   (`echo '…' > f; bash f`). Es a propósito: en 12 415 órdenes reales salieron 37 así y ninguna escondía una orden
   vigilada, y un guion creado con otra herramienta se escaparía igual. Lo que mueve una rama lo sigue mirando D.
 - De la carpeta y del repo, no ve lo que cambia un fichero que se carga (`. entorno.sh` con un `cd` dentro), ni un `GH_REPO` que
-  la línea exporta en vez de ponerlo delante de la orden.
-- De los programas que ejecutan otra orden, solo sigue las opciones de `env` y de `sudo`: `timeout -s KILL 5 git push`,
-  `xargs -I % git push` o `flock f git push` la esconden.
+  ya estuviera en el entorno.
+- Los programas que ejecutan otra orden y no están en su tabla la esconden: `watch`, `script -c`, `su -c`, `systemd-run`,
+  `find … -exec`… Y de `xargs` no se ve lo que añade a la orden, que le llega por su entrada.
 - Tampoco ve dos formas raras con `$(…)`: un documento abierto dentro, con el cuerpo después de cerrarlo y otro
   documento detrás; y un shell de dentro, en otra línea, que lee el documento de la orden de fuera.
 - Una sesión abierta a mano dentro de un worktree puede no llevar A y B; D sí está.

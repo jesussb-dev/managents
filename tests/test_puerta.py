@@ -169,6 +169,29 @@ class AlFusionar(ConSkills):
         for orden in (f"{merge} -R $R", "gh pr merge $URL"):
             self.assertEqual(self.bash(orden, cwd=str(libre)), (None, ""))
 
+    def test_el_repo_que_exporta_la_linea(self):
+        libre = self.raiz / "libre"
+        libre.mkdir()
+        subprocess.run(["git", "init", "-q"], cwd=libre, check=True)
+        merge = f"gh pr merge 7 --match-head-commit {SHA}"
+        self.contesta([comprobacion("FAILURE")])
+        for orden, dicho in (
+            (f"export GH_REPO=yo/demo; {merge}", "Puerta de fusión de yo/demo"), (f"export GH_REPO=yo/demo && flock f timeout -s KILL 60 {merge}", "Puerta de fusión de yo/demo"), (f"GH_REPO=yo/demo bash -c '{merge}'", "Puerta de fusión de yo/demo"),
+            (f"export GH_REPO=yo/otro; unset GH_REPO; cd {self.repo}; {merge}", "Puerta de fusión de yo/demo"), (f"(export GH_REPO=yo/otro); cd {self.repo}; {merge}", "Puerta de fusión de yo/demo"),
+            (f"export GH_REPO=$R; {merge}", "No se sabe a qué repo"), (f"false && export GH_REPO=yo/demo; {merge}", "No se sabe a qué repo"), (f"cd {self.repo}; export GH_REPO=$R; {merge}", "No se sabe a qué repo"),
+            (f"export GH_HOST=$H; {merge} -R yo/otro", "No se sabe a qué repo"),
+        ):
+            with self.subTest(orden):
+                decision, motivo = self.bash(orden, cwd=str(libre))
+                self.assertEqual(decision, "deny")
+                self.assertTrue(motivo.startswith(dicho), motivo)
+        for orden in (
+            f"cd {self.repo}; export GH_REPO=yo/otro; {merge}", f"(export GH_REPO=yo/demo); {merge}", f"export GH_REPO=yo/demo; unset GH_REPO; {merge}", f"GH_REPO=yo/demo; {merge}", f"export GH_REPO=$R; {merge} -R yo/otro",
+            "export GH_REPO=$R; gh pr view 7", f"export GH_REPO=yo/demo; {merge} -R yo/otro", f"git commit -m 'explica export GH_REPO=yo/demo'; {merge}",
+        ):
+            with self.subTest(orden):
+                self.assertEqual(self.bash(orden, cwd=str(libre)), (None, ""))
+
     def test_la_de_un_enterprise_es_la_suya(self):
         """Con otra igual en github.com: cada orden, con la de su servidor."""
         self.contesta([])

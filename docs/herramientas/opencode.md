@@ -159,6 +159,23 @@ y la rama en el mismo sitio que los de Claude Code. Las reglas, el informe y el 
 - «Adjuntar» abre su sesión solo cuando ha terminado, en una pestaña del panel. No lleva el plugin de «En vivo»: el contexto,
   el modelo y los archivos que tocó salen de la base. Cerrarla acaba la sesión, así que se confirma.
 
+### Si no se puede leer lo apuntado de él
+
+Lo que `lanzar` apunta de cada agente está en `opencode-agentes/<id>/agente.json`, en los datos de ManAgents. Si está y no se
+puede leer (sin permiso, cortado, roto, de otro agente), el agente sale en la lista con el fichero y el motivo en el sitio de
+su nombre, porque puede seguir en marcha:
+
+- **Qué se sabe sin él.** Su `<id>` es el nombre de la carpeta, y con él su unidad: si trabaja, cómo acabó (`fin`) y se le puede
+  parar. Su tarea, su proyecto y su rama salen del apunte aparte de ManAgents (`agentes/<id>.json`). Si ese tampoco dice de qué
+  proyecto es, sale en todos.
+- **Lanzar y borrar el proyecto** cuentan con él: su tarea ya tiene agente y, en marcha, el proyecto no se borra. Si no se sabe
+  su tarea, lo que impide lanzar otro en ella es el worktree que dejó.
+- **Su informe** no se hace ni se conserva: saldría sin lo que hizo, y uno conservado ya no cambia. Si ya había un borrador, se
+  enseña ese.
+- **Borrarlo** pide lo mismo que siempre (commits en otra rama y nada sin commit) y necesita saber su rama, de la que sale su
+  worktree. Si no se sabe, o en esa rama hay ya otro agente, no se borra nada y se dice qué carpeta mirar.
+- Nada más escribe ni quita ese fichero. Se escribe de una vez, así que un corte al lanzar no lo deja a medias.
+
 ### Qué puede tocar
 
 Hay dos barreras. La primera son los **permisos de OpenCode**, que niegan `git push`, `git merge` y `gh pr`

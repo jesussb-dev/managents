@@ -379,8 +379,13 @@ pub async fn pedir<T: serde::de::DeserializeOwned + Send + 'static>(cliente: &Ar
     gio::spawn_blocking(move || cliente.pedir(&ruta)).await.unwrap_or(Err(Fallo::SinRespuesta))
 }
 
+/// Lo que se espera a una respuesta, como en la web. A docker y a systemd el servidor les da 8 segundos: pasado esto, el que no
+/// contesta es él. Por los agentes puede preguntar a varias herramientas y leer sus informes.
+pub const TOPE_DE_SERVICIOS: Duration = Duration::from_secs(20);
+pub const TOPE_DE_AGENTES: Duration = Duration::from_secs(60);
+
 /// Lo que se pregunta cada poco: sin respuesta en ese tiempo, cuenta como que ManAgents no responde.
-async fn pedir_con_tope<T>(cliente: &Arc<Cliente>, ruta: String, tope: Duration) -> Result<T, Fallo>
+pub async fn pedir_con_tope<T>(cliente: &Arc<Cliente>, ruta: String, tope: Duration) -> Result<T, Fallo>
 where
     T: serde::de::DeserializeOwned + Send + 'static,
 {
@@ -1066,6 +1071,9 @@ impl Panel {
                     panel.detalle.replace(Some(detalle));
                     if otro {
                         panel.marcha.borrow_mut().olvidar();
+                        // Lo que se lea en su ventana es del de antes.
+                        let abierto = panel.registro.borrow().clone();
+                        abierto.iter().for_each(|abierto| abierto.cerrar());
                     }
                 }
             }

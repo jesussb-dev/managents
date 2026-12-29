@@ -1057,6 +1057,7 @@ class Panel:
         puestos = self.nombres.todos()
         for agente in lista:
             self._reconocer(proyecto, agente)
+        lista = [agente for agente in lista if not self._es_de_otro(proyecto, agente)]
         try:
             tareas = self._tareas(proyecto) if any(agente["auto"] for agente in lista) else []
         except boveda.NotaIlegible:  # la página ya lo dice, y tampoco hay tareas con las que emparejarlos
@@ -1065,7 +1066,7 @@ class Panel:
             posibles = self._tareas_de(agente, tareas)
             agente["rama_de_su_tarea"] = posibles.pop() if len(posibles) == 1 else None
             propuesto = self._nombre_propuesto(agente)
-            agente["nombre"] = puestos.get(agente.get("sesion"), "") or propuesto
+            agente["nombre"] = agente.get("ilegible") or puestos.get(agente.get("sesion"), "") or propuesto
             if propuesto:
                 self._titular_pestana(agente)
             quieto = agente.pop("quieto", False)
@@ -1089,8 +1090,17 @@ class Panel:
         if not fallo and "proyecto" not in apunte and agente["rama"]:
             apunte = self._recuperar_apunte(proyecto, agente) or apunte
         if apunte.get("tarea") and apunte.get("proyecto") == proyecto.nombre:
-            rama = informe.rama_apuntada(apunte) or agente["rama"] or agentes.rama_de_antes(apunte["tarea"])
+            rama = informe.rama_apuntada(apunte) or agente["rama"]
+            if not rama and not agente.get("ilegible"):  # la de uno ilegible decide qué worktree se borra: no se deduce
+                rama = agentes.rama_de_antes(apunte["tarea"])
             agente.update(auto=True, tarea=apunte["tarea"], rama=rama)
+
+    def _es_de_otro(self, proyecto, agente):
+        """Uno ilegible no dice de qué proyecto es, y sale en todos menos si ManAgents apuntó que es de otro que sigue ahí."""
+        if not agente.get("ilegible"):
+            return False
+        suyo = informe.lo_apuntado(self.configuracion.datos, agente["id"])[0].get("proyecto")
+        return suyo != proyecto.nombre and suyo in [otro.nombre for otro in config.descubrir(self.configuracion)]
 
     def _recuperar_apunte(self, proyecto, agente):
         """El de un agente que se lanzó sin que llegara a escribirse con su identificador (ManAgents se cerró entre medias, o
@@ -1165,6 +1175,8 @@ class Panel:
         for agente in lista:
             agente["conservado"] = self._conservado(proyecto, agente) if agente["auto"] else False
             agente["fusion"] = self.fusiones.para_la_pagina(agente["id"])
+            if agente.get("ilegible"):  # su borrador saldría sin lo que hizo
+                continue
             if agente["auto"] and agente["estado"] != "trabajando" and not agente["conservado"]:
                 transcripcion = self._transcripcion(agente)
                 paro = self._la_parada(agente, *informe.lo_apuntado(self.configuracion.datos, agente["id"]), transcripcion)[2]
@@ -1460,6 +1472,11 @@ class Panel:
             raise Fallo(409, t("Su trabajo se está fusionando: para borrarlo, espera a que acabe o pulsa «Dejar de fusionar»."))
         if self._pestana_de(agente):
             raise Fallo(409, t("Su sesión está abierta en una pestaña: ciérrala antes de borrarlo."))
+        # Mientras no salía en la lista se pudo lanzar otro en su rama, y el worktree sería ya de ese.
+        if agente.get("ilegible") and any(
+            otro["rama"] == agente["rama"] and otro["id"] != agente["id"] for otro in self._agentes(proyecto)
+        ):
+            agente["rama"] = None
         herramienta = self._de_agentes(agente["herramienta"])
         de_agentes = getattr(herramienta, "sesiones_de_agentes", None)
         if de_agentes:  # que su coste quede en el libro antes de que desaparezca su conversación
@@ -1560,6 +1577,11 @@ class Panel:
         en_la_boveda = boveda.leer(definitivo) if definitivo else ""
         if informe.conservado(en_la_boveda):
             return en_la_boveda, "conservado"
+        if agente.get("ilegible"):  # se enseña el que hubiera, sin rehacerlo: saldría sin lo que hizo
+            previo = boveda.leer(informe.borrador(self.configuracion.datos, agente["id"]))
+            if not previo:
+                raise boveda.NotaIlegible(agente["ilegible"])
+            return previo, "borrador"
         transcripcion = self._transcripcion(agente)
         estado = self._estado_del_informe(agente)
         trabajando = agente["estado"] == "trabajando"
@@ -1762,6 +1784,8 @@ class Panel:
             return t("Su trabajo ya está aprobado.")
         if not agente["auto"]:
             return t("Solo se fusiona el trabajo de los agentes que lanza ManAgents.")
+        if agente.get("ilegible"):
+            return agente["ilegible"]
         if agente["estado"] != "terminado":
             return t("El agente no ha terminado su trabajo.")
         if not rama.existe or not rama.base or not rama.punta:
@@ -1985,6 +2009,8 @@ class Panel:
 
     def registro_de_agente(self, nombre, identificador, agente=None):
         agente = agente or self._agente(self._buscar(nombre), identificador)
+        if agente.get("ilegible"):
+            raise Fallo(500, agente["ilegible"])
         if not agente["sesion"]:
             return {"registro": ""}
         try:

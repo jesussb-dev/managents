@@ -213,7 +213,7 @@ pub(crate) mod pruebas {
         ];
     }
 
-    fn esperar(vale: impl Fn() -> bool) -> bool {
+    pub fn esperar(vale: impl Fn() -> bool) -> bool {
         let limite = Instant::now() + Duration::from_secs(3);
         while !vale() {
             if Instant::now() > limite {
@@ -263,10 +263,10 @@ pub(crate) mod pruebas {
     }
 
     /// El estado y el cuerpo; sin ellos, corta.
-    type Respuesta = Option<(u16, &'static str)>;
+    pub type Respuesta = Option<(u16, &'static str)>;
 
     /// Un servidor que atiende una petición: avisa de que ha llegado y contesta lo que se le diga, o corta.
-    fn servidor() -> (Arc<Cliente>, mpsc::Receiver<()>, mpsc::Sender<Respuesta>) {
+    pub fn servidor() -> (Arc<Cliente>, mpsc::Receiver<()>, mpsc::Sender<Respuesta>) {
         let oyente = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let cliente = Arc::new(Cliente::nuevo(oyente.local_addr().unwrap().port(), "x"));
         let ((llega, llegada), (contesta, contestacion)) = (mpsc::channel(), mpsc::channel());

@@ -22,7 +22,9 @@ llama a lo que está aquí, y `Capacidades` dice qué de todo esto ofrece de ver
                                           justo antes de ponerlo en marcha llama a `apuntar` con todo eso menos el
                                           `id`, y si `apuntar` falla no lo lanza;
                                           cada agente de `listar_agentes` puede decir `adjuntable` (si no, se adjunta)
-                                          y `quieto` (tiene proceso, pero no está haciendo nada)
+                                          y `quieto` (tiene proceso, pero no está haciendo nada). Uno del que no se
+                                          puede leer lo apuntado no se calla: sale con `ilegible` (qué fichero y por qué),
+                                          sin inventar lo demás; el panel lo enseña y no decide como si no estuviera
     como_se_paro(conf, id)                (`informe.TOPE`, `SOLO`, `OTRO` o None, cuándo): por qué paró, si le consta
     poner_tope(id, minutos, datos), renovar_tope(id)
                                           solo si el agente sigue por su cuenta al cerrar la terminal en la que se
@@ -34,7 +36,8 @@ llama a lo que está aquí, y `Capacidades` dice qué de todo esto ofrece de ver
     cuota(conf, ahora)                    `managents.cuota.Cuota`; solo si `cuota`
     borrar_sesion(proyecto, conf, sesion) borra una conversación del proyecto o de sus agentes; devuelve si
                                           estaba; solo si `borrar`
-    borrar_agente(proyecto, id, rama)     quita la sesión en segundo plano y su worktree; solo si `agente` y `borrar`
+    borrar_agente(proyecto, id, rama)     quita la sesión en segundo plano y su worktree; solo si `agente` y `borrar`.
+                                          `rama`, la que sabe el panel, o None
     orden_de_precalentar()                si la tiene y `en_vivo`: orden que ManAgents corre al arrancar para que
                                           la primera sesión no espere a instalar lo de sus plugins
 

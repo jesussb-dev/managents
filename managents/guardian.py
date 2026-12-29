@@ -150,7 +150,7 @@ _DE_QUIEN_EJECUTA = {
     "time": ("fo", {"format": "f", "output": "o"}),
     "timeout": ("ks", {"kill-after": "k", "signal": "s"}),
     "xargs": ("adEeIiLlnPs", {
-        "arg-file": "a", "delimiter": "d", "max-args": "n", "max-procs": "P", "max-chars": "s", "process-slot-var": "s",
+        "arg-file": "a", "delimiter": "d", "max-args": "n", "max-procs": "P", "max-chars": "s", "process-slot-var": "s", "max-lines": "l", "replace": "i",
     }),
     "nice": ("n", {"adjustment": "n"}),
     "ionice": ("cnpPu", {"class": "c", "classdata": "n", "pid": "p", "pgid": "P", "uid": "u"}),
@@ -164,6 +164,10 @@ _SOLO_PEGADO = {"xargs": "eil"}  # las letras que pueden ir sin valor: lo que si
 # Lo que va suelto entre las opciones y la orden: la duración, el fichero, los procesadores o la prioridad, que puede faltar.
 _DELANTE = {"timeout": ".*", "flock": ".*", "taskset": ".*", "chrt": r"\d+|\$.*"}
 _CAMBIA_DE_CARPETA = {"env": "C", "sudo": "D"}
+_ESCRIBE_EN = {"time": "o"}  # el fichero en el que escribe quien ejecuta la orden, y no ella
+# Va delante de lo que `xargs -I` cambia por lo que le llega. Se lee como una variable de la que no se sabe el valor, esté entre
+# las comillas que esté y también en el texto que se da a otro shell.
+_LLEGA = "$\0x"
 # Opciones de git y de gh que van antes del subcomando y llevan un valor detrás.
 _GLOBALES = {"git": {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--exec-path"}, "gh": {"-R", "--repo"}}
 
@@ -188,6 +192,7 @@ class Orden:
         self.valores = {}  # lo que vale aquí cada variable de la que se sabe
         self.rodean = self.bucles = ()  # ver `_Pieza`
         self.asignadas = self.en_otra = ()  # ver `_orden`
+        self.anade = False  # si `xargs` le pone detrás lo que le llega, que no se sabe lo que es
         self.leida = False  # si le llega a un shell por su entrada: no se sabe a cuál de los de la línea
         self.git_dir = ""  # el `GIT_DIR` que le llega; None si no se sabe
         self.de_gh = {}  # lo mismo con las variables que dicen a `gh` a qué repo va, si le llega alguna
@@ -868,12 +873,23 @@ def _opcion(previa, partes):
     return letra, partes.pop(0) if partes else ""
 
 
+def _sin_marcas(cruda):
+    """Una palabra, o un trozo de ella, como está escrita."""
+    return _ES_SUSTITUCION.sub("", cruda).replace(_LLEGA, "")
+
+
+def _con_lo_que_llega(palabra, hueco):
+    """Una palabra de la orden que ejecuta `xargs -I hueco`, con `_LLEGA` donde irá lo que le llegue."""
+    puesta = re.sub(rf"\0[sd]\d+\0?|{re.escape(hueco)}", lambda h: h[0] if h[0][0] == "\0" else _LLEGA + h[0], palabra)
+    return palabra if puesta == palabra else puesta
+
+
 def _orden(trozos):
     partes, salidas, cadenas, documentos, pendiente = [], [], [], [], None
     for trozo in trozos:
         if pendiente is not None:
             if ">" in pendiente:
-                salidas.append(_ES_SUSTITUCION.sub("", trozo))
+                salidas.append(_sin_marcas(trozo))
             elif pendiente == "<<<":
                 cadenas.append(trozo)
             elif hallado := _ES_DOCUMENTO.fullmatch(trozo):
@@ -883,7 +899,7 @@ def _orden(trozos):
             pendiente = trozo
         else:
             partes.append(trozo)
-    asignaciones, sueltas, ajena, en_otra, limpia = [], len(partes), False, [], False
+    asignaciones, sueltas, ajena, en_otra, limpia, anade = [], len(partes), False, [], False, False
     while partes:
         if _ASIGNACION.match(partes[0]):
             asignaciones.append(partes.pop(0))
@@ -891,25 +907,36 @@ def _orden(trozos):
             partes.pop(0)
             ajena = ajena or previa not in _DE_ESTE_SHELL
             limpia = limpia or previa == "sudo"
-            suya = []
+            suya, hueco = [], None
             while partes and partes[0].startswith("-"):
                 letra, valor = _opcion(previa, partes)
                 limpia = limpia or previa == "env" and letra not in ("C", "S")
                 if letra and letra == _CAMBIA_DE_CARPETA.get(previa):
                     suya = [valor]  # si se repite, vale la última
+                elif valor and letra == _ESCRIBE_EN.get(previa):
+                    salidas.append(_sin_marcas(valor))
+                elif previa == "xargs" and letra in ("I", "i"):
+                    hueco = valor or "{}"
+                elif previa == "xargs" and (letra in ("L", "l") or letra == "n" and valor != "1"):  # quita el `-I` de antes
+                    hueco = None
                 elif letra == "S":  # `env -S 'git push'`: sus palabras son las que siguen
                     try:
                         partes[:0] = shlex.split(valor)
                     except ValueError:
                         partes[:0] = valor.split()
             en_otra += suya
+            if previa == "xargs":  # la orden no la cambia: solo lo que va detrás
+                anade = anade or not hueco
+                if hueco:
+                    partes[1:] = [_con_lo_que_llega(parte, hueco) for parte in partes[1:]]
             if partes and previa in _DELANTE and re.fullmatch(_DELANTE[previa], partes[0], re.S):
                 partes.pop(0)
             if previa == "flock" and partes and partes[0] in ("-c", "--command"):  # se la da a un shell
                 partes[:1] = ["sh", "-c"]
         else:
             break
-    orden = Orden([_ES_SUSTITUCION.sub("", p) for p in partes], [_ES_SUSTITUCION.sub("", a) for a in asignaciones], salidas)
+    orden = Orden([_sin_marcas(p) for p in partes], [_sin_marcas(a) for a in asignaciones], salidas)
+    orden.anade = anade
     orden.crudas, orden.cadenas, orden.documentos = partes, cadenas, documentos
     orden.ajena = ajena  # si la ejecuta otro programa: un `cd` suyo no mueve a este shell
     orden.en_otra = en_otra  # a qué carpetas la lleva, una tras otra, quien la ejecuta: `env -C`
@@ -1242,6 +1269,8 @@ def worktree_con_ignorados(orden, carpeta):
             partes = linea[3:].rstrip("/").split("/")
             if linea.startswith("!!") and not set(partes) & _REGENERABLES and not linea.endswith(".pyc"):
                 return True
+    if orden.anade:
+        raise SinSaber("carpeta")
     return False
 
 
@@ -1574,6 +1603,16 @@ def para_gh(repo):
     """El repo como hay que decírselo a `gh -R`, siempre con su servidor. Sin él, `gh` no mira el remoto: va a github.com,
     a `GH_HOST` o al único en el que tenga cuenta, donde puede haber otro repo que se llame igual."""
     return "/".join(servidor_y_repo(repo))
+
+
+def _con_su_repo(ruta, repo):
+    """La ruta de `gh api` con lo que pone `gh` en `{owner}` y `{repo}`: lo de `GH_REPO`, aquí `repo`. Sin él, salen de la
+    carpeta y se dejan. El servidor no lo toma de ahí."""
+    suyo = "$/$" if repo.endswith(_SIN_SABER) else repo_de(repo)
+    if not suyo:
+        return ruta
+    dueno, nombre = suyo.split("/")[-2:]
+    return re.sub(r"\{owner\}|:owner\b", dueno, re.sub(r"\{repo\}|:repo\b", nombre, ruta))
 
 
 class RemotoDesconocido(Exception):
@@ -1936,8 +1975,13 @@ def _sin_verificar(orden):
 def _toca_ganchos(orden):
     if any(re.match(r"GIT_CONFIG", a) for a in orden.asignaciones):
         return True
-    if orden.programa == "export":
-        return any(p.startswith("GIT_CONFIG") for p in orden.partes[1:])
+    if orden.programa in _EXPORTAN:
+        suyas = [p for p in orden.partes[1:] if p.startswith("GIT_CONFIG")]
+        letras = "".join(p for p in orden.partes[1:] if re.match(r"-\w", p))
+        if orden.programa == "export" or not suyas:
+            return bool(suyas)
+        # Con un valor cuenta aunque no la exporte: puede estarlo ya, o haber un `set -a`. `declare -p` solo la enseña.
+        return "p" not in letras and ("x" in letras or any("=" in una for una in suyas))
     if orden.programa != "git":
         return False
     if any(_CONFIG_DE_GANCHOS.match(re.sub(r"^(-c|--config-env=)", "", g)) for g in orden.globales):
@@ -1951,7 +1995,7 @@ def _toca_ganchos(orden):
         return True
     de_ganchos = [i for i, p in enumerate(resto) if _CONFIG_DE_GANCHOS.match(p)]
     # `git config hook.x.command`, sin nada detrás, solo lo enseña.
-    return bool(de_ganchos) and not (len(resto) == 1)
+    return bool(de_ganchos) and not (len(resto) == 1 and not orden.anade)
 
 
 class Guardian:
@@ -2100,7 +2144,7 @@ class Guardian:
             if orden.programa in ("cd", "pushd"):
                 aqui = donde[dentro] = os.path.join(aqui, os.path.expanduser(orden.partes[-1] if len(orden.partes) > 1 else "~"))
             for otra in orden.en_otra:  # y lo que ejecute ella, también va allí
-                aqui = donde[(*dentro, orden)] = os.path.join(aqui, os.path.expanduser(_ES_SUSTITUCION.sub("", otra)))
+                aqui = donde[(*dentro, orden)] = os.path.join(aqui, os.path.expanduser(_sin_marcas(otra)))
             # En la duda, valen todas: un `cd` puede no haber llegado a hacerse. Y, para los controles, también las que no
             # existen: `cd $X/.claude` dice bastante.
             posibles = _juntas(posibles, (aqui,) if _si_existe(aqui) else ())
@@ -2157,7 +2201,9 @@ class Guardian:
     def _mirar_gh(self, orden, posibles):
         exportadas = {nombre: valor for nombre, valor in orden.de_gh.items() if valor}
         escrita = [*orden.globales, *orden.partes[1:]], exportadas | dict(a.split("=", 1) for a in orden.asignaciones if "=" in a)
-        sabida = [s or p + _SIN_SABER for p, s in zip(escrita[0], orden.sabidas())], {n: v or _SIN_SABER for n, v in orden.de_gh.items()} | {
+        crudas = (_ES_SUSTITUCION.sub("", cruda.replace(_LLEGA, "$")) for cruda in orden.crudas[1:])
+        palabras = [s or c + _SIN_SABER for c, s in zip(crudas, orden.sabidas())] + (["$" + _SIN_SABER] if orden.anade else [])
+        sabida = palabras, {n: v or _SIN_SABER for n, v in orden.de_gh.items()} | {
             nombre: valor or _SIN_SABER for nombre, valor in (_asignada(a, orden.valores) for a in orden.asignadas) if nombre
         }
         motivo = None
@@ -2190,9 +2236,10 @@ class Guardian:
             repo = repo_de(dicho.removesuffix(_SIN_SABER), servidor) if dicho else None
             sin_saber = not repo and dicho.endswith(_SIN_SABER)
         else:
-            en_ruta = re.search(r"(?:^|https?://([^/:\s]+)\S*/|/)repos/([\w.-]+/[\w.-]+)", " ".join(palabras[1:]))
+            ruta = _con_su_repo(" ".join(palabras[1:]), puestas.get("GH_REPO") or "")
+            en_ruta = re.search(r"(?:^|https?://([^/:\s]+)\S*/|/)repos/([\w.-]+/[\w.-]+)", ruta)
             repo = _con_su_servidor(en_ruta[1] or servidor, en_ruta[2]) if en_ruta else None
-            sin_saber = bool(re.search(r"(?:^|/)repos/[^/\s]*(?:/[^/\s]*)?[$`]", " ".join(palabras[1:])))
+            sin_saber = bool(re.search(r"(?:^|/)repos/[^/\s]*(?:/[^/\s]*)?[$`]", ruta))
         if repo and "$" in repo:  # `https://$H/yo/demo/pull/7`
             repo, sin_saber = None, True
         if sin_saber or servidor.endswith(_SIN_SABER):
@@ -2250,7 +2297,7 @@ class Guardian:
         if metodo == "GET" or not metodo and not con_datos:
             return False
         principal = re.escape(principal) if principal else ".+"
-        return bool(re.search(rf"/pulls/\d+/merge$|/merges$|/git/refs/heads/{principal}$|/contents/|/merge-upstream$", " ".join(palabras[1:2]).split("?")[0]))
+        return bool(re.search(rf"/pulls/[^/]*/merge$|/merges$|/git/refs/heads/{principal}$|/contents/|/merge-upstream$", " ".join(palabras[1:2]).split("?")[0]))
 
     def _otra_via(self, puerta):
         return "deny", self._di("fusion", repo=puerta.repo, motivo=self._di("fusion_otra_via"))

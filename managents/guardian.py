@@ -2269,7 +2269,7 @@ class Guardian:
         if metodo == "GET" or not metodo and not con_datos:
             return False
         principal = re.escape(principal) if principal else ".+"
-        return bool(re.search(rf"/pulls/\d+/merge$|/merges$|/git/refs/heads/{principal}$|/contents/|/merge-upstream$", " ".join(palabras[1:2]).split("?")[0]))
+        return bool(re.search(rf"/pulls/[^/]*/merge$|/merges$|/git/refs/heads/{principal}$|/contents/|/merge-upstream$", " ".join(palabras[1:2]).split("?")[0]))
 
     def _otra_via(self, puerta):
         return "deny", self._di("fusion", repo=puerta.repo, motivo=self._di("fusion_otra_via"))

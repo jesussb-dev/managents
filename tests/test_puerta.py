@@ -216,6 +216,14 @@ class AlFusionar(ConSkills):
             with self.subTest(orden):
                 self.assertEqual(self.bash(orden, cwd=str(libre)), (None, ""))
 
+    def test_la_api_fusiona_tambien_si_no_se_sabe_que_pr(self):
+        for orden in ("gh api -X PUT repos/yo/demo/pulls/$N/merge", "for n in 7 8; do gh api -X PUT repos/yo/demo/pulls/$n/merge; done", 'gh api -X PUT "repos/yo/demo/pulls/$(cat pr)/merge"'):
+            with self.subTest(orden):
+                self.assertIn("se fusiona y se sube con una PR", self.bash(orden)[1])
+        for orden in ("gh api repos/yo/demo/pulls/$N/merge", "gh api -X PUT repos/yo/otro/pulls/$N/merge", "gh api -X PUT repos/yo/demo/pulls/$N/update-branch"):
+            with self.subTest(orden):
+                self.assertEqual(self.bash(orden), (None, ""))
+
     def test_la_de_un_enterprise_es_la_suya(self):
         """Con otra igual en github.com: cada orden, con la de su servidor."""
         self.contesta([])

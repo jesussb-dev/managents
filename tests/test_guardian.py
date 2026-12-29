@@ -902,12 +902,16 @@ class EnQueCarpeta(ConSkills):
 
     def test_la_carpeta_a_la_que_lleva_env(self):
         for linea, donde in (
-            ("env -C a git push", "a"), ("env --chdir a git push", "a"), ("env --chdir=a git -C sub push", "a/sub"), ("env -iC a PATH=$PATH git push", "a"), ("env -C b --chd a git push", "a"),
+            ("env -C a git push", "a"), ("env --chdir a git push", "a"), ("env --chdir=a git -C sub push", "a/sub"), ("env -iC a PATH=$PATH git push", "a"), ("env --chd a git push", "a"),
             ("env -C a env -C sub git push", "a/sub"), ("cd a; env -C sub git push", "a/sub"), ("S=a; env -C $S git push", "a"), ("env -C enlace/.. git push", "lejos"),
             ("env -C a bash -c 'git push'", "a"), ("env -C a bash -c 'cd sub; git push'", "a/sub"), ("env -C a true; git push", "."), ('env -C a echo "$(git push)"', "."), ("env -S '-C a git push'", "a"),
         ):
             with self.subTest(linea):
                 self.assertEqual((self.va(linea), self.cree(linea)), ({donde}, {donde}))
+        # Repetida, para el `env` de GNU vale la última; el de uutils (Ubuntu 26.04) la rechaza y no ejecuta nada.
+        linea = "env -C b --chdir a git push"
+        la_admite = subprocess.run(["env", "-C", "b", "--chdir", "a", "true"], cwd=self.repo, capture_output=True).returncode == 0
+        self.assertEqual((self.va(linea), self.cree(linea)), ({"a"} if la_admite else set(), {"a"}))
         for linea in (
             "env -C $S git push", "env --chdir=$S git push", 'env --chdir "$(echo a)" git push', "env -C nada git push", "echo 'git push' | env -C a bash", "env -C a bash <<'F'\ngit push\nF", "env -C a bash <<< 'git push'",
         ):

@@ -1440,7 +1440,9 @@ class Panel:
             except OSError as error:
                 raise Fallo(500, t("No se pudo abrir la terminal: {error}", error=error)) from error
         if sigue and agente["auto"]:
-            self.adjuntados.seguir(terminal["id"], lambda: herramienta.renovar_tope(agente["id"]))
+            self.adjuntados.seguir(
+                terminal["id"],
+                lambda: herramienta.renovar_tope(agente["id"], self.configuracion.tope_agente, self.configuracion.datos))
         if agente.get("sesion"):
             self._seguir_adjuntada(terminal["id"], proyecto, agente, herramienta)
         return {"terminal": terminal}

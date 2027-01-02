@@ -1,3 +1,4 @@
+import fnmatch
 import json
 import re
 import socket
@@ -16,6 +17,12 @@ def contenedor(servicio, estado="running", salud="", codigo=0):
     return json.dumps({"Service": servicio, "State": estado, "Health": salud, "ExitCode": codigo})
 
 
+def al_saltar(orden):
+    """(qué ejecuta, su entorno) la unidad de esa orden de `systemd-run`, para hacerlo de verdad."""
+    corte = orden.index("--")
+    return orden[corte + 1 :], dict(parte.removeprefix("--setenv=").split("=", 1) for parte in orden[:corte] if parte.startswith("--setenv="))
+
+
 class Maquina:
     """Hace de docker y de systemd: apunta cada orden y responde lo que se le haya dicho."""
 
@@ -23,6 +30,7 @@ class Maquina:
         self.ordenes = []
         self.respuestas = []
         self.abiertos = set()
+        self.temporizadores = {}  # los topes de tiempo en marcha: su unidad → cuándo vence
 
     def responder(self, principio, respuesta):
         self.respuestas.insert(0, (list(principio), respuesta))
@@ -36,7 +44,22 @@ class Maquina:
                 if isinstance(respuesta, Exception):
                     raise respuesta
                 return respuesta
-        return servicios.Resultado(0, "", "")
+        return servicios.Resultado(0, self.systemd(list(orden)), "")
+
+    def systemd(self, orden):
+        """Lo que contesta de los topes de tiempo, que apunta y quita como él. Arrancó hace cien segundos, a los siete de `time.monotonic`."""
+        if orden[0] == "systemd-run" and orden[4].startswith("--unit=managents-tope-"):
+            (vence,) = [int(parte.partition("=")[2]) for parte in orden if parte.startswith("--on-startup=")]
+            self.temporizadores[orden[4].removeprefix("--unit=") + ".timer"] = vence
+        elif orden[:3] == ["systemctl", "--user", "show"] and "--property=UserspaceTimestampMonotonic" in orden:
+            return "7000000\n"
+        elif orden[:3] == ["systemctl", "--user", "list-units"]:
+            return "".join(f"{uno} loaded active waiting ManAgents · tope\n" for uno in fnmatch.filter(self.temporizadores, orden[-1]))
+        elif orden[:3] == ["systemctl", "--user", "stop"]:
+            for patron in orden[3:]:
+                for uno in fnmatch.filter(self.temporizadores, patron):
+                    del self.temporizadores[uno]
+        return ""
 
     def puerto_abierto(self, puerto):
         return puerto in self.abiertos

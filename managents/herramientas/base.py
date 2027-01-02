@@ -26,7 +26,7 @@ llama a lo que está aquí, y `Capacidades` dice qué de todo esto ofrece de ver
                                           puede leer lo apuntado no se calla: sale con `ilegible` (qué fichero y por qué),
                                           sin inventar lo demás; el panel lo enseña y no decide como si no estuviera
     como_se_paro(conf, id)                (`informe.TOPE`, `SOLO`, `OTRO` o None, cuándo): por qué paró, si le consta
-    poner_tope(id, minutos, datos), renovar_tope(id)
+    poner_tope(id, minutos, datos), renovar_tope(id, minutos, datos)
                                           solo si el agente sigue por su cuenta al cerrar la terminal en la que se
                                           adjuntó: su tope empieza de nuevo (el primero, lo crea si no lo tenía)
     transcripcion_de_agente(conf, sesion) `managents.informe.Transcripcion` de lo que hizo, o None si ya no está;

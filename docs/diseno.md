@@ -434,8 +434,8 @@ ella. El botón de al lado la abre en la terminal externa.
   que cerrarla sí la acaba y se confirma como las demás.
 - **El tope es para quien trabaja sin nadie delante.** Al adjuntar uno de los que lanza ManAgents empieza de nuevo, y se le
   pone si ya no tenía: uno parado despierta sin ninguno. Con la pestaña abierta se renueva cada 30 segundos y, al cerrarla,
-  una última vez. Si no se puede poner, no se abre. Lo renueva `systemctl restart`, que no deja un hueco sin tope; si ManAgents
-  se cierra, el último sigue contando.
+  una última vez. Si no se puede poner, no se abre. Para renovarlo se pone otro temporizador y después se quita el de antes, sin
+  un hueco sin tope; si ManAgents se cierra, el último sigue contando.
 - **Parado mientras esperaba una respuesta**, al abrirlo Claude Code lo da por trabajando hasta que se le contesta. Si está
   quieto y su transcripción dice que el turno acabó, ManAgents lo enseña como «Espera una respuesta».
 - **«En vivo»** enseña lo que hay en su transcripción: contexto, modelo y skills. El agente no lleva los ganchos, así que no

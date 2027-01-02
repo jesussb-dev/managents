@@ -28,6 +28,11 @@ def unidad(identificador):
     return f"managents-tope-{identificador}"
 
 
+def temporizadores(identificador):
+    """El patrón con el que systemd los encuentra: al renovarlo se le pone otro, con algo más en el nombre."""
+    return f"{unidad(identificador)}*.timer"
+
+
 def _lista(claude):
     return json.loads(subprocess.run([claude, "agents", "--json", "--all"], capture_output=True, timeout=ESPERA, check=True).stdout)
 
@@ -57,7 +62,7 @@ def _en_su_worktree(uno, worktree):
 
 def _tiene_el_suyo(identificador):
     try:
-        return subprocess.run(["systemctl", "--user", "is-active", "--quiet", f"{unidad(identificador)}.timer"], timeout=ESPERA, check=False).returncode == 0
+        return subprocess.run(["systemctl", "--user", "is-active", "--quiet", temporizadores(identificador)], timeout=ESPERA, check=False).returncode == 0
     except Exception:
         return False
 

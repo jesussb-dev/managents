@@ -22,7 +22,7 @@ from urllib.parse import urlencode
 
 from managents import agentes, avisos, baja, boveda, config, editor, guardian, idioma, informe, puerta, reglas, servicios, servidor, sesiones, terminales, vivo
 from tests.test_reglas import REGLA
-from tests.test_servicios import Maquina, contenedor
+from tests.test_servicios import Maquina, al_saltar, contenedor
 
 TOKEN = "token-de-prueba"
 PY = sys.executable
@@ -2051,13 +2051,11 @@ class Agentes(ConServidor):
 
     # ---- Adjuntar ----
 
-    RENOVAR = ["systemctl", "--user", "restart", "managents-tope-cb35fa6e.timer"]
-
     def adjuntar(self, **mas):
         return self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "adjuntar", "id": self.CORTO, **mas})
 
     def renovaciones(self):
-        return len(self.maquina.lanzadas(self.RENOVAR))
+        return len(self.maquina.lanzadas(["systemd-run"]))
 
     def nombrar(self, nombre):
         return self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "nombrar", "id": self.CORTO, "nombre": nombre})
@@ -2182,10 +2180,9 @@ class Agentes(ConServidor):
         self.panel.adjuntados.paso()
         self.assertEqual(self.renovaciones(), 3)
         self.assertEqual(self.maquina.lanzadas(["claude", "stop"]), [])
-        self.assertEqual(self.maquina.lanzadas(["systemd-run"]), [])
+        self.assertEqual(len(self.maquina.temporizadores), 1)
 
     def test_sin_poder_poner_el_tope_no_se_abre_y_se_dice_por_que(self):
-        self.maquina.responder(["systemctl"], servicios.Resultado(5, "", "Unit not found.\n"))
         self.maquina.responder(["systemd-run"], servicios.Resultado(1, "", "sin bus\n"))
         for fuera in (False, True):
             estado, datos = self.adjuntar(fuera=fuera)
@@ -2209,11 +2206,11 @@ class Agentes(ConServidor):
 
     def test_tras_pararlo_cerrar_su_pestana_no_le_vuelve_a_poner_tope(self):
         terminal = self.adjuntar()[1]["terminal"]["id"]
+        self.assertEqual(len(self.maquina.temporizadores), 1)
         self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})
-        self.maquina.responder(["systemctl"], servicios.Resultado(5, "", "Unit not found.\n"))
         self.panel.adjuntados.paso()
         self.assertEqual(self.pedir("POST", "/api/terminal", {"id": terminal, "accion": "cerrar"})[0], 200)
-        self.assertEqual(self.maquina.lanzadas(["systemd-run"]), [])
+        self.assertEqual(self.maquina.temporizadores, {})
 
     def test_no_se_borra_con_su_pestana_abierta(self):
         self.hay(self.sesion(state="done", status="idle"))
@@ -2617,14 +2614,13 @@ class Agentes(ConServidor):
     # ---- Por qué paró: cuenta el último final ----
 
     def despierta_al_adjuntar(self):
-        self.maquina.responder(["systemctl", "--user", "restart"], servicios.Resultado(5, "", "Unit not found.\n"))
         self.assertEqual(self.adjuntar()[0], 200)
         self.hay(self.sesion(sessionId=OTRO_ID))
 
     def salta_el_tope(self, como_esta, codigo=0):
         """Ejecuta de verdad lo que ejecutaría el último temporizador, con un `claude` que da así la sesión y sale con ese código al pararla."""
         orden = self.maquina.lanzadas(["systemd-run"])[-1]["orden"]
-        orden = [parte.replace("$$", "$") for parte in orden[orden.index("--") + 1 :]]  # como lo deja systemd
+        orden, entorno = al_saltar(orden)
         with tempfile.TemporaryDirectory() as carpeta:
             claude, paradas = Path(carpeta) / "claude", Path(carpeta) / "paradas"
             (Path(carpeta) / "lista").write_text(json.dumps(como_esta) if isinstance(como_esta, list) else como_esta, encoding="utf-8")
@@ -2634,7 +2630,7 @@ class Agentes(ConServidor):
             systemctl = claude.with_name("systemctl")  # el provisional le pregunta si ya tiene el suyo: no
             systemctl.write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
             systemctl.chmod(0o755)
-            subprocess.run(orden, env={**os.environ, "PATH": f"{carpeta}:{os.environ['PATH']}"}, timeout=20, check=False)
+            subprocess.run(orden, env={**os.environ, **entorno, "PATH": f"{carpeta}:{os.environ['PATH']}"}, timeout=20, check=False)
             return paradas.read_text(encoding="utf-8").splitlines()
 
     def como_acabo(self):

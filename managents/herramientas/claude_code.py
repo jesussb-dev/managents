@@ -96,8 +96,8 @@ class ClaudeCode:
     def poner_tope(self, identificador, minutos, datos):
         self.encargado.poner_tope(identificador, minutos, datos)
 
-    def renovar_tope(self, identificador):
-        self.encargado.renovar_tope(identificador)
+    def renovar_tope(self, identificador, minutos, datos):
+        self.encargado.renovar_tope(identificador, minutos, datos)
 
     def opciones_de_modelo(self, configuracion):
         return agentes.opciones_de_modelo(configuracion)

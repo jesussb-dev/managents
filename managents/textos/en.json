@@ -273,6 +273,7 @@
   "managents: ya hay uno en marcha para la aplicación de escritorio.": "managents: there is already one running for the desktop app.",
   "probarlo con proyectos inventados, en una carpeta que se borra al salir": "try it with made-up projects, in a folder that is deleted on exit",
   "«{proyecto}» no tiene esa conversación.": "“{proyecto}” does not have that conversation.",
+  "systemd no ha dicho cuándo arrancó": "systemd did not say when it started",
   "no se pudo poner el tope de tiempo ({motivo})": "the time limit could not be set ({motivo})",
   "Su sesión está abierta en una pestaña: ciérrala antes de borrarlo.": "Its session is open in a tab: close it before deleting it.",
   "Esa conversación está abierta en el panel: ciérrala antes de borrarla.": "That conversation is open in the panel: close it before deleting it.",

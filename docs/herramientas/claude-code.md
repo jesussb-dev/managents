@@ -102,8 +102,11 @@ otro provisional, que la buscaría por su worktree y su nombre ([por qué](../di
   sesiones y filtra las del proyecto. Sin proceso (parada, o recién caída) vuelve a salir con la del repo.
 - **Proceso caído.** Si se cae el de un agente, Claude Code lo levanta solo a los diez segundos o así; mientras, sale como
   `working` o `blocked` y sin `pid`. Si cae también su servicio de fondo, sale como `failed` y no vuelve (visto en la 2.1.358).
-- **El tope y `daemon-reload`.** Un `systemctl --user daemon-reload` hace que el tope empiece a contar de nuevo: el agente se
-  para más tarde, no se queda sin tope.
+- **El tope y `daemon-reload`.** Un `systemctl --user daemon-reload` no lo cambia. Con `--on-active`, cada recarga empezaba la
+  cuenta de nuevo; con `--on-startup` se cuenta desde que arrancó el systemd de la persona, que es fijo. Lo que ejecuta al saltar
+  va sin ningún `$`, con lo que cambia en su entorno: al recargar, systemd dobla los `$$` y el agente no se paraba (en la 249, no).
+  Comprobado en las versiones 249, 262 y 263. Según su documentación, es un reloj que no cuenta el tiempo con el equipo
+  suspendido y que no se mueve al cambiar la hora o el huso.
 - **Sesiones dentro de sesiones.** Claude Code marca el entorno de lo que lanza. Una sesión que hereda esas
   marcas no guarda su transcripción, así que ManAgents las quita de su propio entorno al arrancar: ni las
   sesiones, ni la terminal externa, ni el editor, ni los agentes las reciben.

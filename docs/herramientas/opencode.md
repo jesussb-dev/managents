@@ -207,8 +207,10 @@ cada copia, en solo lectura, encima de su original (`_copias_para_ssh`):
 - No da acceso a nada nuevo: `ssh -F none`, que no lee esos ficheros, ya funcionaba. Llega a donde llegue la persona con las claves
   que `ssh` pueda usar sin preguntar; no subir ni fusionar sigue dependiendo de sus permisos y sus instrucciones.
 - Lo que `ssh` rechazaría también fuera (lo puede escribir cualquiera, o es de otro usuario) no se copia.
-- Si no hay `ssh`, no contesta o la ruta lleva una comilla doble (systemd 262 no arranca la unidad con ella), el agente se lanza
-  sin las copias.
+- Si no hay `ssh`, no contesta o la ruta lleva comillas, el agente se lanza sin las copias. Con ellas, systemd no arranca la
+  unidad: con la simple, la 255; con la doble, la 255 y la 262. Por si acaso, tampoco se montan con una barra invertida.
+- Comprobado, con OpenCode de mentira y un `sshd` local, en systemd 249, 252, 255 y 262 (OpenSSH 8.9, 9.2, 9.6 y 10.6): también con
+  espacios en la ruta, con un fichero incluido que incluye a otro y si falta una copia.
 - `~/.ssh` sigue en solo lectura: un servidor que no esté en `known_hosts` se rechaza, y con `ControlMaster` y su `ControlPath`
   ahí, `ssh` falla.
 
@@ -236,4 +238,4 @@ empezar que la carpeta personal no se puede escribir y, si se puede, no arranca.
 - Qué instrucciones mandan si hay `AGENTS.md` y `CLAUDE.md` a la vez.
 - Que ocultar la barra lateral una vez valga para las sesiones siguientes.
 - Versiones distintas de la 1.19.6.
-- Las copias para `ssh` con un systemd anterior al 262 y con un OpenSSH distinto del 10.6.
+- Las copias para `ssh` con un systemd anterior al 249.

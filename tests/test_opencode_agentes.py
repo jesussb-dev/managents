@@ -331,12 +331,12 @@ class Lanzar(Base):
                 self.lanzar()
                 self.assertEqual(self.montadas(), [])
 
-    def test_con_una_comilla_en_la_ruta_no_se_monta(self):
-        """systemd 262 no sabe leerla en esta propiedad, y no arrancaría la unidad."""
-        self.leidos_por_ssh(**{'con"comilla': (0, 0o644), "normal": (0, 0o644)})
+    def test_con_comillas_en_la_ruta_no_se_monta(self):
+        """systemd no sabe leerlas en esta propiedad (`"`, la 262; `'`, la 255), y no arrancaría la unidad."""
+        rutas = self.leidos_por_ssh(**{nombre: (0, 0o644) for nombre in ('con"doble', "con'simple", "con\\barra", "con espacio")})
         self.lanzar()
-        self.assertEqual(len(self.montadas()), 1)
-        self.assertIn("normal", self.montadas()[0])
+        (montada,) = self.montadas()
+        self.assertTrue(montada.endswith(f':"{rutas["con espacio"]}"'), montada)
 
     def test_ssh_funciona_dentro_de_la_unidad_de_verdad(self):
         """Con systemd y `ssh` de verdad, y solo si en este equipo falla sin las copias."""

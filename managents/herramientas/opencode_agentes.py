@@ -363,7 +363,7 @@ class AgentesDeOpenCode:
         copias = []
         for original in dict.fromkeys(Path(ruta).resolve() for ruta in leidos if Path(ruta) != SSH_PRINCIPAL):
             copia = suya / "ssh" / f"{len(copias)}.conf"
-            if '"' in f"{copia}{original}":  # con una comilla en la ruta, systemd (262) no arranca la unidad
+            if set(f"{copia}{original}") & set("\"'\\"):  # con comillas, systemd (255 y 262) no arranca la unidad
                 continue
             with contextlib.suppress(OSError):
                 datos = original.stat()

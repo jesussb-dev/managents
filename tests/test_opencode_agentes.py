@@ -1043,14 +1043,14 @@ class ElPanel(ConServidor):
 
     FALTA = "{} no está instalado, o no está en el PATH con el que se abrió ManAgents."
 
-    def dejado_por_claude(self, identificador="cb35fa6e", lanzado="2026-12-20T10:00:00+01:00", herramienta="claude-code", tope="inactive"):
-        """Un agente de Claude Code en la tarea `#auto`, de cuando estaba instalado."""
+    def dejado_por_claude(self, identificador="cb35fa6e", lanzado="2026-12-20T10:00:00+01:00", herramienta="claude-code", tope=None):
+        """Un agente de Claude Code en la tarea `#auto`, de cuando estaba instalado. `tope`: el temporizador que le quede."""
         self.worktree.mkdir(parents=True, exist_ok=True)
         informe.apuntar(self.configuracion.datos, identificador, {
             "proyecto": "Demo", "herramienta": herramienta, "tarea": "Tercera, para el agente", "lanzado": lanzado,
             "informe": str(self.notas / "Informes" / f"2026-12-20-1000-{self.WORKTREE}.md"),
         })
-        self.maquina.responder(["systemctl", "--user", "is-active", f"managents-tope-{identificador}.timer"], servicios.Resultado(3, f"{tope}\n", ""))
+        self.maquina.temporizadores = {tope: 500} if tope else {}
 
     def test_sin_claude_code_se_ven_los_de_opencode_y_solo_se_ofrece_opencode(self):
         self.de_opencode()
@@ -1143,16 +1143,17 @@ class ElPanel(ConServidor):
         self.assertEqual(salen(), [])
 
     def test_el_que_dejo_claude_code_con_tope_puede_estar_en_marcha_y_no_se_borra_el_proyecto(self):
-        self.dejado_por_claude(tope="active")
         self.maquina.faltan = {"claude"}
         baja = lambda: self.pedir("GET", "/api/baja?nombre=Demo")[1]
-        self.assertIn("Tiene un agente en marcha: «Tercera, para el agente». Páralo antes.", baja()["impedimentos"])
-        self.dejado_por_claude(tope="inactive")
+        for tope in ("managents-tope-cb35fa6e.timer", "managents-tope-cb35fa6e-0a1b2c3d.timer"):  # también el renovado
+            self.dejado_por_claude(tope=tope)
+            self.assertIn("Tiene un agente en marcha: «Tercera, para el agente». Páralo antes.", baja()["impedimentos"], tope)
+        self.dejado_por_claude(tope="managents-tope-aaaaaaaa.timer")  # el de otro
         datos = baja()
         self.assertEqual(datos["impedimentos"], [])
         self.assertTrue(any(self.FALTA.format("Claude Code") in aviso for aviso in datos["avisos"]), datos["avisos"])
         # Si systemd no lo dice, no se sabe.
-        self.maquina.responder(["systemctl", "--user", "is-active"], servicios.Resultado(1, "", "Failed to connect to bus"))
+        self.maquina.responder(["systemctl", "--user", "list-units"], servicios.Resultado(1, "", "Failed to connect to bus"))
         self.assertTrue(any("Failed to connect to bus" in uno for uno in baja()["impedimentos"]))
 
     def test_sin_opencode_sus_agentes_siguen_saliendo_y_se_paran_pero_no_se_adjuntan(self):
@@ -1290,14 +1291,15 @@ class ElPanel(ConServidor):
 
     def test_por_que_paro_lo_dice_systemd_y_no_lo_que_duro(self):
         """Uno que falla al filo del tope no lo paró el tope, ni nadie si falló mientras se le paraba."""
-        por_el_tope, solo, a_mano = "la paró el tope de 30 min", "se paró sin que nadie la parara", "la pararon desde el panel"
+        por_el_tope, a_mano = "la paró el tope de 30 min", "la pararon desde el panel"
+        por_un_fallo, solo = "se paró sola por un fallo", "se paró sin que nadie la parara"
         self.de_opencode()
         ms = int(DESDE * 1000)
         poner_partes(self.datos_opencode, [("m1", "assistant", ms, ms + 1000, {"type": "text", "text": "Voy."})])
         fin = self.carpeta / "0a1b2c3d" / "fin"
         for resultado, minutos, parado, dice, en_la_lista in (
-            ("exit-code exited 1\n", 29.5, None, solo, "fallo"),
-            ("exit-code exited 1\n", 10, "2026-12-21T17:30:00+01:00", solo, "fallo"),
+            ("exit-code exited 1\n", 29.5, None, por_un_fallo, "fallo"),
+            ("exit-code exited 1\n", 10, "2026-12-21T17:30:00+01:00", por_un_fallo, "fallo"),
             ("signal killed KILL\n", 10, "2026-12-21T17:30:00+01:00", a_mano, "panel"),
             ("timeout killed KILL\n", 30.1, None, por_el_tope, "tope"),
             ("timeout killed KILL\n", 30.1, "2026-12-21T17:21:00+01:00", por_el_tope, "tope"),

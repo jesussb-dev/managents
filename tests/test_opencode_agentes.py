@@ -1149,14 +1149,15 @@ class ElPanel(ConServidor):
 
     def test_por_que_paro_lo_dice_systemd_y_no_lo_que_duro(self):
         """Uno que falla al filo del tope no lo paró el tope, ni nadie si falló mientras se le paraba."""
-        por_el_tope, solo, a_mano = "la paró el tope de 30 min", "se paró sin que nadie la parara", "la pararon desde el panel"
+        por_el_tope, a_mano = "la paró el tope de 30 min", "la pararon desde el panel"
+        por_un_fallo, solo = "se paró sola por un fallo", "se paró sin que nadie la parara"
         self.de_opencode()
         ms = int(DESDE * 1000)
         poner_partes(self.datos_opencode, [("m1", "assistant", ms, ms + 1000, {"type": "text", "text": "Voy."})])
         fin = self.carpeta / "0a1b2c3d" / "fin"
         for resultado, minutos, parado, dice, en_la_lista in (
-            ("exit-code exited 1\n", 29.5, None, solo, "fallo"),
-            ("exit-code exited 1\n", 10, "2026-12-21T17:30:00+01:00", solo, "fallo"),
+            ("exit-code exited 1\n", 29.5, None, por_un_fallo, "fallo"),
+            ("exit-code exited 1\n", 10, "2026-12-21T17:30:00+01:00", por_un_fallo, "fallo"),
             ("signal killed KILL\n", 10, "2026-12-21T17:30:00+01:00", a_mano, "panel"),
             ("timeout killed KILL\n", 30.1, None, por_el_tope, "tope"),
             ("timeout killed KILL\n", 30.1, "2026-12-21T17:21:00+01:00", por_el_tope, "tope"),

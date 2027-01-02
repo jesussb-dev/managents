@@ -681,7 +681,9 @@ def como_acabo(estado, transcripcion, tope, a_mano, final=None):
         return t("Acabó su turno con una pregunta: Claude Code lo da por esperando una respuesta.")
     acabado = bool(transcripcion and transcripcion.turno_acabado)
     paro = quien_lo_paro(estado, transcripcion, tope, a_mano, final)
-    if paro == "panel":
+    if por_que_paro(paro, final) == "fallo":
+        quien = t("se paró sola por un fallo")
+    elif paro == "panel":
         quien = t("la pararon desde el panel")
     elif paro == "no consta":
         quien = t("se paró, y no consta si la pararon desde el panel o la paró el tope")

@@ -1553,7 +1553,10 @@ class Panel:
             transcripcion = None
         try:
             como = getattr(self._de_agentes(agente["herramienta"]), "como_se_paro", None)
-            a_mano, final = informe.de_la_parada(apunte, fallo, *(como(self.configuracion, agente["id"]) if como else (None, None)))
+            final, cuando = como(self.configuracion, agente["id"]) if como else (None, None)
+            if agente.get("fallido"):  # lo dice su herramienta, y ya estaba parado cuando saltara el tope o se pulsara «Parar»
+                final, cuando = informe.SOLO, None
+            a_mano, final = informe.de_la_parada(apunte, fallo, final, cuando)
             tope = apunte.get("tope") or self.configuracion.tope_agente
             return a_mano, final, informe.quien_lo_paro(estado, transcripcion, tope, a_mano, final)
         except Exception:

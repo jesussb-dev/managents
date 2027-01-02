@@ -21,8 +21,9 @@ llama a lo que está aquí, y `Capacidades` dice qué de todo esto ofrece de ver
                                           rutas `afirmaciones` (lo que se le pide escribir al acabar) e `informe`;
                                           justo antes de ponerlo en marcha llama a `apuntar` con todo eso menos el
                                           `id`, y si `apuntar` falla no lo lanza;
-                                          cada agente de `listar_agentes` puede decir `adjuntable` (si no, se adjunta)
-                                          y `quieto` (tiene proceso, pero no está haciendo nada). Uno del que no se
+                                          cada agente de `listar_agentes` puede decir `adjuntable` (si no, se adjunta),
+                                          `quieto` (tiene proceso, pero no está haciendo nada) y `fallido` (está parado
+                                          por un fallo suyo). Uno del que no se
                                           puede leer lo apuntado no se calla: sale con `ilegible` (qué fichero y por qué),
                                           sin inventar lo demás; el panel lo enseña y no decide como si no estuviera
     como_se_paro(conf, id)                (`informe.TOPE`, `SOLO`, `OTRO` o None, cuándo): por qué paró, si le consta

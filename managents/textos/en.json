@@ -54,6 +54,7 @@
   "Sin prueba: ese commit no está entre los de su rama.": "No proof: that commit is not among those on its branch.",
   "Sigue trabajando: este informe es de ahora y aún no se guarda.": "Still working: this report is a snapshot and is not saved yet.",
   "Acabó su turno con una pregunta: Claude Code lo da por esperando una respuesta.": "It ended its turn with a question: Claude Code considers it to be waiting for an answer.",
+  "se paró sola por un fallo": "it stopped by itself because of a failure",
   "la pararon desde el panel": "it was stopped from the panel",
   "Terminó su turno solo": "It finished its turn on its own",
   "No terminó su turno: {quien}.": "It did not finish its turn: {quien}.",

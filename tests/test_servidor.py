@@ -2731,6 +2731,36 @@ class Agentes(ConServidor):
         self.hay(self.parada())
         self.assertEqual(self.como_acabo(), self.POR_EL_TOPE)
 
+    def test_el_que_falla_consta_asi_aunque_despues_salte_el_tope_o_se_pulse_parar(self):
+        """Claude Code lo da por «failed», con proceso si fue la API la que rechazó su turno, y ni pararlo lo cambia."""
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.duro(30)
+        fallida = {**self.parada(), "state": "failed"}
+        en_pie = {**fallida, "pid": 20831, "status": "idle"}
+        for que, hacer in {
+            "sin más": lambda: None,
+            "salta el tope": lambda: self.salta_el_tope([en_pie]),
+            "se pulsa «Parar»": lambda: self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO}),
+        }.items():
+            for esta in (en_pie, fallida):
+                with self.subTest(que, vivo="pid" in esta):
+                    self.hay(esta)
+                    hacer()
+                    (agente,) = self.listar()
+                    self.assertEqual((agente["estado"], agente["paro"], agente["vivo"]), ("parado", "fallo", "pid" in esta))
+                    self.assertEqual(self.como_acabo(), "No terminó su turno: se paró sola por un fallo.")
+
+    def test_del_que_falla_se_avisa_y_se_deja_de_seguir(self):
+        self.lanzar()
+        escritorio = mock.Mock(disponible=True)
+        self.panel.avisos = avisos.Avisos(self.configuracion.datos, escritorio, hilo=False)
+        self.hay(self.sesion(state="failed", status="idle"))
+        for _ in range(2):
+            self.panel.vigia_de_agentes.paso()
+        escritorio.mostrar.assert_called_once()
+        self.assertIn("Demo · Agente parado sin acabar", escritorio.mostrar.call_args.args)
+        self.assertIsNone(self.panel.vigia_de_agentes.pausa())
+
     def test_el_que_para_el_provisional_tambien_consta_como_parado_por_el_tope(self):
         """ManAgents se cerró sin llegar a ponerle el suyo."""
         self.hay()

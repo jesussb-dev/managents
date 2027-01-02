@@ -90,6 +90,7 @@ otro provisional, que la buscaría por su worktree y su nombre ([por qué](../di
 | `blocked` | Acabó el turno con una pregunta | Espera una respuesta |
 | `done` | Acabó | Ha terminado |
 | `stopped` | La pararon | Parado sin acabar, o «Ha terminado» si su turno ya había acabado |
+| `failed` | Se paró por un fallo | Parado sin acabar, «Se paró sola por un fallo» |
 
 ## Comportamientos a tener en cuenta
 
@@ -102,7 +103,11 @@ otro provisional, que la buscaría por su worktree y su nombre ([por qué](../di
   sesiones y filtra las del proyecto. Sin proceso (parada, o recién caída) vuelve a salir con la del repo: su
   worktree queda en la transcripción (`worktree-state`).
 - **Proceso caído.** Si se cae el de un agente, Claude Code lo levanta solo a los diez segundos o así; mientras, sale como
-  `working` o `blocked` y sin `pid`. Si cae también su servicio de fondo, sale como `failed` y no vuelve (visto en la 2.1.358).
+  `working` o `blocked` y sin `pid`. Si cae también su servicio de fondo, sale como `failed`.
+- **`failed`.** Visto en la 2.1.358 en tres casos: cae a la vez que el servicio de fondo (como al apagar el equipo), cae tres veces
+  seguidas al poco de levantarse, o la API rechaza su turno; entonces sigue con proceso, sin hacer nada. No se recupera solo, ni al
+  volver el servicio ni la API: lo despierta adjuntarlo. `claude stop` lo para pero no cambia su estado, así que manda sobre quién
+  lo parara después.
 - **El tope y `daemon-reload`.** Un `systemctl --user daemon-reload` no lo cambia. Con `--on-active`, cada recarga empezaba la
   cuenta de nuevo; con `--on-startup` se cuenta desde que arrancó el systemd de la persona, que es fijo. Lo que ejecuta al saltar
   va sin ningún `$`, con lo que cambia en su entorno: al recargar, systemd dobla los `$$` y el agente no se paraba (en la 249, no).

@@ -367,8 +367,8 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   OpenCode lo apunta systemd, que además distingue un fallo suyo mientras se le paraba. Si no consta (es de antes, o el tope
   no pudo preguntar cómo estaba), se deduce de lo que duró. A uno despertado con `claude attach` desde fuera de ManAgents no se
   le nota. La lista de agentes lo lleva en `paro` (`informe.por_que_paro`), y la web y la aplicación ponen la frase: el tope, desde
-  el panel, un fallo suyo (solo lo distingue OpenCode) o que no consta. Son dos ficheros pequeños por agente parado en cada
-  consulta, y ninguna orden; si algo falla al mirarlo, no consta.
+  el panel, un fallo suyo (con Claude Code, su estado `failed`; con OpenCode, lo que apuntó systemd) o que no consta. Son dos
+  ficheros pequeños por agente parado en cada consulta, y ninguna orden; si algo falla al mirarlo, no consta.
 - **Se apunta antes de lanzarlo.** El identificador de una sesión de Claude Code solo se sabe después, así que primero se
   escribe `agentes/<proyecto>-<worktree>.lanzando.json`, con su tarea y sus ficheros; si no se puede, no se lanza. Con el
   agente en marcha pasa a su apunte. Si ManAgents se cierra entre medias o falla la escritura, lo completa la primera

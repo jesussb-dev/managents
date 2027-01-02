@@ -707,6 +707,7 @@ class Lista(Base):
                 "tarea": "Añadir prueba de la cola",
                 "auto": True,
                 "estado": "trabajando",
+                "fallido": False,
                 "vivo": True,
                 "desde": "2026-11-12T21:58:57.284Z",
                 "rama": "worktree-auto-anadir-prueba-de-la-cola-85f9c9",

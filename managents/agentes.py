@@ -33,8 +33,10 @@ ESPERA_DE_LANZAMIENTO = 30  # segundos; `claude --bg` vuelve en uno o dos
 VENTANA_DE_REGISTRO = 8 * sesiones.VENTANA  # las transcripciones llevan líneas muy largas
 # Lo que `claude agents` llama `state`. «stopped» es una sesión parada (a mano o por el tope); a
 # veces también una que ya había acabado su turno: el servidor lo distingue con la transcripción
-# (`Panel._agentes`, `informe.Transcripcion.turno_acabado`).
-ESTADOS = {"working": "trabajando", "blocked": "esperando", "done": "terminado", "stopped": "parado"}
+# (`Panel._agentes`, `informe.Transcripcion.turno_acabado`). «failed» es una que se paró por un fallo: la API rechazó su turno (sigue
+# con proceso, sin hacer nada), se cayó tres veces seguidas o se cayó a la vez que el servicio de fondo, como al apagar el equipo.
+# No se recupera sola, y pararla después no cambia su estado (visto en la 2.1.358).
+ESTADOS = {"working": "trabajando", "blocked": "esperando", "done": "terminado", "stopped": "parado", "failed": "parado"}
 # Entre qué modelos se elige al lanzar: el nombre corto que entiende `claude --model` (siempre
 # el último de cada familia), cómo se enseña y para qué sirve. Lista cerrada: del navegador
 # solo llega una de estas claves.
@@ -351,6 +353,7 @@ def _agente(dato, proyecto):
         "tarea": nombre[len(_prefijo(proyecto)) :] if auto else nombre,
         "auto": auto,
         "estado": ESTADOS.get(dato.get("state"), "desconocido"),
+        "fallido": dato.get("state") == "failed",
         # Sin proceso, la sesión está parada: `claude attach` la despierta. La recién lanzada
         # trabaja ya, aunque claude tarde un segundo en apuntar su proceso.
         "vivo": "pid" in dato or dato.get("state") == "working",

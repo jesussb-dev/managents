@@ -527,6 +527,24 @@ class Provisional(unittest.TestCase):
                     self.assertEqual(self.salta(self.suya()), 0)
                 self.assertEqual(self.paradas(), [f"stop {ID}"])
 
+    def test_si_se_le_ha_caido_el_proceso_espera_a_que_claude_lo_levante(self):
+        # Mientras tanto sale sin proceso y con la carpeta del repo, como cualquier otra tarea que empiece igual.
+        for estado in ("working", "blocked"):
+            with self.subTest(estado):
+                (self.raiz / "paradas").unlink(missing_ok=True)
+                caido = self.suya(cwd=str(self.raiz / "repo"), state=estado, pid=None)
+                levantado = json.dumps([self.suya(state=estado)])
+                with mock.patch.object(tope.time, "sleep", lambda _: (self.raiz / "lista").write_text(levantado, encoding="utf-8")):
+                    self.assertEqual(self.salta(caido), 0)
+                self.assertEqual(self.paradas(), [f"stop {ID}"])
+
+    def test_si_el_caido_era_otra_tarea_no_la_para(self):
+        caida = self.suya(cwd=str(self.raiz / "repo"), pid=None)
+        levantada = json.dumps([self.suya(cwd=str(self.worktree.with_name("auto-x2")))])
+        with mock.patch.object(tope.time, "sleep", lambda _: (self.raiz / "lista").write_text(levantada, encoding="utf-8")):
+            self.assertEqual(self.salta(caida), 0)
+        self.assertEqual(self.paradas(), [])
+
     def test_no_insiste_para_siempre(self):
         self.guion("claude", "exit 1")
         self.assertEqual(self.salta(self.suya()), 1)

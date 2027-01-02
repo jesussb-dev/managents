@@ -18,7 +18,7 @@ import sys
 import time
 
 ESPERA = 8  # segundos que se le dan a la lista: hasta que contesta, el agente sigue trabajando
-INTENTOS = 40  # sin identificador no se le puede parar a ciegas: si la lista no contesta, se insiste unos diez minutos
+INTENTOS = 40  # sin saber cuál es no se le puede parar a ciegas: si la lista no lo dice, se insiste unos diez minutos
 PAUSA = 15
 
 _ID = re.compile(r"[0-9a-f]{8}")
@@ -45,13 +45,14 @@ def en_pie(claude, identificador):
         return None
 
 
-def _es_el_lanzado(uno, worktree, nombre):
-    """Las dos cosas: en su worktree la persona puede haber abierto otra sesión, y el nombre lleva la tarea recortada."""
-    carpeta = os.path.realpath(str(uno.get("cwd") or "/"))
-    return (
-        uno.get("kind") == "background" and uno.get("name") == nombre and bool(_ID.fullmatch(str(uno.get("id"))))
-        and os.path.commonpath([carpeta, worktree]) == worktree
-    )
+def _puede_ser(uno, nombre):
+    """El nombre solo no basta: lleva la tarea recortada, y otra que empiece igual tiene el mismo."""
+    return uno.get("kind") == "background" and uno.get("name") == nombre and bool(_ID.fullmatch(str(uno.get("id"))))
+
+
+def _en_su_worktree(uno, worktree):
+    """Con el nombre, es él; sin el nombre, puede ser otra sesión que la persona ha abierto ahí."""
+    return os.path.commonpath([os.path.realpath(str(uno.get("cwd") or "/")), worktree]) == worktree
 
 
 def _tiene_el_suyo(identificador):
@@ -68,8 +69,13 @@ def provisional(claude, worktree, nombre, marcas):
         if intento:
             time.sleep(PAUSA)
         try:
-            suyos = [uno["id"] for uno in _lista(claude) if _es_el_lanzado(uno, worktree, nombre) and _sigue(uno)]
-            if not any([main(claude, suyo, os.path.join(marcas, f"{suyo}.tope")) for suyo in suyos if not _tiene_el_suyo(suyo)]):
+            sin_tope = [uno for uno in _lista(claude) if _puede_ser(uno, nombre) and _sigue(uno) and not _tiene_el_suyo(uno["id"])]
+            suyos = [uno["id"] for uno in sin_tope if _en_su_worktree(uno, worktree)]
+            sin_parar = any([main(claude, suyo, os.path.join(marcas, f"{suyo}.tope")) for suyo in suyos])
+            # Si se le cae el proceso, sale con la carpeta del repo hasta que Claude Code lo levanta él solo, a los diez segundos o
+            # así (visto en la 2.1.358): entonces se sabrá si es este. Darlo por ajeno lo dejaba sin tope.
+            caidos = any("pid" not in uno and uno["id"] not in suyos for uno in sin_tope)
+            if not sin_parar and not caidos:
                 return 0
         except Exception:  # la lista no contesta
             continue

@@ -396,8 +396,9 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   marcha. Por eso antes de lanzarlo se pone uno provisional, y si no se puede, no se lanza. Se quita cuando el agente tiene el suyo
   o consta que no lo hay. Se queda si ManAgents se cierra entre medias, si la orden de lanzar se corta o no dice qué sesión
   abrió, o si el agente no se deja parar. Al cumplirse, busca una sesión en segundo plano con ese worktree **y** ese nombre, y la
-  para si sigue en pie y no tiene ya el suyo; si `claude` no contesta, insiste unos diez minutos. Cada lanzamiento tiene el suyo,
-  así que dos ManAgents no se lo quitan. No se espera a que ManAgents vuelva a abrirse, porque puede no volver.
+  para si sigue en pie y no tiene ya el suyo; si `claude` no contesta, insiste unos diez minutos. Lo mismo si hay una con ese
+  nombre y el proceso caído: hasta que Claude Code lo levanta no se sabe cuál es. Cada lanzamiento tiene el suyo, así que dos
+  ManAgents no se lo quitan. No se espera a que ManAgents vuelva a abrirse, porque puede no volver.
 - **Controles.** Si el proyecto tiene activadas las [reglas](diseno-reglas.md), el agente de Claude Code las lleva
   con `--settings`; el de OpenCode solo encuentra los ganchos de git.
 - **Órdenes aisladas.** Las del agente de Claude Code solo pueden escribir en lo que necesita, y no llegan a sus controles ni al

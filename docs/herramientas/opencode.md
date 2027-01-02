@@ -26,7 +26,8 @@ Código: `managents/herramientas/opencode.py` (adaptador), `opencode_base.py` (l
 ManAgents busca OpenCode una sola vez, al arrancar. Si se instala o se configura después, hay que
 reiniciar `managents`.
 
-- **Ejecutable:** el que diga la configuración o, si no dice ninguno, `opencode` en el `PATH`.
+- **Ejecutable:** el que diga la configuración o, si no dice ninguno, `opencode` en el `PATH`. Si después se quita, deja de
+  ofrecerse para lanzar agentes, pero los que ya lanzó siguen saliendo ([qué pasa sin ella](../diseno.md#agente-autónomo)).
 - **Modelo:** el que diga la configuración o, si no, el `model` que resuelve la propia herramienta con
   `opencode debug config --pure`.
 

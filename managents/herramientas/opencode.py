@@ -26,6 +26,7 @@ FRENO = marca(
 
 class OpenCode:
     nombre = "opencode"
+    titulo = "OpenCode"
     capacidades = Capacidades(
         reanudar=True, nombrar=False, listar_sesiones=True, uso=True, en_vivo=True, agente=True,
         continuar_ultima=True, borrar=True,
@@ -93,8 +94,14 @@ class OpenCode:
 
     # ---------- El agente autónomo ----------
 
-    def listar_agentes(self, proyecto):
+    def listar_agentes(self, proyecto, reciente=False):
         return self.encargado.listar(proyecto)
+
+    def instalada(self):
+        return self.encargado.instalada()
+
+    def hay_alguno(self):
+        return self.encargado.hay_alguno()
 
     def lanzar_agente(self, proyecto, configuracion, tarea, modelo=None, **mas):
         if modelo is not None:

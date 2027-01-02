@@ -1,4 +1,4 @@
-"""Qué herramientas de agentes hay en este equipo, además de Claude Code, que siempre está.
+"""Qué herramientas de agentes hay en este equipo, además de Claude Code, que es la de siempre y se monta aunque falte.
 
 Se mira una vez, al arrancar ManAgents. Hoy solo OpenCode: Codex entrará cuando tenga adaptador
 para abrir sesiones, que se apunta en `servidor.ADAPTADORES`. Lo comprobado con OpenCode 1.19.6
@@ -9,6 +9,7 @@ import json
 import shutil
 import subprocess
 from dataclasses import dataclass
+from pathlib import Path
 
 from managents.idioma import marca, t
 
@@ -31,6 +32,12 @@ class Detectada:
     @property
     def disponible(self):
         return self.motivo is None
+
+
+def claude(buscar=shutil.which):
+    """El ejecutable de Claude Code: el del PATH o el que deja su instalador, que no está en el PATH de quien abre ManAgents
+    desde el escritorio. Si no aparece, su nombre: se encontrará si se instala después."""
+    return buscar("claude") or buscar("claude", path=str(Path.home() / ".local" / "bin")) or "claude"
 
 
 def detectar(configuracion, buscar=shutil.which, ejecutar=subprocess.run):

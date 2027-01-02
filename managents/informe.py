@@ -1269,6 +1269,15 @@ def borradores(datos, proyecto):
     return sorted(hallados, key=lambda hallado: hallado[2][1])
 
 
+def apuntados(datos, proyecto):
+    """(identificador, apunte) de cada agente que lanzó ManAgents para ese proyecto, también de los ya borrados. Los que no se
+    pueden leer no salen: de quién son lo dice su apunte."""
+    carpeta = Path(datos) / "agentes"
+    identificadores = [ruta.name.removesuffix(".json") for ruta in carpeta.glob("*.json") if _APUNTE.fullmatch(ruta.name)]
+    todos = ((uno, lo_apuntado(datos, uno)[0]) for uno in sorted(identificadores))
+    return [(uno, apunte) for uno, apunte in todos if apunte.get("proyecto") == proyecto]
+
+
 def rama_apuntada(apunte):
     """La rama en la que trabaja un agente, del nombre que se le dio a su informe al lanzarlo (`rutas`); None si no consta."""
     nombre = Path(str(apunte.get("informe") or "")).name

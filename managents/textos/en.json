@@ -982,5 +982,8 @@
   "Guardar": "Save",
   "Esto es lo último que se supo.": "This is the last that was known.",
   "De {herramienta} se ve lo último que se supo.": "What you see from {herramienta} is the last that was known.",
-  "No se pudo preguntar a {herramienta} por sus agentes: {motivo}": "Could not ask {herramienta} about its agents: {motivo}"
+  "No se pudo preguntar a {herramienta} por sus agentes: {motivo}": "Could not ask {herramienta} about its agents: {motivo}",
+  "{herramienta} no está instalado, o no está en el PATH con el que se abrió ManAgents.": "{herramienta} is not installed, or it is not in the PATH ManAgents was started with.",
+  "{falta} Para quitar este agente sin él, en la carpeta del proyecto: {orden}": "{falta} To remove this agent without it, in the project folder: {orden}",
+  "Agente «{tarea}»: {detalle}": "Agent “{tarea}”: {detalle}"
 }

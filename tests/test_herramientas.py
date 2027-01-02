@@ -118,7 +118,7 @@ class Falsa:
     def orden_de_sesion(self, proyecto, configuracion, resumen, hoy, reanudar=None, nueva=None, ajustes=None):
         return ["falsa", "sesion", proyecto.nombre, f"reanudar={reanudar}"]
 
-    def listar_agentes(self, proyecto):
+    def listar_agentes(self, proyecto, reciente=False):
         raise FalloDeHerramienta("la falsa no puede")
 
 

@@ -2,6 +2,7 @@ import base64
 import contextlib
 import http.client
 import io
+import itertools
 import json
 import os
 import queue
@@ -144,7 +145,10 @@ class ConServidor(unittest.TestCase):
             operador=servicios.Operador(
                 ejecutar=self.maquina.ejecutar, puerto_abierto=self.maquina.puerto_abierto, camino="/usr/bin"
             ),
-            encargado=agentes.Agentes(ejecutar=self.maquina.ejecutar, claude="claude", camino="/usr/bin"),
+            encargado=agentes.Agentes(
+                ejecutar=self.maquina.ejecutar, claude="claude", camino="/usr/bin", buscar=self.maquina.buscar,
+                reloj=itertools.count(step=agentes.LISTA_RECIENTE).__next__,  # cada consulta pregunta de verdad
+            ),
             abiertas=self.abiertas,
         )
         self.panel = panel
@@ -2154,6 +2158,40 @@ class Agentes(ConServidor):
         self.hay(self.sesion(state="done", status=None, pid=None))
         self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "borrar", "id": self.CORTO})[0], 200)
         self.assertFalse(fichero.exists())
+
+    def con_la_hora_parada(self):
+        """Lo que se pregunte desde aquí es todo de ahora mismo. Devuelve cuántas veces se ha preguntado a claude desde entonces."""
+        self.panel.herramienta.encargado.lista = agentes.ListaCompartida(self.panel.herramienta.encargado._preguntar, reloj=lambda: 0)
+        antes = len(self.maquina.lanzadas(["claude", "agents"]))
+        return lambda: len(self.maquina.lanzadas(["claude", "agents"])) - antes
+
+    def test_las_paginas_y_los_avisos_se_reparten_una_consulta_y_para_decidir_se_hace_otra(self):
+        veces = self.con_la_hora_parada()
+        self.panel.vigia_de_agentes.primera_vuelta()  # los dos proyectos
+        for ruta in ("agentes?nombre=Demo&parcial=1", "agentes?nombre=SinFicha", f"agente?nombre=Demo&id={self.CORTO}"):
+            self.assertEqual(self.pedir("GET", f"/api/{ruta}")[0], 200)
+        self.assertEqual(veces(), 1)
+        self.hay()  # lo borra la persona desde su terminal
+        self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})[0], 404)
+        self.assertEqual(veces(), 2)
+        for decide in (lambda: self.pedir("GET", "/api/baja?nombre=Demo"), lambda: self.pedir("GET", f"/api/informe?nombre=Demo&id={self.CORTO}")):
+            self.pedir("GET", "/api/agentes?nombre=Demo")
+            antes = veces()
+            decide()
+            self.assertEqual(veces(), antes + 1)
+
+    def test_tras_adjuntarse_a_uno_se_ve_como_queda(self):
+        estado = lambda: self.pedir("GET", "/api/agentes?nombre=Demo")[1]["agentes"][0]["vivo"]
+        for fuera in (False, True):
+            with self.subTest(fuera=fuera):
+                parado = self.sesion(state="blocked")
+                parado.pop("pid")
+                self.hay(parado)
+                self.con_la_hora_parada()
+                self.assertFalse(estado())
+                self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "adjuntar", "id": self.CORTO, "fuera": fuera})[0], 200)
+                self.hay(self.sesion())
+                self.assertTrue(estado())
 
     def test_adjuntar_fuera_la_abre_en_la_terminal_externa(self):
         self.assertEqual(self.adjuntar(fuera=True), (200, {"abierta": True}))

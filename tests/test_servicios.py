@@ -23,12 +23,19 @@ class Maquina:
         self.ordenes = []
         self.respuestas = []
         self.abiertos = set()
+        self.faltan = set()  # los programas que no están instalados
+
+    def buscar(self, programa, path=None):
+        """Como `shutil.which`."""
+        return None if Path(programa).name in self.faltan else f"/usr/bin/{Path(programa).name}"
 
     def responder(self, principio, respuesta):
         self.respuestas.insert(0, (list(principio), respuesta))
 
     def ejecutar(self, orden, directorio=None, espera=None, soltar=False):
         self.ordenes.append({"orden": list(orden), "directorio": directorio, "soltar": soltar})
+        if Path(orden[0]).name in self.faltan:
+            raise FileNotFoundError(2, "No such file or directory", orden[0])
         for principio, respuesta in self.respuestas:
             if list(orden[: len(principio)]) == principio:
                 if isinstance(respuesta, list):  # una respuesta por vez; la última se repite

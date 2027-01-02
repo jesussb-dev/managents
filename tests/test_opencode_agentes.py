@@ -101,7 +101,7 @@ class Base(unittest.TestCase):
             self.carpeta, opencode="opencode", datos=self.datos_opencode, ejecutar=self.maquina.ejecutar,
             entorno={"HOME": "/home/x", "XDG_DATA_HOME": "/home/x/.local/share", "OTRA": "no"}, camino="/usr/bin",
             ahora=lambda: datetime(2026, 12, 21, 17, 20), reloj=lambda: DESDE, dormir=self.esperas.append,
-            nuevo_id=lambda: self.ids.pop(0) if len(self.ids) > 1 else self.ids[0],
+            nuevo_id=lambda: self.ids.pop(0) if len(self.ids) > 1 else self.ids[0], buscar=self.maquina.buscar,
         )
 
     def lanzar(self):
@@ -953,7 +953,7 @@ class ElPanel(ConServidor):
         self.carpeta = self.configuracion.datos / "opencode-agentes"
         encargado = oa.AgentesDeOpenCode(
             self.carpeta, datos=self.datos_opencode, ejecutar=self.maquina.ejecutar, entorno={}, camino="/usr/bin",
-            reloj=lambda: DESDE, nuevo_id=lambda: "0a1b2c3d", dormir=lambda segundos: None,
+            reloj=lambda: DESDE, nuevo_id=lambda: "0a1b2c3d", dormir=lambda segundos: None, buscar=self.maquina.buscar,
         )
         self.panel.otras = {"opencode": OpenCode(MODELO, datos=self.datos_opencode, encargado=encargado)}
 
@@ -1038,6 +1038,147 @@ class ElPanel(ConServidor):
                 self.assertEqual(estado, 500, datos)
                 self.assertIn(motivo, datos["error"])
             self.assertEqual(self.maquina.lanzadas(["claude", "--bg"]) + self.maquina.lanzadas(["systemd-run"]), [])
+
+    # ---- Sin el programa de una ----
+
+    FALTA = "{} no está instalado, o no está en el PATH con el que se abrió ManAgents."
+
+    def dejado_por_claude(self, identificador="cb35fa6e", lanzado="2026-12-20T10:00:00+01:00", herramienta="claude-code", tope="inactive"):
+        """Un agente de Claude Code en la tarea `#auto`, de cuando estaba instalado."""
+        self.worktree.mkdir(parents=True, exist_ok=True)
+        informe.apuntar(self.configuracion.datos, identificador, {
+            "proyecto": "Demo", "herramienta": herramienta, "tarea": "Tercera, para el agente", "lanzado": lanzado,
+            "informe": str(self.notas / "Informes" / f"2026-12-20-1000-{self.WORKTREE}.md"),
+        })
+        self.maquina.responder(["systemctl", "--user", "is-active", f"managents-tope-{identificador}.timer"], servicios.Resultado(3, f"{tope}\n", ""))
+
+    def test_sin_claude_code_se_ven_los_de_opencode_y_solo_se_ofrece_opencode(self):
+        self.de_opencode()
+        self.maquina.faltan = {"claude"}
+        for mas in ("", "&parcial=1"):  # también a una aplicación de antes: la lista está entera
+            estado, datos = self.pedir("GET", f"/api/agentes?nombre=Demo{mas}")
+            self.assertEqual((estado, [a["id"] for a in datos["agentes"]], datos["fallos"]), (200, ["0a1b2c3d"], []), datos)
+        self.assertEqual([(m["herramienta"], m["defecto"]) for m in datos["modelos"]], [("opencode", True)])
+
+    def test_sin_claude_code_opencode_lanza_agentes(self):
+        self.maquina.faltan = {"claude"}
+        self.maquina.responder(["systemctl", "--user", "is-active"], servicios.Resultado(0, "active\n", ""))
+        estado, datos = self.lanzar(herramienta="opencode")
+        self.assertEqual((estado, datos["id"]), (200, "0a1b2c3d"), datos)
+        self.assertEqual([a["herramienta"] for a in datos["agentes"]], ["opencode"])
+
+    def test_con_la_que_no_esta_no_se_lanza_y_se_dice_por_que(self):
+        for falta, herramienta, nombre in (("claude", "claude-code", "Claude Code"), ("opencode", "opencode", "OpenCode")):
+            self.maquina.faltan = {falta}
+            self.assertEqual(self.lanzar(herramienta=herramienta), (409, {"error": self.FALTA.format(nombre)}))
+        self.assertEqual(self.maquina.lanzadas(["claude", "--bg"]) + self.maquina.lanzadas(["systemd-run"]), [])
+
+    def test_sin_ninguna_no_hay_error_ni_con_que_lanzar(self):
+        self.maquina.faltan, self.panel.otras = {"claude"}, {}
+        self.panel.no_disponibles = {"opencode": "Falta el modelo."}
+        estado, datos = self.pedir("GET", "/api/agentes?nombre=Demo&parcial=1")
+        self.assertEqual((estado, datos["agentes"], datos["fallos"], datos["modelos"]), (200, [], [], []))
+        self.assertEqual(self.lanzar(herramienta="claude-code"), (409, {"error": f"{self.FALTA.format('Claude Code')} Falta el modelo."}))
+        self.assertEqual(self.pedir("GET", "/api/baja?nombre=Demo")[1]["impedimentos"], [])
+
+    def test_si_se_instala_o_se_desinstala_con_managents_abierto_se_nota(self):
+        herramientas = lambda: list(dict.fromkeys(m["herramienta"] for m in self.pedir("GET", "/api/agentes?nombre=Demo")[1]["modelos"]))
+        for faltan, quedan in (({"claude"}, ["opencode"]), (set(), ["claude-code", "opencode"]), ({"opencode"}, ["claude-code"])):
+            self.maquina.faltan = faltan
+            self.assertEqual(herramientas(), quedan)
+
+    def test_la_que_esta_y_no_se_deja_ejecutar_sigue_siendo_un_fallo(self):
+        for error, esta in (
+            (PermissionError(13, "Permission denied"), None),  # sin permiso de ejecución, `shutil.which` tampoco lo da
+            (FileNotFoundError(2, "No such file or directory"), "/usr/bin/claude"),  # se instala justo entonces, o le falta su intérprete
+        ):
+            self.panel.herramienta.encargado.buscar = lambda programa: esta
+            self.maquina.responder(["claude", "agents"], error)
+            _, datos = self.pedir("GET", "/api/agentes?nombre=Demo&parcial=1")
+            self.assertEqual([fallo["herramienta"] for fallo in datos["fallos"]], ["claude-code"])
+            self.assertEqual(self.lanzar(herramienta="opencode")[0], 500)
+
+    def test_con_los_programas_de_un_path_de_verdad(self):
+        carpeta = self.configuracion.datos.parent / "bin"
+        carpeta.mkdir()
+        claude = carpeta / "claude"
+        with mock.patch.dict(os.environ, {"PATH": str(carpeta)}):
+            panel = servidor.Panel(self.configuracion)
+            self.addCleanup(panel.vigia.parar)
+            sale = lambda: {clave: panel.agentes("Demo")[clave] and True for clave in ("agentes", "fallos", "modelos")}
+            self.assertEqual(sale(), {"agentes": [], "fallos": [], "modelos": []})
+            claude.write_text("#!/bin/sh\necho '[]'\n", encoding="utf-8")
+            claude.chmod(0o755)
+            self.assertEqual(sale(), {"agentes": [], "fallos": [], "modelos": True})
+            claude.write_text("#!/bin/sh\necho rota >&2\nexit 1\n", encoding="utf-8")
+            with self.assertRaisesRegex(servidor.Fallo, "rota"):
+                sale()
+
+    def test_el_agente_que_dejo_claude_code_sale_y_ocupa_su_tarea(self):
+        self.dejado_por_claude()
+        self.maquina.faltan = {"claude"}
+        _, datos = self.pedir("GET", "/api/agentes?nombre=Demo&parcial=1")
+        (agente,) = datos["agentes"]
+        self.assertEqual(datos["fallos"], [])
+        for dicho in (self.FALTA.format("Claude Code"), f"git worktree remove .claude/worktrees/{self.WORKTREE}"):
+            self.assertIn(dicho, agente["nombre"])
+        self.assertEqual(
+            {clave: agente[clave] for clave in ("id", "herramienta", "tarea", "rama_de_su_tarea", "estado", "vivo", "adjuntable", "desde")},
+            {"id": self.CORTO, "herramienta": "claude-code", "tarea": "Tercera, para el agente", "rama_de_su_tarea": f"worktree-{self.WORKTREE}",
+             "estado": "desconocido", "vivo": False, "adjuntable": False, "desde": "2026-12-20T09:00:00.000Z"},
+        )
+        self.assertEqual(self.lanzar(herramienta="opencode")[0], 409)
+        # Quitado a mano su worktree, como dice, se acabó.
+        self.worktree.rmdir()
+        self.assertEqual(self.pedir("GET", "/api/agentes?nombre=Demo")[1]["agentes"], [])
+        self.assertEqual(self.lanzar(herramienta="opencode")[0], 200)
+
+    def test_de_un_worktree_solo_cuenta_el_ultimo_agente(self):
+        self.dejado_por_claude(identificador="bbbbbbbb", lanzado="2026-12-20T10:00:00+01:00")
+        self.dejado_por_claude(identificador="aaaaaaaa", lanzado="2026-12-20T09:30:00Z")
+        self.maquina.faltan = {"claude"}
+        salen = lambda: [a["id"] for a in self.pedir("GET", "/api/agentes?nombre=Demo")[1]["agentes"]]
+        self.assertEqual(salen(), ["aaaaaaaa"])
+        self.dejado_por_claude(identificador="cccccccc", lanzado="2026-12-21T09:30:00Z", herramienta="opencode")
+        self.assertEqual(salen(), [])
+
+    def test_el_que_dejo_claude_code_con_tope_puede_estar_en_marcha_y_no_se_borra_el_proyecto(self):
+        self.dejado_por_claude(tope="active")
+        self.maquina.faltan = {"claude"}
+        baja = lambda: self.pedir("GET", "/api/baja?nombre=Demo")[1]
+        self.assertIn("Tiene un agente en marcha: «Tercera, para el agente». Páralo antes.", baja()["impedimentos"])
+        self.dejado_por_claude(tope="inactive")
+        datos = baja()
+        self.assertEqual(datos["impedimentos"], [])
+        self.assertTrue(any(self.FALTA.format("Claude Code") in aviso for aviso in datos["avisos"]), datos["avisos"])
+        # Si systemd no lo dice, no se sabe.
+        self.maquina.responder(["systemctl", "--user", "is-active"], servicios.Resultado(1, "", "Failed to connect to bus"))
+        self.assertTrue(any("Failed to connect to bus" in uno for uno in baja()["impedimentos"]))
+
+    def test_sin_opencode_sus_agentes_siguen_saliendo_y_se_paran_pero_no_se_adjuntan(self):
+        self.panel.otras = {}  # como lo deja `detectar` al arrancar sin él
+        (self.panel.sin_usar[0].encargado.ejecutar, self.panel.sin_usar[0].encargado.buscar) = (self.maquina.ejecutar, self.maquina.buscar)
+        self.panel.sin_usar[0].encargado.datos = self.datos_opencode
+        self.assertEqual([h.nombre for h in self.panel._con_agentes()], ["claude-code"])
+        self.de_opencode(estado="active", fin=None)
+        self.maquina.faltan = {"opencode"}
+        _, datos = self.pedir("GET", "/api/agentes?nombre=Demo")
+        self.assertEqual([(a["id"], a["estado"]) for a in datos["agentes"] if a["herramienta"] == "opencode"], [("0a1b2c3d", "trabajando")])
+        self.assertEqual({m["herramienta"] for m in datos["modelos"]}, {"claude-code"})
+        self.assertIn("Tiene un agente en marcha: «Tercera, para el agente». Páralo antes.", self.pedir("GET", "/api/baja?nombre=Demo")[1]["impedimentos"])
+        self.assertEqual(self.lanzar(herramienta="opencode"), (409, {"error": self.FALTA.format("OpenCode")}))
+        activa, parada = servicios.Resultado(0, "active\n", ""), servicios.Resultado(3, "inactive\n", "")
+        self.maquina.responder(["systemctl", "--user", "is-active"], [activa, parada])
+        self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": "0a1b2c3d"})[0], 200)
+        estado, datos = self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "adjuntar", "id": "0a1b2c3d"})
+        self.assertEqual(estado, 500)
+        self.assertIn(self.FALTA.format("OpenCode"), datos["error"])
+
+    def test_el_vigia_no_se_queda_preguntando_por_la_que_no_esta(self):
+        self.maquina.faltan = {"claude"}
+        vigia = self.panel.vigia_de_agentes
+        vigia.primera_vuelta()
+        self.assertIsNone(vigia.pausa())
 
     def test_si_una_no_contesta_no_se_borra_el_proyecto(self):
         for _, _, motivo in self.cada_una_falla():

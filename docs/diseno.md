@@ -372,7 +372,9 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
 - **Se apunta antes de lanzarlo.** El identificador de una sesión de Claude Code solo se sabe después, así que primero se
   escribe `agentes/<proyecto>-<worktree>.lanzando.json`, con su tarea y sus ficheros; si no se puede, no se lanza. Con el
   agente en marcha pasa a su apunte. Si ManAgents se cierra entre medias o falla la escritura, lo completa la primera
-  consulta en la que sale un agente sin apunte en esa rama. Por sí solo no es un agente ni impide lanzar la tarea: el
+  consulta en la que sale un agente sin apunte en esa rama. Si ya está parado, su sesión sale con la carpeta del repo: la rama
+  la dice entonces su transcripción, y si no consta no se le atribuye a ninguno, porque dos tareas que empiezan igual comparten
+  el nombre de la sesión. Por sí solo no es un agente ni impide lanzar la tarea: el
   siguiente lanzamiento lo cambia. Si el lanzamiento falla se quita, salvo que haya quedado un agente en la lista o que la
   orden se cortara por tiempo, que puede salir después.
 - **Si la orden de parar falla o no contesta a tiempo**, manda cómo está el agente, que se mira durante 5 segundos. Si se

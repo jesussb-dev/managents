@@ -1097,6 +1097,7 @@ class Panel:
         se deducía, lleva la tarea recortada y se puede cambiar desde dentro (`/rename`)."""
         apunte, fallo = informe.lo_apuntado(self.configuracion.datos, agente["id"])
         if not fallo and "proyecto" not in apunte and agente["rama"]:
+            agente["rama"] = self._rama_de_su_worktree(proyecto, agente)
             apunte = self._recuperar_apunte(proyecto, agente) or apunte
         if apunte.get("tarea") and apunte.get("proyecto") == proyecto.nombre:
             rama = informe.rama_apuntada(apunte) or agente["rama"]
@@ -1111,6 +1112,15 @@ class Panel:
         suyo = informe.lo_apuntado(self.configuracion.datos, agente["id"])[0].get("proyecto")
         return suyo != proyecto.nombre and suyo in [otro.nombre for otro in config.descubrir(self.configuracion)]
 
+    def _rama_de_su_worktree(self, proyecto, agente):
+        """Sin proceso (parado, o recién caído), su sesión sale con la carpeta del repo, y del nombre solo se deduce la rama de antes
+        de las huellas, que dos tareas que empiezan igual comparten. La suya la dice su transcripción; sin ella, se queda la deducida."""
+        if agente["rama"] != agentes.rama_de_antes(agente["tarea"]):
+            return agente["rama"]
+        transcripcion = self._transcripcion(agente)
+        suyo = transcripcion.worktree if transcripcion else None
+        return agentes.rama_de(agente["nombre"], proyecto.nombre, suyo) if agentes.es_del_proyecto(suyo, proyecto.ruta) else agente["rama"]
+
     def _recuperar_apunte(self, proyecto, agente):
         """El de un agente que se lanzó sin que llegara a escribirse con su identificador (ManAgents se cerró entre medias, o
         falló la escritura): lo que se apuntó antes de lanzar en su rama. Vacío si no hay nada."""
@@ -1120,6 +1130,9 @@ class Panel:
             try:
                 informe.apuntar(datos, agente["id"], apunte)
                 informe.olvidar_lanzamiento(datos, proyecto.nombre, agente["rama"])
+                if self._transcripcion(agente):  # el borrador que se hiciera sin él no lleva su rama ni sus afirmaciones
+                    informe.borrador(datos, agente["id"]).unlink(missing_ok=True)
+                    self._informes.pop(agente["id"], None)
             except OSError:  # se vuelve a intentar en la siguiente consulta, y en esta ya se sabe
                 pass
         return apunte

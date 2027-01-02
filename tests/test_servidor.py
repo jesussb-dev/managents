@@ -2416,6 +2416,41 @@ class Agentes(ConServidor):
         self.listar()
         self.assertEqual((self.apunte()["tarea"], self.a_medias_de_lanzar()), ("Tercera, para el agente", []))
 
+    def parado_y_en_la_carpeta_del_repo(self, worktree=None):
+        """Como sale al pararse: sin proceso, su sesión vuelve a tener la carpeta del repo. Su worktree solo queda en su transcripción."""
+        worktree = worktree or self.repo / ".claude" / "worktrees" / self.RAMA.removeprefix("worktree-")
+        carpeta = self.configuracion.sesiones / "una"
+        carpeta.mkdir(parents=True, exist_ok=True)
+        suya = {"type": "worktree-state", "worktreeSession": {"worktreePath": str(worktree), "worktreeBranch": f"worktree-{worktree.name}"}}
+        (carpeta / f"{OTRO_ID}.jsonl").write_text(json.dumps(suya) + "\n", encoding="utf-8")
+        self.hay(self.parada(cwd=str(self.repo)))
+
+    def test_si_se_cae_recien_lanzado_y_lo_para_el_tope_se_recuperan_su_apunte_y_su_informe(self):
+        self.se_cae_recien_lanzado()
+        self.parado_y_en_la_carpeta_del_repo()
+        with mock.patch.object(self.panel, "_rama_de_su_worktree", side_effect=lambda proyecto, agente: agente["rama"]):
+            self.listar()  # el borrador que dejaba el ManAgents de antes, con otra rama
+        self.assertNotIn(self.RAMA, self.borrador().read_text(encoding="utf-8"))
+        (agente,) = self.listar()
+        self.assertEqual((agente["tarea"], agente["rama"], agente["rama_de_su_tarea"]), ("Tercera, para el agente", self.RAMA, self.RAMA))
+        self.assertEqual((self.apunte()["tarea"], self.a_medias_de_lanzar()), ("Tercera, para el agente", []))
+        self.assertIn(f"rama: {self.RAMA}\n", self.borrador().read_text(encoding="utf-8"))
+
+    def test_al_parado_del_que_no_consta_que_sea_su_worktree_no_se_le_da_lo_de_otro(self):
+        """El nombre de la sesión puede ser el de dos tareas que empiezan igual: no basta."""
+        self.se_cae_recien_lanzado()
+        suyo = Path(".claude") / "worktrees" / self.RAMA.removeprefix("worktree-")
+        for que, preparar in {
+            "sin transcripción": lambda: self.hay(self.parada(cwd=str(self.repo))),
+            "el de otra tarea": lambda: self.parado_y_en_la_carpeta_del_repo(self.repo / suyo.with_name("auto-tercera-para-el-agente-000000")),
+            "el de otro repo": lambda: self.parado_y_en_la_carpeta_del_repo(self.repo.with_name("Otro") / suyo),
+        }.items():
+            with self.subTest(que):
+                preparar()
+                self.assertEqual(len(self.listar()), 1)
+                self.assertFalse(self.ruta_del_apunte().exists())
+                self.assertEqual(len(self.a_medias_de_lanzar()), 1)
+
     def test_lo_que_quedo_a_medias_no_se_le_da_a_otro_agente(self):
         self.se_cae_recien_lanzado()
         self.hay(self.sesion(name="auto · Demo · Otra tarea", cwd=str(self.repo / ".claude" / "worktrees" / "auto-otra-tarea-123456")))

@@ -175,6 +175,30 @@ A cambio, dentro no funcionan `docker`, `gh` ni las bases de datos de este equip
 dispositivos rutas como `.bashrc` o `.mcp.json`, que git no sabe añadir. Las instrucciones del agente se lo cuentan. Las sesiones con
 la persona delante no se aíslan: ahí harían falta `docker` y `gh`.
 
+**Una tarea normal, dentro.** Comprobado (2027-01-02, 2.1.358) con los ajustes de `Agentes.lanzar`, el `claude` real y una API de mentira que
+le dicta las órdenes. Fuera funcionan todas.
+
+| Qué | Dentro |
+|---|---|
+| `npm ci`, `mvn test`, `./mvnw test`, `git commit`, escribir en `target/` y `node_modules/` | Bien |
+| Bajar dependencias con npm, curl o `git` por HTTPS | Bien |
+| Bajar dependencias con Maven | Bien, con los ajustes que le pone ManAgents (abajo) |
+| Playwright con su Chromium por defecto, `webServer` y descarga de navegadores | Bien |
+| El Chromium entero (`channel`) | Aborta: no puede crear sockets de Unix |
+| Chromium con su propio aislamiento (`chromiumSandbox: true`; por defecto, no) | Aborta: no puede crear otro espacio de usuarios |
+| Un servidor en una orden y su cliente en otra | No se ven: cada orden tiene su red y sus procesos acaban con ella |
+| `git fetch` por SSH | Sin «Bad owner or permissions», pero con las claves de `~/.ssh` no entra (abajo) |
+
+- **Maven.** Solo se sale por el proxy de Claude Code, que pide usuario y clave en `HTTPS_PROXY`. npm, curl y git lo miran; Maven no, y
+  fallaba al resolver el nombre. `con_maven` le pasa en `MAVEN_ARGS` unos ajustes globales (`managents/maven-aislado.xml`) que llevan a ese
+  mismo proxy, así que no llega a nada nuevo. Van en `CLAUDE_ENV_FILE`, que solo leen las órdenes del agente: los ganchos de la persona
+  corren fuera, donde ese proxy no existe. Baja de una en una, porque con varias a la vez la 3.9.9 recibe un 407 en algunas. Los ajustes de
+  `~/.m2/settings.xml` siguen valiendo; los de la instalación de Maven, no. `MAVEN_ARGS` es de Maven 3.9 en adelante.
+- **Sockets de Unix.** Con `allowAllUnixSockets` arranca el Chromium entero (comprobado), pero se llega también al de docker y al de
+  systemd, que ejecutan fuera lo que se les pida. Por eso sigue apagado.
+- **SSH.** Claude Code tapa `/etc/ssh/ssh_config.d`, y por eso no sale el error que sí da `bwrap --unshare-user` a mano. De `~/.ssh` deja ver
+  `known_hosts` y las claves públicas, no las privadas ni `config`. Con una clave de fuera de `~/.ssh`, `git fetch` funciona.
+
 Ensayado (2026-12-28, 2.1.358, con agentes reales): con escribir, borrar o mover los controles desde un guion, y con
 Edit y Write sin guardián, no cambia ninguno; sin aislar, el mismo guion los cambia todos. Sigue igual tras pararlo y adjuntarlo.
 

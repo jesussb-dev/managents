@@ -473,7 +473,7 @@ class Agentes:
         ajustes = fichero.with_suffix(".json")  # uno por agente: dice dónde deja su nombre
         # `--settings` manda sobre los ajustes del proyecto y los de la persona: desde ahí no se apagan sus controles.
         suyos = {"hooks": controles, "disableAllHooks": False} if controles else {"hooks": {}}
-        suyos |= aislamiento.ajustes(proyecto, configuracion, afirmaciones.parent)
+        suyos = aislamiento.con_maven(suyos | aislamiento.ajustes(proyecto, configuracion, afirmaciones.parent))
         suyos = vivo.con_nombre(suyos, vivo.fichero_de_nombre(afirmaciones))
         ajustes.write_text(json.dumps(suyos, ensure_ascii=False), encoding="utf-8")
         orden = orden_de_lanzamiento(

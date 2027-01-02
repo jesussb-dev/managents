@@ -7,6 +7,7 @@ ruta, que decide Claude Code y no el modelo. Qué cubre y qué no: `docs/diseno-
 """
 
 import os
+import shlex
 from pathlib import Path
 
 from managents import config, encuentro, guardian, reglas, servicios
@@ -20,6 +21,9 @@ PROGRAMAS = {"bwrap": "bubblewrap", "socat": "socat"}  # los que usa Claude Code
 # Este equipo, visto desde dentro: por el proxy del aislamiento se llegaría al panel, que puede abrir una sesión sin aislar.
 # Los servidores que arranca el propio agente no pasan por él.
 ESTE_EQUIPO = ("localhost", "*.localhost", "127.0.0.1", "0.0.0.0", "::1")
+MAVEN = Path(__file__).with_name("maven-aislado.xml")
+# Maven 3.9 no se identifica ante el proxy en todas las bajadas si hace varias a la vez, y falla con un 407 (3.9.9, siempre; la 3.10, no).
+DE_UNA_EN_UNA = "-Daether.connector.basic.threads=1"
 PRUEBAS = (
     ["bwrap", "--unshare-user", "--unshare-pid", "--unshare-net", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true"],
     ["socat", "-V"],
@@ -111,3 +115,24 @@ def ajustes(proyecto, configuracion, propias, entorno=None):
             ]
         },
     }
+
+
+def con_maven(ajustes, fichero=MAVEN):
+    """Los mismos ajustes, y con qué puede Maven bajar dependencias: dentro solo se sale por el proxy del aislamiento, y Maven no
+    mira `HTTPS_PROXY`. No abre nada: es el proxy que ya usan npm, curl y git, con los mismos sitios vetados.
+
+    Lo añade Claude Code al principio de cada orden del agente (`CLAUDE_ENV_FILE`) y no va en `env`, que llegaría también a los
+    ganchos de la persona: corren fuera, donde ese proxy no existe. Sin él, o en otro puerto que el de `fichero`, no cambia nada."""
+    if any(letra.isspace() for letra in str(fichero)):  # `mvn` parte MAVEN_ARGS por los espacios: con uno, no arrancaría
+        return ajustes
+    suya = shlex.quote(str(fichero))
+    # Si ya lleva unos ajustes globales no se toca: son los de la persona, o estos mismos al reanudar la sesión, que repite la línea.
+    linea = (
+        f'if [ "${{CLOUDSDK_PROXY_PORT:-}}" = 3128 ] && [ -r {suya} ]; then '
+        'case " ${MAVEN_ARGS:-}" in *" -gs "*|*" --global-settings"*) ;; '
+        f'*) export MAVEN_ARGS="-gs "{suya}" {DE_UNA_EN_UNA}${{MAVEN_ARGS:+ $MAVEN_ARGS}}" ;; esac; fi'
+    )
+    orden = f"printf '%s\\n' {shlex.quote(linea)} >> \"$CLAUDE_ENV_FILE\""
+    ganchos = dict(ajustes["hooks"])
+    ganchos["SessionStart"] = [*ganchos.get("SessionStart", ()), {"hooks": [{"type": "command", "command": orden}]}]
+    return {**ajustes, "hooks": ganchos}

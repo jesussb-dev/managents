@@ -786,7 +786,12 @@ class Lanzar(Base):
             ganchos = json.loads(self.ajustes().read_text(encoding="utf-8"))["hooks"]
         self.assertEqual(ganchos["PreToolUse"], controles["PreToolUse"])
         self.assertEqual(ganchos["SessionStart"][:1], controles["SessionStart"])
-        self.assertEqual([len(ganchos[suceso]) for suceso in ("SessionStart", "UserPromptSubmit")], [2, 1])
+        self.assertEqual([len(ganchos[suceso]) for suceso in ("SessionStart", "UserPromptSubmit")], [3, 1])
+
+    def test_maven_puede_bajar_dependencias_sin_que_se_enteren_los_ganchos_de_la_persona(self):
+        ajustes = json.loads(self.ajustes().read_text(encoding="utf-8"))
+        self.assertTrue([grupo for grupo in ajustes["hooks"]["SessionStart"] if "maven-aislado.xml" in grupo["hooks"][0]["command"]])
+        self.assertNotIn("MAVEN_ARGS", ajustes["env"])
 
     def test_sus_ordenes_van_aisladas_tenga_reglas_el_proyecto_o_no(self):
         for controles in (None, reglas.ganchos(self.configuracion, "agente")):

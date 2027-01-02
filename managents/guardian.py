@@ -52,6 +52,7 @@ MENSAJES = {
         "fusion_proteccion": "la protección de «{principal}» y las reglas del repo (rulesets) las cambia la persona, desde su terminal o en la web de GitHub, no el agente.",
         "fusion_nombre": "el nombre de «{principal}» lo cambia la persona, desde su terminal o en la web de GitHub, no el agente.",
         "fusion_repo": "el nombre del repo, su visibilidad, si está archivado y cuál es su rama principal lo cambia la persona, desde su terminal o en la web de GitHub, no el agente.",
+        "fusion_dueno": "borrar el repo o pasarlo a otro dueño lo hace la persona, desde su terminal o en la web de GitHub, no el agente.",
         "fusion_organizacion": "las reglas de una organización (rulesets) valen también para sus repos, y las cambia la persona, desde su terminal o en la web de GitHub, no el agente.",
         "proteccion": "En {repo} están puestas las reglas de ManAgents: {motivo}",
         "proteccion_sin_principal": "la protección de sus ramas, su nombre y las reglas del repo (rulesets) los cambia la persona, desde su terminal o en la web de GitHub, no el agente. No consta cuál es la rama principal, y por eso cuentan todas: lo apunta la persona con «managents reglas activar».",
@@ -89,6 +90,7 @@ MENSAJES = {
         "fusion_proteccion": "the protection of “{principal}” and the repo's rulesets are changed by the person, from their terminal or on GitHub's website, not by the agent.",
         "fusion_nombre": "the name of “{principal}” is changed by the person, from their terminal or on GitHub's website, not by the agent.",
         "fusion_repo": "the repo's name, its visibility, whether it is archived and which branch is the main one are changed by the person, from their terminal or on GitHub's website, not by the agent.",
+        "fusion_dueno": "deleting the repo or transferring it to another owner is done by the person, from their terminal or on GitHub's website, not by the agent.",
         "fusion_organizacion": "an organization's rulesets also apply to its repos, and they are changed by the person, from their terminal or on GitHub's website, not by the agent.",
         "proteccion": "The ManAgents rules are on in {repo}: {motivo}",
         "proteccion_sin_principal": "the protection of its branches, their names and the repo's rulesets are changed by the person, from their terminal or on GitHub's website, not by the agent. Its main branch is not on record, so all of them count: the person records it with “managents reglas activar”.",
@@ -1586,13 +1588,17 @@ _CON_VALOR = {
     "-A", "--author-email", "-b", "--body", "-F", "--body-file", "-t", "--subject", "--match-head-commit", "-R", "--repo",
     "-X", "--method", "-f", "--raw-field", "--field", "-H", "--header", "--input", "-q", "--jq", "--template", "--cache", "--hostname", "-p", "--preview",
 }
-# Las de `gh repo edit`, `rename` y `archive`, donde `-h` y `--template` no son lo mismo.
+# Las de `gh repo edit`, `rename`, `archive` y `delete`, donde `-h` y `--template` no son lo mismo.
 _CON_VALOR_DE_REPO = {
     "-R", "--repo", "-d", "--description", "-h", "--homepage", "--add-topic", "--remove-topic", "--default-branch", "--visibility", "--squash-merge-commit-message",
 }
 _DE_CAMPO = {"-f", "-F", "--field", "--raw-field"}
 # Los campos de `PATCH repos/dueño/repo` que solo cambia la persona. Con otro nombre, el guardián ya no reconocería el repo.
 _DEL_REPO = {"default_branch", "private", "visibility", "archived", "name"}
+# Lo que cuelga directamente del repo y se quita con DELETE, según la descripción de la API REST de GitHub.
+_SE_QUITAN = {
+    "automated-security-fixes", "immutable-releases", "import", "interaction-limits", "pages", "private-vulnerability-reporting", "subscription", "vulnerability-alerts",
+}
 _SIN_SABER = "\0"  # detrás de una palabra de `gh` de la que no se sabe lo que vale
 # El primer grupo es la protección; el segundo, el repo mismo. `updateRepository` no cambia ni la visibilidad ni la rama principal: solo el nombre.
 _MUTACIONES = re.compile(r"mergePullRequest|mergeBranch|enablePullRequestAutoMerge|createCommitOnBranch|updateRefs?\b|(?:create|update|delete)(BranchProtectionRule|RepositoryRuleset)\b|((?:un)?archiveRepository|updateRepository)\b")
@@ -1604,11 +1610,11 @@ _DE_LA_PROTECCION = (
     ("PATCH DELETE", "/required_status_checks"), ("POST PUT DELETE", "/required_status_checks/contexts"), ("DELETE", "/restrictions"),
     *(("POST PUT DELETE", f"/restrictions/{quienes}") for quienes in ("apps", "teams", "users")),
 )
-# Lo que por la API fusiona, mueve la rama principal, le cambia el nombre o cambia lo que la protege: con qué métodos, y un ejemplo de su
-# ruta dentro del repo.
+# Lo que por la API fusiona, mueve la rama principal, le cambia el nombre, cambia lo que la protege o pasa el repo a otro dueño: con qué
+# métodos, y un ejemplo de su ruta dentro del repo.
 _VIAS = (
     ("PUT", "pulls/7/merge"), ("POST", "merges"), ("POST", "merge-upstream"), ("PUT DELETE", "contents/x"), ("PATCH DELETE", "git/refs/heads/{principal}"),
-    ("POST", "branches/{principal}/rename"), ("POST", "rulesets"), ("PUT DELETE", "rulesets/{numero}"), *((metodos, f"branches/{{principal}}/protection{resto}") for metodos, resto in _DE_LA_PROTECCION),
+    ("POST", "transfer"), ("POST", "branches/{principal}/rename"), ("POST", "rulesets"), ("PUT DELETE", "rulesets/{numero}"), *((metodos, f"branches/{{principal}}/protection{resto}") for metodos, resto in _DE_LA_PROTECCION),
 )
 _DE_GITHUB = re.compile(r"(?i)^mcp__.*github.*__(merge_pull_request|enable_pr_auto_merge|push_files|create_or_update_file|delete_file)$")
 
@@ -1667,12 +1673,13 @@ def _con_su_repo(ruta, repo):
 
 def _con_huecos(palabras):
     """La ruta de `gh api` desde `repos/`, si lo lleva, y con `_SIN_SABER` en cada trozo que no se sabe. También en `{branch}`,
-    donde `gh` pone la rama en la que se esté. `gh` admite una sola palabra: si hay más, es una partida en un `$(…)` sin comillas."""
+    donde `gh` pone la rama en la que se esté, y en `repositories/12`, que no dice qué repo es. `gh` admite una sola palabra: si hay más, es una partida en un `$(…)` sin comillas."""
     ruta = " ".join(palabra.removesuffix(_SIN_SABER) for palabra in palabras)
     if any(palabra.endswith(_SIN_SABER) for palabra in palabras):
         ruta = _HUECO.sub(_SIN_SABER, ruta)
     ruta = re.sub(r"\{branch\}|:branch\b", _SIN_SABER, ruta).split("?")[0]
-    return re.sub(r"^(?:.*?/)??(?=repos/)|^https?://[^/]*/(?:api/v3/)?|^/", "", ruta, count=1)
+    ruta = re.sub(r"^(?:.*?/)??(?=repos/)|^https?://[^/]*/(?:api/v3/)?|^/", "", ruta, count=1)
+    return re.sub(r"^repositories/[^/ ]+", f"repos/{_SIN_SABER}/{_SIN_SABER}", ruta)
 
 
 def _encaja(trozos, texto):
@@ -1698,7 +1705,7 @@ def _puede_ser_una_via(ruta, metodo, principal):
             # `repos/$R/…` suele llevar el dueño y el nombre en la misma variable: el tramo que sigue ya no es del repo.
             juntos = _SIN_SABER in tramos[1] and _SIN_SABER not in tramos[2]
             ruta = "/".join(["repos/yo/x", *tramos[2 if juntos else 3 :]])
-        elif metodo in ("PATCH", "DELETE"):  # cambia el repo mismo, que lo mira `_cambia_el_repo`, o lo borra
+        elif metodo in ("PATCH", "DELETE"):  # cambia o borra el repo mismo: `_cambia_el_repo`, `_quita_el_repo`
             return False
         else:
             ruta = f"repos/{_SIN_SABER}"
@@ -1710,12 +1717,29 @@ def _puede_ser_una_via(ruta, metodo, principal):
     return any((metodo in suyos or "$" in metodo) and _encaja(trozos, f"repos/yo/x/{ejemplo}") for suyos, ejemplo in ejemplos)
 
 
+def _en_tramos(ruta):
+    """(los tramos de una ruta de `_con_huecos`, si cada uno lleva algo que no se sabe), también de la orden tal como está escrita."""
+    tramos = ruta.split("/")
+    return tramos, [bool(re.search(rf"[$`{_SIN_SABER}]", tramo)) for tramo in tramos]
+
+
+def _quita_el_repo(ruta, metodo):
+    """Si `gh api` borra un repo o lo pasa a otro dueño, o puede hacerlo."""
+    tramos, huecos = _en_tramos(ruta.split(" ")[0])
+    cuantos = len(tramos)
+    if tramos[-1] == "transfer":  # `repos/yo/demo`, `repos/$R`, `$BASE` o `$BASE/demo` delante
+        if tramos[0] == "repos" and (cuantos == 4 or cuantos == 3 and huecos[1]) or huecos[0] and cuantos in (2, 3):
+            return True
+    if metodo != "DELETE" and "$" not in metodo or tramos[0] != "repos" or cuantos not in (2, 3):
+        return False
+    return tramos[-1] not in _SE_QUITAN if huecos[1] else cuantos == 3  # `repos/$R` lleva el dueño y el nombre en la misma variable
+
+
 def _cambia_el_repo(ruta, opciones):
     """Si `gh api` escribe en `repos/dueño/repo` alguno de `_DEL_REPO`. `SinSaber` si no se ve qué campos lleva. En una ruta que puede ser
     otra cosa (`$BASE`, `repos/$R/labels`) solo cuentan los que a la vista no son más que de un repo."""
     ruta, *sueltas = ruta.split(" ")  # `gh` admite una ruta: lo que no se sabe detrás de ella son más opciones
-    tramos = ruta.split("/")
-    huecos = [bool(re.search(rf"[$`{_SIN_SABER}]", tramo)) for tramo in tramos]  # también en la orden tal como está escrita
+    tramos, huecos = _en_tramos(ruta)
     if len(tramos) > 3 or tramos[0] != "repos" and not huecos[0]:
         return False
     seguro = tramos[0] == "repos" and huecos[1:] != [True, False]
@@ -1961,6 +1985,10 @@ class Activados:
 
     def todos(self):
         return [json.loads(fichero.read_text(encoding="utf-8")) for fichero in sorted(self.base.glob("*.json"))]
+
+    def alguno(self, carpeta):
+        """Si hay algún proyecto con las reglas, contando el de esa carpeta, que puede no estar apuntado."""
+        return bool(self.todos() or carpeta and self.de_carpeta(carpeta))
 
     def apuntar(self, carpeta, repos, principal):
         repo = _repo_comun(carpeta)
@@ -2495,6 +2523,8 @@ class Guardian:
             suyo = _repo_de_la_mutacion(orden.texto)
             return _con_su_servidor(servidor, suyo) if suyo else None, servidor.endswith(_SIN_SABER), False
         ruta = _con_su_repo(" ".join(palabras[1:]), puestas.get("GH_REPO") or "")
+        if re.match(r"(?:https?://[^/]*/(?:api/v3/)?|/)?repositories/", ruta):  # lo nombra con un número
+            return None, True, False
         en_ruta = re.search(r"(?:^|https?://([^/:\s]+)\S*/|/)repos/([\w.-]+/[\w.-]+)", ruta)
         repo = _con_su_servidor(en_ruta[1] or servidor, en_ruta[2]) if en_ruta else None
         por_ruta = _SIN_SABER in _con_huecos(palabras[1:]).split("/")[0]
@@ -2538,19 +2568,19 @@ class Guardian:
             if suyo is None and (repo or palabras[1:2] != ["graphql"]):
                 return None
         if suyo is None:  # puede ir a cualquiera
-            if activados.todos():
+            if activados.alguno(carpeta):
                 raise SinSaber("proteccion_sin_saber")
             return None
         nombre, principal = suyo
         clave = la_cambia(principal)
         if not clave:
             return None
-        motivo = self._di(clave if principal or clave == "fusion_repo" else "proteccion_sin_principal", principal=principal)
+        motivo = self._di(clave if principal or clave in ("fusion_repo", "fusion_dueno") else "proteccion_sin_principal", principal=principal)
         return self._di("proteccion", repo=nombre, motivo=motivo)
 
     def _no_deja_el_repo(self, partes, puestas, carpeta):
         """Por qué no puede cambiar `gh repo` el nombre, la visibilidad, el archivado o la rama principal de un repo con las reglas o con la
-        puerta, o None."""
+        puerta, ni borrarlo, o None."""
         palabras, opciones = _de_gh(partes, _CON_VALOR_DE_REPO)
         if palabras[:1] != ["repo"] or "--help" in opciones:
             return None
@@ -2558,30 +2588,30 @@ class Guardian:
         if que == "edit":
             cambia = {"--default-branch", "--visibility"} & set(opciones)
         else:
-            cambia = que in ("archive", "unarchive", "rename") and "-h" not in opciones
+            cambia = que in ("archive", "unarchive", "rename", "delete") and "-h" not in opciones
         if not cambia:
             return None
         if que == "rename":  # lo que lleva suelto es el nombre nuevo
             dichos = [opciones.get("-R") or opciones.get("--repo") or por_variable]
         else:  # estas no dicen que miren `GH_REPO`: en la duda, el suyo y el de la carpeta
             dichos = palabras[2:3] or [*filter(None, [por_variable]), ""]
-        activados, servidor = Activados(self.propia), self._servidor(opciones, puestas)
+        activados, servidor, clave = Activados(self.propia), self._servidor(opciones, puestas), "fusion_dueno" if que == "delete" else "fusion_repo"
         for dicho in dichos:
             repo = repo_de(dicho.removesuffix(_SIN_SABER), servidor) if dicho else None
             # Un nombre sin dueño es del usuario de `gh`, que aquí no se sabe cuál es.
             sin_saber = "$" in repo if repo else dicho.endswith(_SIN_SABER) or re.fullmatch(r"[\w.-]+", dicho)
             if sin_saber or dicho and servidor.endswith(_SIN_SABER):
-                if activados.todos() or any((self.propia / "puertas").glob("*.json")):
+                if activados.alguno(carpeta) or any((self.propia / "puertas").glob("*.json")):
                     raise SinSaber("repo_entero")
                 continue
             if not repo and carpeta is None:
                 raise SinSaber("carpeta")
             puerta = puerta_de_repo(self.propia, repo) if repo else puerta_de_carpeta(self.propia, carpeta)
             if puerta:
-                return self._otra_via(puerta, "fusion_repo")[1]
+                return self._otra_via(puerta, clave)[1]
             suyo = activados.de_repo(repo) if repo else activados.de_carpeta(carpeta)
             if suyo:
-                return self._di("proteccion", repo=suyo[0], motivo=self._di("fusion_repo"))
+                return self._di("proteccion", repo=suyo[0], motivo=self._di(clave))
         return None
 
     def _no_se_fusiona(self, puerta, pr, opciones, orden, carpeta):
@@ -2638,6 +2668,8 @@ class Guardian:
             return "fusion_nombre"
         if re.match(rf"(?:[^/]*/){{1,3}}(?:branches/{escrita}/protection(?:/|$)|rulesets(?:/[^/]*)?$)", ruta):
             return "fusion_proteccion"
+        if _quita_el_repo(ruta, metodo):
+            return "fusion_dueno"
         if _cambia_el_repo(ruta, opciones):  # con el método que sea: ahí no va otro que lleve campos
             return "fusion_repo"
         if solo_proteccion and not re.search(r"/branches/|/rulesets|/protection(?:/|$)|/rename$", ruta):

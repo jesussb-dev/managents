@@ -285,12 +285,16 @@ nombre que el guardián ya no reconoce. Por eso, en los mismos repos y con el mi
   repos/dueño/repo`; `gh repo edit --default-branch` y `--visibility`, `gh repo rename`, `archive` y `unarchive` (`_no_deja_el_repo`); y las
   mutaciones `archiveRepository`, `unarchiveRepository` y `updateRepository` con `name`, lo único de esto que cambia. Da igual el valor:
   desarchivar tampoco. Los demás campos (descripción, temas, wiki…) pasan, y fusionar, subir y mover ramas siguen como arriba.
+- **El repo entero**: ni borrarlo (`gh repo delete`, `DELETE repos/dueño/repo`) ni pasarlo a otro dueño (`repos/…/transfer`), que además le
+  cambia el nombre (`_quita_el_repo`). En graphql no hay mutación para ninguna de las dos cosas. En `DELETE repos/$R/algo`, `algo` cuenta como
+  el nombre del repo salvo que sea de lo que cuelga de él y se quita (`_SE_QUITAN`).
 - **Si no se ve qué campos lleva** (`--input`, `-f "$CAMPO"`, `"${ARGS[@]}"`), se rechaza y se piden escritos: la ruta ya dice que es ese
   repo. Basta con ver el nombre del campo: `-f description="$D"` pasa. Si la ruta puede no ser la de un repo (`$RUTA`, `repos/$R/labels`),
   solo cuentan los campos que a la vista no son de otra cosa: `name`, no.
-- **`gh repo archive demo`**, sin dueño, es el del usuario de `gh`: no se sabe cuál es, y se pide entero.
+- **`gh repo archive demo`**, sin dueño, es el del usuario de `gh`: no se sabe cuál es, y se pide entero. Lo mismo `gh repo delete demo`.
+- **`repositories/12`**, la ruta por número, es la de un repo que no se sabe cuál es, para todo lo que se mira de `gh api`: leer y lo demás
+  (incidencias, secretos, la descripción) pasa.
 - **No hay excepción que dar**: la de `puerta-fusion` no vale para esto.
-- **Lo que no cubre:** borrar el repo ni pasarlo a otro dueño (`repos/…/transfer`).
 
 ## El panel
 

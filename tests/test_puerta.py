@@ -502,7 +502,13 @@ class SinPuertaYConReglas(ConSkills):
         "gh api -X PATCH repos/yo/demo -F archived=true -f description=x", "gh api -X PATCH repos/yo/demo --field=private=true --field=description=x", "GH_REPO=yo/demo gh api -X PATCH 'repos/{owner}/{repo}' -F private=$P",
         "gh repo edit yo/demo --default-branch x", "gh repo edit -h https://x.test https://github.com/yo/demo --visibility=public", "gh repo edit --template yo/demo --visibility public", "gh repo archive yo/demo -y", "gh repo unarchive yo/demo", "gh repo rename -R yo/demo otro", "GH_REPO=yo/demo gh repo rename otro",
     )
+    SU_DUENO = (  # borrarlo o pasarlo a otro
+        "gh repo delete yo/demo --yes", "gh repo delete https://github.com/yo/demo", "gh api -X DELETE repos/yo/demo", "gh api --method=delete https://api.github.com/repos/Yo/Demo", "gh api -X $M repos/yo/demo",
+        "gh api repos/yo/demo/transfer -f new_owner=x", "gh api -X POST /repos/yo/demo/transfer --input f.json", "GH_REPO=yo/demo gh api -X DELETE 'repos/{owner}/{repo}'",
+    )
     DEL_REPO_Y_PASAN = (
+        "gh repo delete --help", "gh api -X DELETE repos/yo/demo/subscription", "gh api -X DELETE repos/$R/subscription", "gh api -X DELETE repos/$R/issues/comments/1", "gh api -X PATCH repos/yo/transfer -f description=x", "gh api user/repository_invitations/1 -X DELETE",
+        "gh api repositories/12", "gh api 'repositories?since=3'", "gh api -X GET repositories/12/rulesets -f a=b", "gh api repositories/12/issues -f title=x", "gh api -X PATCH repositories/12 -f description=x", "gh api -X PUT repositories/12/environments/e/secrets/X -f a=b", "gh api -X PUT orgs/yo/actions/secrets/X/repositories/12",
         "gh api -X PATCH repos/yo/demo -f description=x -F has_wiki=false", "gh api -X PATCH repos/yo/demo -f description=$D", "gh api -X PATCH repos/yo/demo -f description='private=true'", "gh api -X PATCH repos/yo/demo -F 'security_and_analysis[secret_scanning][status]=$E'", "gh api -X PUT repos/yo/demo/topics -f 'names[]=name'",
         "gh api repos/yo/demo", "gh api -X PATCH repos/$R -f description=x", "gh api repos/$R/labels -f name=bug", "gh api repos/$R/pulls --input x", "gh api repos/$R/generate -F private=true", "gh api $ORG/repos -F private=true", "gh api user/repos -F private=true", "gh api -X PATCH repos/$(gh repo view -q .nameWithOwner --json nameWithOwner) -f description=x",
         "gh repo view yo/demo", "gh repo edit yo/demo --description --visibility --add-topic x", "gh repo edit $R --description x", "gh repo archive --help", "gh repo archive yo/demo -h", "gh repo rename -R yo/otro yo/demo",
@@ -570,6 +576,43 @@ class SinPuertaYConReglas(ConSkills):
         self.activados.apuntar(self.repo, [REPO], "")  # no depende de cuál sea la principal
         self.rechaza(dicho, self.EL_REPO, self.libre)
         self.assertIn("the repo's name, its visibility", self.en_ingles(self.EL_REPO[0]))
+
+    def test_no_se_borra_ni_se_pasa_a_otro_dueno(self):
+        dicho = "En yo/demo están puestas las reglas de ManAgents: borrar el repo o pasarlo a otro dueño"
+        self.rechaza(dicho, self.SU_DUENO, self.libre)
+        sin_decir_cual = ("gh repo delete", "gh api -X DELETE 'repos/{owner}/{repo}'", "gh api 'repos/{owner}/{repo}/transfer' -f new_owner=x")
+        self.rechaza(dicho, sin_decir_cual, self.repo)
+        self.pasan(sin_decir_cual, self.libre)
+        for aqui in (self.repo, self.libre):
+            self.pasan([orden.replace("yo/demo", "yo/otro").replace("Yo/Demo", "yo/otro") for orden in self.SU_DUENO], aqui)
+        por_la_api = ("gh api -X DELETE repos/$R", "gh api -X DELETE repos/$DUENO/demo", "gh api -X DELETE repos/yo/$N", "gh api repos/$R/transfer -f new_owner=x", "gh api $BASE/transfer -f new_owner=x", "gh api $BASE/demo/transfer -f new_owner=x")
+        por_gh = ("gh repo delete $R --yes", "gh repo delete demo --yes", "echo yo/demo | xargs gh repo delete --yes")
+        self.rechaza("No se sabe a qué repo o a qué rama va", por_la_api, self.libre)
+        self.rechaza("No se sabe a qué repo va", por_gh, self.libre)
+        self.activados.apuntar(self.repo, [REPO], "")  # no depende de cuál sea la principal
+        self.rechaza(dicho, self.SU_DUENO, self.libre)
+        self.activados.quitar(self.repo)
+        self.pasan((*por_la_api, *por_gh, *self.SU_DUENO), self.libre)
+        self.rechaza("No se sabe a qué repo", (*por_la_api, *por_gh), self.repo)  # sin apuntar, su carpeta sí tiene las reglas
+        self.activados.apuntar(self.repo, ["yo/pages", "yo/transfer"], "main")  # se llaman como algo que cuelga de un repo
+        self.rechaza("En yo/pages están puestas", ["gh api -X DELETE repos/yo/pages"], self.libre)
+        self.pasan(["gh api -X PATCH repos/yo/transfer -f description=x"], self.libre)
+        self.activados.apuntar(self.repo, [REPO], "main")
+        self.assertIn("deleting the repo or transferring it", self.en_ingles(self.SU_DUENO[0]))
+
+    def test_un_repo_dicho_con_su_numero_no_se_sabe_cual_es(self):
+        ordenes = (
+            "gh api -X DELETE repositories/12", "gh api repositories/12/transfer -f new_owner=x", "gh api -X PATCH /repositories/12 -F private=true", "gh api -X PATCH repositories/12 --input f.json", "gh api -X PATCH repositories/$ID -F archived=true",
+            "gh api -X DELETE https://api.github.com/repositories/12/branches/main/protection", "gh api -X PUT repositories/12/rulesets/3 --input r.json", "gh api repositories/12/branches/main/rename -f new_name=x",
+        )
+        fusiona = ["gh api -X PUT repositories/12/pulls/7/merge"]
+        for aqui in (self.repo, self.libre):
+            self.rechaza("No se sabe a qué repo o a qué rama va", ordenes, aqui)
+            self.pasan(fusiona, aqui)
+        self.activados.quitar(self.repo)
+        self.pasan(ordenes, self.libre)
+        guardian.Puerta(self.propia, REPO).guardar(activa=True, principal="main", ci=["CI"], ordenes=[])
+        self.rechaza("No se sabe a qué repo va", fusiona, self.libre)
 
     def test_si_no_se_ve_que_le_cambia_al_repo_se_piden_los_campos(self):
         for resto in ("--input f.json", "--input - -f description=x", '-f "$CAMPO"', "-f $K=true", '"${CAMPOS[@]}"', "-f description=x $MAS"):
@@ -663,6 +706,8 @@ class SinPuertaYConReglas(ConSkills):
         self.rechaza("No se sabe dónde escribe", ["gh api repos/yo/demo/branches/$B/rename -f new_name=x"], self.libre)
         guardian.Memoria(self.propia).permitir("puerta-fusion")
         self.rechaza("Puerta de fusión de yo/demo: el nombre del repo, su visibilidad", self.EL_REPO, self.libre)  # esa excepción es para fusionar
+        self.rechaza("Puerta de fusión de yo/demo: borrar el repo", self.SU_DUENO, self.libre)
+        self.rechaza("No se sabe dónde escribe", ["gh api repos/yo/demo/trans$X -f new_owner=x"], self.libre)
         self.rechaza("No se ve qué le cambia al repo", ["gh api -X PATCH repos/yo/demo --input f.json"], self.libre)
         self.pasan(self.DEL_REPO_Y_PASAN, self.libre)
 

@@ -27,7 +27,7 @@ managents = "managents.servidor:main"
 packages = ["managents", "managents.herramientas"]
 include-package-data = false
 
-# Lo que no es código: la web, la demostración, los textos de cada idioma y el plugin de OpenCode.
+# Lo que no es código: la web, la demostración, los textos de cada idioma, los ajustes de Maven y el plugin de OpenCode.
 [tool.setuptools.package-data]
-managents = ["web/**/*", "ejemplo/**/*", "textos/**/*"]
+managents = ["web/**/*", "ejemplo/**/*", "textos/**/*", "maven-aislado.xml"]
 "managents.herramientas" = ["*.js"]

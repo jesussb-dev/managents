@@ -864,8 +864,7 @@ let turnoServicios = 0;
 let turnosSinAgentes = 0;
 const TURNOS_SIN_AGENTES = 4;
 
-// Con estos fallos seguidos ya no es uno suelto: se dice, y si aún no se sabe qué agentes hay se pregunta menos. En un
-// equipo sin `claude` fallan todas.
+// Con estos fallos seguidos ya no es uno suelto: se dice, y si aún no se sabe qué agentes hay se pregunta menos.
 const FALLOS_SEGUIDOS = 3;
 // Si no se contesta a un lanzamiento, listas sin ese agente hasta darlo por no lanzado: la primera puede llegar antes que él.
 const LISTAS_SIN_EL = 4;
@@ -1653,7 +1652,8 @@ function botonDeAgente(tarea) {
 
   function elegir() {
     eligiendo = true;
-    const modelos = estado.modelos || [{ id: null, nombre: t('Lanzar'), nota: '', defecto: true }];
+    // Sin ninguna herramienta instalada no viene ninguno: al pulsar, el servidor dice qué falta.
+    const modelos = estado.modelos?.length ? estado.modelos : [{ id: null, nombre: t('Lanzar'), nota: '', defecto: true }];
     // Los de otra herramienta llevan su nombre delante: «OpenCode · su modelo».
     const opciones = modelos.map((modelo) => h('button', {
       clase: `${BOTON} disabled:cursor-wait disabled:opacity-50 ${modelo.defecto ? 'border-violeta bg-violeta/15' : ''}`,

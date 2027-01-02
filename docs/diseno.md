@@ -61,7 +61,7 @@ Principios:
 | `managents/avisos.py` | Avisos de escritorio y vigilancia de los agentes que nadie mira |
 | `managents/servicios.py` | docker compose y unidades de systemd de usuario |
 | `managents/agentes.py`, `informe.py` | Agente autónomo de Claude Code e informe de cualquier agente |
-| `managents/aislamiento.py` | Con qué se aíslan las órdenes del agente de Claude Code |
+| `managents/aislamiento.py`, `maven-aislado.xml` | Con qué se aíslan las órdenes del agente de Claude Code, y cómo sale Maven a la red desde ahí |
 | `managents/adjuntados.py` | Renueva el tope de los agentes que tienen su pestaña abierta |
 | `managents/tope.py` | Lo que ejecuta el temporizador del tope: para al agente de Claude Code y deja dicho que fue él. También el provisional, que lo busca por su worktree y su nombre |
 | `managents/cambios.py` | Las líneas que cambió un agente en su rama, leídas de git |
@@ -260,7 +260,7 @@ El panel trata a cada herramienta a través de una interfaz común (`managents/h
 la que cada una declara sus capacidades: reanudar, listar sesiones, medir su uso, «En vivo», agente
 autónomo, cuota y borrar. El panel solo enseña lo que la herramienta ofrece.
 
-- **Claude Code** está siempre y es la herramienta por defecto.
+- **Claude Code** se ofrece siempre para abrir sesiones y es la herramienta por defecto.
 - **OpenCode** se detecta al arrancar. Solo se puede elegir si tiene un modelo fijado: sin él usaría
   uno gratuito sin avisar. Si no se puede usar, sale tachado con el motivo.
 - **Codex** solo aporta cuota y tokens, leídos de sus registros. No abre sesiones.
@@ -367,12 +367,14 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   OpenCode lo apunta systemd, que además distingue un fallo suyo mientras se le paraba. Si no consta (es de antes, o el tope
   no pudo preguntar cómo estaba), se deduce de lo que duró. A uno despertado con `claude attach` desde fuera de ManAgents no se
   le nota. La lista de agentes lo lleva en `paro` (`informe.por_que_paro`), y la web y la aplicación ponen la frase: el tope, desde
-  el panel, un fallo suyo (solo lo distingue OpenCode) o que no consta. Son dos ficheros pequeños por agente parado en cada
-  consulta, y ninguna orden; si algo falla al mirarlo, no consta.
+  el panel, un fallo suyo (con Claude Code, su estado `failed`; con OpenCode, lo que apuntó systemd) o que no consta. Son dos
+  ficheros pequeños por agente parado en cada consulta, y ninguna orden; si algo falla al mirarlo, no consta.
 - **Se apunta antes de lanzarlo.** El identificador de una sesión de Claude Code solo se sabe después, así que primero se
   escribe `agentes/<proyecto>-<worktree>.lanzando.json`, con su tarea y sus ficheros; si no se puede, no se lanza. Con el
   agente en marcha pasa a su apunte. Si ManAgents se cierra entre medias o falla la escritura, lo completa la primera
-  consulta en la que sale un agente sin apunte en esa rama. Por sí solo no es un agente ni impide lanzar la tarea: el
+  consulta en la que sale un agente sin apunte en esa rama. Si ya está parado, su sesión sale con la carpeta del repo: la rama
+  la dice entonces su transcripción, y si no consta no se le atribuye a ninguno, porque dos tareas que empiezan igual comparten
+  el nombre de la sesión. Por sí solo no es un agente ni impide lanzar la tarea: el
   siguiente lanzamiento lo cambia. Si el lanzamiento falla se quita, salvo que haya quedado un agente en la lista o que la
   orden se cortara por tiempo, que puede salir después.
 - **Si la orden de parar falla o no contesta a tiempo**, manda cómo está el agente, que se mira durante 5 segundos. Si se
@@ -410,11 +412,27 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   tiene que pasar la CI ([cómo](#aprobar-y-fusionar)).
 - **Si no se puede preguntar cómo van.** La página y la aplicación dejan lo último que se supo y siguen preguntando; al
   tercer fallo seguido lo dicen, con el motivo. Si nunca ha contestado, lo dicen al primero, no ofrecen lanzar y desde el
-  tercero preguntan una de cada cinco veces: en un equipo sin `claude` fallan todas.
+  tercero preguntan una de cada cinco veces.
 - **Si solo falla una herramienta**, se ven los agentes de la otra y se puede con ellos, y lo de arriba vale solo para la que
   falla. Con la lista a medias no se decide nada: ni se lanza otro (el de esa tarea puede ser de la que no contesta), ni se
   borra el proyecto, ni se da por acabado al que no sale. `/api/agentes` solo la da así con `parcial=1`, con los `fallos`
   de cada herramienta; sin eso contesta con un error, para que una aplicación de antes no la tome por entera.
+- **La herramienta que no está instalada no cuenta.** No es un fallo: la lista de las demás está entera, se lanza con ellas y
+  la suya no se ofrece. Se mira en cada consulta, así que instalar o quitar `claude` se nota sin reiniciar (OpenCode solo se busca
+  al arrancar). «No está» es que su programa no aparece; si aparece y no se deja ejecutar, falla o tarda, es un fallo, como arriba.
+  Lo que dejó no se pierde:
+  - Los agentes de OpenCode son unidades de systemd, y se listan y se paran igual sin el programa, también si no se puede usar
+    por faltarle el modelo. Adjuntarlos no se puede.
+  - A Claude Code hay que preguntarle. Sin él, los que lanzó ManAgents salen de su apunte, mientras siga su worktree, con el
+    estado desconocido y cómo quitarlos a mano; su tarea sigue ocupada. Si a alguno le corre el tope puede estar en marcha, y el
+    proyecto no se borra; si no, se avisa. Las sesiones en segundo plano que abriera la persona no constan en ningún sitio.
+  - Sin ninguna instalada no hay error ni agentes; al pedir lanzar uno se dice qué falta.
+- **Una consulta para todos los proyectos.** `claude agents` da las sesiones de todos, así que no se lanza una por proyecto y
+  por página (`agentes.ListaCompartida`): quien pregunta con otra a medias se queda con esa, y a las páginas, la aplicación y los
+  avisos, que solo miran, les vale además la que acabó hace menos de 2 s. Con cuatro proyectos con un agente y tres pestañas eran
+  unas 100 por minuto y quedan en 22. Lo que decide algo (lanzar, parar, borrar, fusionar) pregunta siempre. Una
+  orden de ManAgents, acabe como acabe, o adjuntarse, tira lo recordado y la consulta a medias deja de valer para quien llegue después.
+  Un fallo llega a todos los que esperaban y no se recuerda.
 - **Si se ha lanzado uno y no se puede leer cómo queda la lista.** Un fallo no vuelve a ofrecer lanzar en su tarea: se espera a
   que llegue la lista entera, y manda ella; con una a medias se sigue esperando. En la aplicación, al tercer fallo seguido se
   vuelve a ofrecer, para no dejarlo bloqueado; al pulsarlo, el servidor mira antes si la tarea ya tiene agente.
@@ -434,8 +452,8 @@ ella. El botón de al lado la abre en la terminal externa.
   que cerrarla sí la acaba y se confirma como las demás.
 - **El tope es para quien trabaja sin nadie delante.** Al adjuntar uno de los que lanza ManAgents empieza de nuevo, y se le
   pone si ya no tenía: uno parado despierta sin ninguno. Con la pestaña abierta se renueva cada 30 segundos y, al cerrarla,
-  una última vez. Si no se puede poner, no se abre. Lo renueva `systemctl restart`, que no deja un hueco sin tope; si ManAgents
-  se cierra, el último sigue contando.
+  una última vez. Si no se puede poner, no se abre. Para renovarlo se pone otro temporizador y después se quita el de antes, sin
+  un hueco sin tope; si ManAgents se cierra, el último sigue contando.
 - **Parado mientras esperaba una respuesta**, al abrirlo Claude Code lo da por trabajando hasta que se le contesta. Si está
   quieto y su transcripción dice que el turno acabó, ManAgents lo enseña como «Espera una respuesta».
 - **«En vivo»** enseña lo que hay en su transcripción: contexto, modelo y skills. El agente no lleva los ganchos, así que no

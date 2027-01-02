@@ -1,6 +1,7 @@
 import json
 import subprocess
 import unittest
+from pathlib import Path
 
 from managents import config
 from managents.herramientas import detectar
@@ -35,6 +36,14 @@ class OpenCodeDice:
         if self.fallo:
             raise self.fallo
         return subprocess.CompletedProcess(orden, self.codigo, self.salida, self.error)
+
+
+class DondeEstaClaudeCode(unittest.TestCase):
+    def test_el_del_path_el_de_su_instalador_o_su_nombre(self):
+        de_su_instalador = str(Path.home() / ".local" / "bin")
+        for hay, esperado in (({None, de_su_instalador}, "None/claude"), ({de_su_instalador}, f"{de_su_instalador}/claude"), (set(), "claude")):
+            with self.subTest(hay):
+                self.assertEqual(detectar.claude(buscar=lambda programa, path=None: f"{path}/{programa}" if path in hay else None), esperado)
 
 
 class LaDeteccionDeOpenCode(unittest.TestCase):

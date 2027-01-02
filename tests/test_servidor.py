@@ -2,6 +2,7 @@ import base64
 import contextlib
 import http.client
 import io
+import itertools
 import json
 import os
 import queue
@@ -22,7 +23,7 @@ from urllib.parse import urlencode
 
 from managents import agentes, avisos, baja, boveda, config, editor, guardian, idioma, informe, puerta, reglas, servicios, servidor, sesiones, terminales, vivo
 from tests.test_reglas import REGLA
-from tests.test_servicios import Maquina, contenedor
+from tests.test_servicios import Maquina, al_saltar, contenedor
 
 TOKEN = "token-de-prueba"
 PY = sys.executable
@@ -144,7 +145,10 @@ class ConServidor(unittest.TestCase):
             operador=servicios.Operador(
                 ejecutar=self.maquina.ejecutar, puerto_abierto=self.maquina.puerto_abierto, camino="/usr/bin"
             ),
-            encargado=agentes.Agentes(ejecutar=self.maquina.ejecutar, claude="claude", camino="/usr/bin"),
+            encargado=agentes.Agentes(
+                ejecutar=self.maquina.ejecutar, claude="claude", camino="/usr/bin", buscar=self.maquina.buscar,
+                reloj=itertools.count(step=agentes.LISTA_RECIENTE).__next__,  # cada consulta pregunta de verdad
+            ),
             abiertas=self.abiertas,
         )
         self.panel = panel
@@ -2051,13 +2055,11 @@ class Agentes(ConServidor):
 
     # ---- Adjuntar ----
 
-    RENOVAR = ["systemctl", "--user", "restart", "managents-tope-cb35fa6e.timer"]
-
     def adjuntar(self, **mas):
         return self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "adjuntar", "id": self.CORTO, **mas})
 
     def renovaciones(self):
-        return len(self.maquina.lanzadas(self.RENOVAR))
+        return len(self.maquina.lanzadas(["systemd-run"]))
 
     def nombrar(self, nombre):
         return self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "nombrar", "id": self.CORTO, "nombre": nombre})
@@ -2155,6 +2157,40 @@ class Agentes(ConServidor):
         self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "borrar", "id": self.CORTO})[0], 200)
         self.assertFalse(fichero.exists())
 
+    def con_la_hora_parada(self):
+        """Lo que se pregunte desde aquí es todo de ahora mismo. Devuelve cuántas veces se ha preguntado a claude desde entonces."""
+        self.panel.herramienta.encargado.lista = agentes.ListaCompartida(self.panel.herramienta.encargado._preguntar, reloj=lambda: 0)
+        antes = len(self.maquina.lanzadas(["claude", "agents"]))
+        return lambda: len(self.maquina.lanzadas(["claude", "agents"])) - antes
+
+    def test_las_paginas_y_los_avisos_se_reparten_una_consulta_y_para_decidir_se_hace_otra(self):
+        veces = self.con_la_hora_parada()
+        self.panel.vigia_de_agentes.primera_vuelta()  # los dos proyectos
+        for ruta in ("agentes?nombre=Demo&parcial=1", "agentes?nombre=SinFicha", f"agente?nombre=Demo&id={self.CORTO}"):
+            self.assertEqual(self.pedir("GET", f"/api/{ruta}")[0], 200)
+        self.assertEqual(veces(), 1)
+        self.hay()  # lo borra la persona desde su terminal
+        self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})[0], 404)
+        self.assertEqual(veces(), 2)
+        for decide in (lambda: self.pedir("GET", "/api/baja?nombre=Demo"), lambda: self.pedir("GET", f"/api/informe?nombre=Demo&id={self.CORTO}")):
+            self.pedir("GET", "/api/agentes?nombre=Demo")
+            antes = veces()
+            decide()
+            self.assertEqual(veces(), antes + 1)
+
+    def test_tras_adjuntarse_a_uno_se_ve_como_queda(self):
+        estado = lambda: self.pedir("GET", "/api/agentes?nombre=Demo")[1]["agentes"][0]["vivo"]
+        for fuera in (False, True):
+            with self.subTest(fuera=fuera):
+                parado = self.sesion(state="blocked")
+                parado.pop("pid")
+                self.hay(parado)
+                self.con_la_hora_parada()
+                self.assertFalse(estado())
+                self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "adjuntar", "id": self.CORTO, "fuera": fuera})[0], 200)
+                self.hay(self.sesion())
+                self.assertTrue(estado())
+
     def test_adjuntar_fuera_la_abre_en_la_terminal_externa(self):
         self.assertEqual(self.adjuntar(fuera=True), (200, {"abierta": True}))
         self.assertEqual(self.lanzamientos, [(self.repo, ["claude", "attach", self.CORTO])])
@@ -2182,10 +2218,9 @@ class Agentes(ConServidor):
         self.panel.adjuntados.paso()
         self.assertEqual(self.renovaciones(), 3)
         self.assertEqual(self.maquina.lanzadas(["claude", "stop"]), [])
-        self.assertEqual(self.maquina.lanzadas(["systemd-run"]), [])
+        self.assertEqual(len(self.maquina.temporizadores), 1)
 
     def test_sin_poder_poner_el_tope_no_se_abre_y_se_dice_por_que(self):
-        self.maquina.responder(["systemctl"], servicios.Resultado(5, "", "Unit not found.\n"))
         self.maquina.responder(["systemd-run"], servicios.Resultado(1, "", "sin bus\n"))
         for fuera in (False, True):
             estado, datos = self.adjuntar(fuera=fuera)
@@ -2209,11 +2244,11 @@ class Agentes(ConServidor):
 
     def test_tras_pararlo_cerrar_su_pestana_no_le_vuelve_a_poner_tope(self):
         terminal = self.adjuntar()[1]["terminal"]["id"]
+        self.assertEqual(len(self.maquina.temporizadores), 1)
         self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})
-        self.maquina.responder(["systemctl"], servicios.Resultado(5, "", "Unit not found.\n"))
         self.panel.adjuntados.paso()
         self.assertEqual(self.pedir("POST", "/api/terminal", {"id": terminal, "accion": "cerrar"})[0], 200)
-        self.assertEqual(self.maquina.lanzadas(["systemd-run"]), [])
+        self.assertEqual(self.maquina.temporizadores, {})
 
     def test_no_se_borra_con_su_pestana_abierta(self):
         self.hay(self.sesion(state="done", status="idle"))
@@ -2419,6 +2454,41 @@ class Agentes(ConServidor):
         self.listar()
         self.assertEqual((self.apunte()["tarea"], self.a_medias_de_lanzar()), ("Tercera, para el agente", []))
 
+    def parado_y_en_la_carpeta_del_repo(self, worktree=None):
+        """Como sale al pararse: sin proceso, su sesión vuelve a tener la carpeta del repo. Su worktree solo queda en su transcripción."""
+        worktree = worktree or self.repo / ".claude" / "worktrees" / self.RAMA.removeprefix("worktree-")
+        carpeta = self.configuracion.sesiones / "una"
+        carpeta.mkdir(parents=True, exist_ok=True)
+        suya = {"type": "worktree-state", "worktreeSession": {"worktreePath": str(worktree), "worktreeBranch": f"worktree-{worktree.name}"}}
+        (carpeta / f"{OTRO_ID}.jsonl").write_text(json.dumps(suya) + "\n", encoding="utf-8")
+        self.hay(self.parada(cwd=str(self.repo)))
+
+    def test_si_se_cae_recien_lanzado_y_lo_para_el_tope_se_recuperan_su_apunte_y_su_informe(self):
+        self.se_cae_recien_lanzado()
+        self.parado_y_en_la_carpeta_del_repo()
+        with mock.patch.object(self.panel, "_rama_de_su_worktree", side_effect=lambda proyecto, agente: agente["rama"]):
+            self.listar()  # el borrador que dejaba el ManAgents de antes, con otra rama
+        self.assertNotIn(self.RAMA, self.borrador().read_text(encoding="utf-8"))
+        (agente,) = self.listar()
+        self.assertEqual((agente["tarea"], agente["rama"], agente["rama_de_su_tarea"]), ("Tercera, para el agente", self.RAMA, self.RAMA))
+        self.assertEqual((self.apunte()["tarea"], self.a_medias_de_lanzar()), ("Tercera, para el agente", []))
+        self.assertIn(f"rama: {self.RAMA}\n", self.borrador().read_text(encoding="utf-8"))
+
+    def test_al_parado_del_que_no_consta_que_sea_su_worktree_no_se_le_da_lo_de_otro(self):
+        """El nombre de la sesión puede ser el de dos tareas que empiezan igual: no basta."""
+        self.se_cae_recien_lanzado()
+        suyo = Path(".claude") / "worktrees" / self.RAMA.removeprefix("worktree-")
+        for que, preparar in {
+            "sin transcripción": lambda: self.hay(self.parada(cwd=str(self.repo))),
+            "el de otra tarea": lambda: self.parado_y_en_la_carpeta_del_repo(self.repo / suyo.with_name("auto-tercera-para-el-agente-000000")),
+            "el de otro repo": lambda: self.parado_y_en_la_carpeta_del_repo(self.repo.with_name("Otro") / suyo),
+        }.items():
+            with self.subTest(que):
+                preparar()
+                self.assertEqual(len(self.listar()), 1)
+                self.assertFalse(self.ruta_del_apunte().exists())
+                self.assertEqual(len(self.a_medias_de_lanzar()), 1)
+
     def test_lo_que_quedo_a_medias_no_se_le_da_a_otro_agente(self):
         self.se_cae_recien_lanzado()
         self.hay(self.sesion(name="auto · Demo · Otra tarea", cwd=str(self.repo / ".claude" / "worktrees" / "auto-otra-tarea-123456")))
@@ -2617,14 +2687,13 @@ class Agentes(ConServidor):
     # ---- Por qué paró: cuenta el último final ----
 
     def despierta_al_adjuntar(self):
-        self.maquina.responder(["systemctl", "--user", "restart"], servicios.Resultado(5, "", "Unit not found.\n"))
         self.assertEqual(self.adjuntar()[0], 200)
         self.hay(self.sesion(sessionId=OTRO_ID))
 
     def salta_el_tope(self, como_esta, codigo=0):
         """Ejecuta de verdad lo que ejecutaría el último temporizador, con un `claude` que da así la sesión y sale con ese código al pararla."""
         orden = self.maquina.lanzadas(["systemd-run"])[-1]["orden"]
-        orden = [parte.replace("$$", "$") for parte in orden[orden.index("--") + 1 :]]  # como lo deja systemd
+        orden, entorno = al_saltar(orden)
         with tempfile.TemporaryDirectory() as carpeta:
             claude, paradas = Path(carpeta) / "claude", Path(carpeta) / "paradas"
             (Path(carpeta) / "lista").write_text(json.dumps(como_esta) if isinstance(como_esta, list) else como_esta, encoding="utf-8")
@@ -2634,7 +2703,7 @@ class Agentes(ConServidor):
             systemctl = claude.with_name("systemctl")  # el provisional le pregunta si ya tiene el suyo: no
             systemctl.write_text("#!/bin/sh\nexit 3\n", encoding="utf-8")
             systemctl.chmod(0o755)
-            subprocess.run(orden, env={**os.environ, "PATH": f"{carpeta}:{os.environ['PATH']}"}, timeout=20, check=False)
+            subprocess.run(orden, env={**os.environ, **entorno, "PATH": f"{carpeta}:{os.environ['PATH']}"}, timeout=20, check=False)
             return paradas.read_text(encoding="utf-8").splitlines()
 
     def como_acabo(self):
@@ -2699,6 +2768,36 @@ class Agentes(ConServidor):
         self.assertEqual(self.salta_el_tope([self.sesion(sessionId=OTRO_ID)]), [f"stop {self.CORTO}"])
         self.hay(self.parada())
         self.assertEqual(self.como_acabo(), self.POR_EL_TOPE)
+
+    def test_el_que_falla_consta_asi_aunque_despues_salte_el_tope_o_se_pulse_parar(self):
+        """Claude Code lo da por «failed», con proceso si fue la API la que rechazó su turno, y ni pararlo lo cambia."""
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.duro(30)
+        fallida = {**self.parada(), "state": "failed"}
+        en_pie = {**fallida, "pid": 20831, "status": "idle"}
+        for que, hacer in {
+            "sin más": lambda: None,
+            "salta el tope": lambda: self.salta_el_tope([en_pie]),
+            "se pulsa «Parar»": lambda: self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO}),
+        }.items():
+            for esta in (en_pie, fallida):
+                with self.subTest(que, vivo="pid" in esta):
+                    self.hay(esta)
+                    hacer()
+                    (agente,) = self.listar()
+                    self.assertEqual((agente["estado"], agente["paro"], agente["vivo"]), ("parado", "fallo", "pid" in esta))
+                    self.assertEqual(self.como_acabo(), "No terminó su turno: se paró sola por un fallo.")
+
+    def test_del_que_falla_se_avisa_y_se_deja_de_seguir(self):
+        self.lanzar()
+        escritorio = mock.Mock(disponible=True)
+        self.panel.avisos = avisos.Avisos(self.configuracion.datos, escritorio, hilo=False)
+        self.hay(self.sesion(state="failed", status="idle"))
+        for _ in range(2):
+            self.panel.vigia_de_agentes.paso()
+        escritorio.mostrar.assert_called_once()
+        self.assertIn("Demo · Agente parado sin acabar", escritorio.mostrar.call_args.args)
+        self.assertIsNone(self.panel.vigia_de_agentes.pausa())
 
     def test_el_que_para_el_provisional_tambien_consta_como_parado_por_el_tope(self):
         """ManAgents se cerró sin llegar a ponerle el suyo."""

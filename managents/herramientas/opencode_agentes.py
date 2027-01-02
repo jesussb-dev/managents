@@ -25,7 +25,7 @@ from pathlib import Path
 
 from managents import agentes, aislamiento, boveda, encuentro, informe, servicios, sesiones, vivo
 from managents.herramientas import opencode_base
-from managents.herramientas.base import FalloDeHerramienta
+from managents.herramientas.base import FalloDeHerramienta, NoEstaInstalada
 from managents.idioma import largo, t
 
 ESPERA_DE_LANZAMIENTO = 30  # segundos para crear el worktree o arrancar la unidad
@@ -232,12 +232,13 @@ class AgentesDeOpenCode:
 
     def __init__(
         self, carpeta, opencode="opencode", datos=None, ejecutar=servicios.ejecutar, entorno=None, camino=None,
-        ahora=datetime.now, reloj=time.time, dormir=time.sleep, nuevo_id=None,
+        ahora=datetime.now, reloj=time.time, dormir=time.sleep, nuevo_id=None, buscar=shutil.which,
     ):
         self.carpeta = Path(carpeta) if carpeta is not None else None  # la de los agentes, en los datos de ManAgents
         self.opencode = opencode
         self.datos = Path(datos) if datos is not None else None  # la de la base de OpenCode
         self.ejecutar = ejecutar
+        self.buscar = buscar
         self.entorno = dict(os.environ if entorno is None else entorno)
         if camino is None:
             camino = servicios.camino_heredado()
@@ -276,6 +277,18 @@ class AgentesDeOpenCode:
     def _suya_o_ninguna(self):
         if self.carpeta is None:
             raise Fallo(t("ManAgents no le ha dado a OpenCode dónde apuntar sus agentes."))
+
+    def instalada(self):
+        return self.buscar(self.opencode) is not None
+
+    def hay_alguno(self):
+        """Si lanzó alguno que no se ha borrado, aunque OpenCode ya no esté: cada uno es una unidad de systemd y su carpeta."""
+        try:
+            return self.carpeta is not None and any(map(_ID.fullmatch, os.listdir(self.carpeta)))
+        except (FileNotFoundError, NotADirectoryError):
+            return False
+        except OSError:  # no se sabe: que lo diga `listar`
+            return True
 
     def _todos(self):
         """(lo apuntado de cada uno, {id: por qué} de los que no se puede leer)."""
@@ -666,6 +679,8 @@ class AgentesDeOpenCode:
         """Abre su sesión en la interfaz de OpenCode, en su worktree, cuando ya no trabaja: dos procesos
         sobre la misma sesión a la vez no se probaron."""
         _exigir_id(identificador)
+        if not self.instalada():
+            raise NoEstaInstalada("OpenCode")
         apunte = self._leer(identificador)
         if not apunte:
             raise Fallo(t("No hay ningún agente de OpenCode con ese identificador."))

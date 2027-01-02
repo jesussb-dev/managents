@@ -666,7 +666,7 @@ class ConOpenCode(ConServidor):
         )
         self.maquina = Maquina()
         encargado = AgentesDeOpenCode(
-            self.configuracion.datos / "opencode-agentes", datos=self.datos_opencode, ejecutar=self.maquina.ejecutar, camino="/usr/bin"
+            self.configuracion.datos / "opencode-agentes", datos=self.datos_opencode, ejecutar=self.maquina.ejecutar, camino="/usr/bin", buscar=self.maquina.buscar
         )
         self.panel.otras = {"opencode": OpenCode(MODELO, datos=self.datos_opencode, encargado=encargado)}
 

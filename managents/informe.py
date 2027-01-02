@@ -681,7 +681,9 @@ def como_acabo(estado, transcripcion, tope, a_mano, final=None):
         return t("Acabó su turno con una pregunta: Claude Code lo da por esperando una respuesta.")
     acabado = bool(transcripcion and transcripcion.turno_acabado)
     paro = quien_lo_paro(estado, transcripcion, tope, a_mano, final)
-    if paro == "panel":
+    if por_que_paro(paro, final) == "fallo":
+        quien = t("se paró sola por un fallo")
+    elif paro == "panel":
         quien = t("la pararon desde el panel")
     elif paro == "no consta":
         quien = t("se paró, y no consta si la pararon desde el panel o la paró el tope")
@@ -1267,6 +1269,15 @@ def borradores(datos, proyecto):
             continue
         hallados.append((tarea, rama_apuntada(apunte) or apunte.get("rama") or None, (identificador, lanzado[:16].replace("T", " "))))
     return sorted(hallados, key=lambda hallado: hallado[2][1])
+
+
+def apuntados(datos, proyecto):
+    """(identificador, apunte) de cada agente que lanzó ManAgents para ese proyecto, también de los ya borrados. Los que no se
+    pueden leer no salen: de quién son lo dice su apunte."""
+    carpeta = Path(datos) / "agentes"
+    identificadores = [ruta.name.removesuffix(".json") for ruta in carpeta.glob("*.json") if _APUNTE.fullmatch(ruta.name)]
+    todos = ((uno, lo_apuntado(datos, uno)[0]) for uno in sorted(identificadores))
+    return [(uno, apunte) for uno, apunte in todos if apunte.get("proyecto") == proyecto]
 
 
 def rama_apuntada(apunte):

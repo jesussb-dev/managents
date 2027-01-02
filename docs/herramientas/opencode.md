@@ -26,7 +26,8 @@ Código: `managents/herramientas/opencode.py` (adaptador), `opencode_base.py` (l
 ManAgents busca OpenCode una sola vez, al arrancar. Si se instala o se configura después, hay que
 reiniciar `managents`.
 
-- **Ejecutable:** el que diga la configuración o, si no dice ninguno, `opencode` en el `PATH`.
+- **Ejecutable:** el que diga la configuración o, si no dice ninguno, `opencode` en el `PATH`. Si después se quita, deja de
+  ofrecerse para lanzar agentes, pero los que ya lanzó siguen saliendo ([qué pasa sin ella](../diseno.md#agente-autónomo)).
 - **Modelo:** el que diga la configuración o, si no, el `model` que resuelve la propia herramienta con
   `opencode debug config --pure`.
 
@@ -144,7 +145,7 @@ y la rama en el mismo sitio que los de Claude Code. Las reglas, el informe y el 
 - Si algo falla entre crear su worktree y arrancar la unidad, se deshace todo. Que `systemd-run` no conteste a tiempo no quiere decir
   que no arrancara: antes de quitarle la carpeta se para la unidad.
 - El tope va en la unidad (`RuntimeMaxSec`). OpenCode no se detiene con SIGTERM, así que a los 5 segundos
-  systemd mata todo su grupo de procesos.
+  systemd mata todo su grupo de procesos. Un `systemctl --user daemon-reload` no reinicia la cuenta (visto en 249 y 263).
 - «Parar» envía SIGKILL directamente. Con `systemctl stop`, el final no se distinguiría del tope.
   Si a los 5 segundos la unidad sigue activa, es un fallo y se dice.
 - `ExecStopPost` apunta en un fichero cómo acabó, porque la unidad desaparece al terminar. De ahí sale por qué se paró:

@@ -10,29 +10,38 @@ en otra rama): revisar y mezclar la rama queda a mano.
 import contextlib
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
+import shutil
 import sys
+import threading
 import time
 import unicodedata
+from concurrent.futures import Future
 from datetime import datetime, timezone
 from pathlib import Path
 
 from managents import aislamiento, boveda, informe, reglas, servicios, sesiones, vivo
-from managents.herramientas.base import FalloDeHerramienta
+from managents.herramientas.base import FalloDeHerramienta, NoEstaInstalada
 from managents.idioma import largo, marca, t
+from managents.tope import temporizadores as temporizadores_de_tope
 from managents.tope import unidad as unidad_de_tope
 
+HERRAMIENTA = "Claude Code"
 LARGO_DEL_TITULO = 60
 LARGO_DE_LA_HUELLA = 6
 CLAUDE_DE_MENTIRA = "claude-de-mentira"  # el ejecutable de la demostración, que a lanzar un agente contesta que no puede
+LISTA_RECIENTE = 2  # segundos que vale la última lista para quien solo mira: menos de lo que tarda una página en volver a preguntar
 ESPERA_DE_LANZAMIENTO = 30  # segundos; `claude --bg` vuelve en uno o dos
 VENTANA_DE_REGISTRO = 8 * sesiones.VENTANA  # las transcripciones llevan líneas muy largas
 # Lo que `claude agents` llama `state`. «stopped» es una sesión parada (a mano o por el tope); a
 # veces también una que ya había acabado su turno: el servidor lo distingue con la transcripción
-# (`Panel._agentes`, `informe.Transcripcion.turno_acabado`).
-ESTADOS = {"working": "trabajando", "blocked": "esperando", "done": "terminado", "stopped": "parado"}
+# (`Panel._agentes`, `informe.Transcripcion.turno_acabado`). «failed» es una que se paró por un fallo: la API rechazó su turno (sigue
+# con proceso, sin hacer nada), se cayó tres veces seguidas o se cayó a la vez que el servicio de fondo, como al apagar el equipo.
+# No se recupera sola, y pararla después no cambia su estado (visto en la 2.1.358).
+ESTADOS = {"working": "trabajando", "blocked": "esperando", "done": "terminado", "stopped": "parado", "failed": "parado"}
 # Entre qué modelos se elige al lanzar: el nombre corto que entiende `claude --model` (siempre
 # el último de cada familia), cómo se enseña y para qué sirve. Lista cerrada: del navegador
 # solo llega una de estas claves.
@@ -247,11 +256,24 @@ def es_del_proyecto(carpeta, ruta):
 
 
 TOPE = Path(__file__).with_name("tope.py")
+# Lo que ejecutan los topes al saltar. Va sin ningún `$`, y lo que cambia, en su entorno: un `$` hay que escribirlo `$$`, y al
+# recargar systemd sus unidades lo vuelve a doblar (visto de la 255 a la 263; en la 249, no). El shell leía entonces su PID en vez
+# de la variable, y el agente no se paraba nunca.
+_TOPE_PY = '"`printenv TOPE_PYTHON`" -I -S "`printenv TOPE_PY`"'
 # Si `tope.py` no puede ni arrancar (se ha actualizado ManAgents mientras tanto) o no lo para, se insiste, sin marca.
-_PARAR_AL_TOPE = '"$1" -I -S "$2" "$3" "$4" "$5" || { rm -f "$5"; exec "$3" stop "$4"; }'
+_PARAR_AL_TOPE = (
+    f'{_TOPE_PY} "`printenv TOPE_CLAUDE`" "`printenv TOPE_AGENTE`" "`printenv TOPE_MARCA`" || '
+    '{ rm -f "`printenv TOPE_MARCA`"; exec "`printenv TOPE_CLAUDE`" stop "`printenv TOPE_AGENTE`"; }'
+)
+_PARAR_AL_PROVISIONAL = (
+    f'exec {_TOPE_PY} --provisional "`printenv TOPE_CLAUDE`" "`printenv TOPE_WORKTREE`" "`printenv TOPE_NOMBRE`" "`printenv TOPE_MARCAS`"'
+)
 
 
-def _temporizador(identificador, minutos, camino, ejecutable, *argumentos):
+def _temporizador(identificador, vence, camino, orden, **entorno):
+    """`vence`, en segundos desde que arrancó el systemd de la persona (`Agentes._cuando_vence`). Con `--on-active`, cada
+    `systemctl --user daemon-reload` empezaba la cuenta de nuevo."""
+    entorno |= {"PYTHON": sys.executable, "PY": TOPE}
     return [
         "systemd-run",
         "--user",
@@ -259,26 +281,29 @@ def _temporizador(identificador, minutos, camino, ejecutable, *argumentos):
         "--collect",
         f"--unit={unidad_de_tope(identificador)}",
         t("--description=ManAgents · tope de tiempo del agente {identificador}", identificador=identificador),
-        f"--on-active={minutos * 60}",
+        f"--on-startup={vence}",
         "--timer-property=AccuracySec=1s",
         *([f"--setenv=PATH={camino}"] if camino else []),
+        *(f"--setenv=TOPE_{clave}={valor}" for clave, valor in entorno.items()),
         "--",
-        ejecutable,
-        *servicios.tal_cual(argumentos),
+        "/bin/sh",
+        "-c",
+        orden,
     ]
 
 
-def orden_de_tope(identificador, minutos, claude, camino, marca):
-    """Temporizador de systemd de usuario que para la sesión cuando se le acaba el tiempo, y lo deja dicho en `marca`."""
+def orden_de_tope(identificador, vence, claude, camino, marca, otro=""):
+    """Temporizador de systemd de usuario que para la sesión cuando se le acaba el tiempo, y lo deja dicho en `marca`.
+    `otro` lo distingue del que ya tenga."""
     return _temporizador(
-        identificador, minutos, camino, "/bin/sh", "-c", _PARAR_AL_TOPE, "sh", sys.executable, str(TOPE), claude, identificador, str(marca))
+        f"{identificador}{otro}", vence, camino, _PARAR_AL_TOPE, CLAUDE=claude, AGENTE=identificador, MARCA=marca)
 
 
-def orden_de_tope_provisional(provisional, minutos, claude, camino, carpeta, nombre, marcas):
+def orden_de_tope_provisional(provisional, vence, claude, camino, carpeta, nombre, marcas):
     """El que se pone antes de lanzarlo, que lo buscará por su worktree y su nombre: si ManAgents se cierra antes de ponerle el
     suyo, lo para este."""
     return _temporizador(
-        provisional, minutos, camino, sys.executable, "-I", "-S", str(TOPE), "--provisional", claude, str(carpeta), nombre, str(marcas))
+        provisional, vence, camino, _PARAR_AL_PROVISIONAL, CLAUDE=claude, WORKTREE=carpeta, NOMBRE=nombre, MARCAS=marcas)
 
 
 # Claude Code (2.1.353) no arranca su servicio de fondo para `stop` ni `rm`, y sin él no para ni quita
@@ -333,6 +358,7 @@ def _agente(dato, proyecto):
         "tarea": nombre[len(_prefijo(proyecto)) :] if auto else nombre,
         "auto": auto,
         "estado": ESTADOS.get(dato.get("state"), "desconocido"),
+        "fallido": dato.get("state") == "failed",
         # Sin proceso, la sesión está parada: `claude attach` la despierta. La recién lanzada
         # trabaja ya, aunque claude tarde un segundo en apuntar su proceso.
         "vivo": "pid" in dato or dato.get("state") == "working",
@@ -396,15 +422,66 @@ def _lineas(entrada):
             yield f"{hora}✗ {_una_linea(_texto_de(bloque.get('content')))}"
 
 
+class ListaCompartida:
+    """Lo que contesta `preguntar`, que es lo mismo para todos los proyectos. A quien pide con una consulta en marcha le vale esa, y
+    si falla, el fallo es de todos y no se guarda. Con `reciente` vale también la última, si acabó hace menos de `LISTA_RECIENTE`.
+
+    Lo que devuelve es de todos: no se modifica."""
+
+    def __init__(self, preguntar, reloj=time.monotonic):
+        self._preguntar = preguntar
+        self._reloj = reloj
+        self._cerrojo = threading.Lock()
+        self._en_marcha = None  # el `Future` de la consulta a la que se pueden unir los que lleguen
+        self._ultima = None  # (cuándo acabó, qué contestó)
+
+    def pedir(self, reciente=False):
+        with self._cerrojo:
+            if reciente and self._ultima and self._reloj() - self._ultima[0] < LISTA_RECIENTE:
+                return self._ultima[1]
+            consulta, mia = self._en_marcha, self._en_marcha is None
+            if mia:
+                consulta = self._en_marcha = Future()
+        if mia:
+            self._hacer(consulta)
+        return consulta.result()
+
+    def _hacer(self, consulta):
+        contestado, fallo = None, None
+        try:
+            contestado = self._preguntar()
+        except BaseException as error:  # pase lo que pase, a los que esperan se les contesta
+            fallo = error
+        with self._cerrojo:
+            if self._en_marcha is consulta:  # si no, algo ha cambiado desde que empezó (`olvidar`): solo vale para los que ya esperaban
+                self._en_marcha = None
+                self._ultima = None if fallo else (self._reloj(), contestado)
+        if fallo:
+            consulta.set_exception(fallo)
+        else:
+            consulta.set_result(contestado)
+
+    def olvidar(self):
+        """Ha cambiado: ni la última ni la que esté en marcha valen para quien pregunte desde ahora."""
+        with self._cerrojo:
+            self._en_marcha = self._ultima = None
+
+
 class Agentes:
     """Lanza, lista y para las sesiones en segundo plano de un proyecto, y lee lo que hicieron."""
 
-    def __init__(self, ejecutar=servicios.ejecutar, claude="claude", camino=None, ahora=datetime.now, dormir=time.sleep):
+    def __init__(
+        self, ejecutar=servicios.ejecutar, claude="claude", camino=None, ahora=datetime.now, dormir=time.sleep, buscar=shutil.which,
+        reloj=time.monotonic,
+    ):
         self.ejecutar = ejecutar
+        self.buscar = buscar
         self.dormir = dormir
+        self.reloj = reloj  # el que usa systemd para los topes: no cuenta el tiempo suspendido ni cambia con la hora
         self.claude = claude
         self.camino = servicios.camino_heredado() if camino is None else camino
         self.ahora = ahora  # hora local, para nombrar las afirmaciones y el informe de cada lanzamiento
+        self.lista = ListaCompartida(self._preguntar, reloj)
         self._transcripciones = {}  # ruta → ((tamaño, modificada), informe.Transcripcion)
 
     def _correr(self, orden, directorio=None, espera=servicios.ESPERA_DE_CONSULTA):
@@ -412,16 +489,29 @@ class Agentes:
             resultado = self.ejecutar(orden, directorio=directorio, espera=espera)
         except OSError as error:
             raise Fallo(t("No se pudo ejecutar «{orden}»: {error}.", orden=orden[0], error=error.strerror or error)) from error
+        finally:
+            if orden[0] == self.claude and orden[1] != "agents":  # aunque falle o se corte, puede haber cambiado algo
+                self.lista.olvidar()
         if resultado.codigo is None:
             raise SinRespuesta(t("«{orden}» no ha contestado a tiempo.", orden=f"{Path(orden[0]).name} {orden[1]}"))
         return resultado
 
-    def listar(self, proyecto):
-        """Sesiones en segundo plano del proyecto, también las terminadas; la más reciente, primero.
+    def instalada(self):
+        """Si `claude` está en el equipo. Con que esté en otro sitio que al arrancar, está: puede haber agentes suyos."""
+        return bool(self.buscar(self.claude) or self.buscar(Path(self.claude).name))
 
-        Se piden todas y se filtran aquí: desde Claude Code 2.1.353 la sesión de un agente lanzado con
-        `-w` tiene por carpeta su worktree, no la del repo, y `--cwd <repo>` ya no la devuelve."""
-        resultado = self._correr([self.claude, "agents", "--json", "--all"])
+    def con_tope(self, identificadores):
+        """A cuáles les queda tope corriendo: se les quita al pararlos desde aquí, así que los demás ya no trabajan."""
+        return {uno for uno in identificadores if self._temporizadores(uno)}
+
+    def _preguntar(self):
+        """Las sesiones en segundo plano de todos los proyectos, como las da `claude`."""
+        try:
+            resultado = self._correr([self.claude, "agents", "--json", "--all"])
+        except Fallo as fallo:
+            if isinstance(fallo.__cause__, FileNotFoundError) and not self.instalada():
+                raise NoEstaInstalada(HERRAMIENTA) from fallo
+            raise
         if resultado.codigo != 0:
             raise Fallo(servicios.motivo(resultado))
         try:
@@ -430,9 +520,17 @@ class Agentes:
             datos = None
         if not isinstance(datos, list):
             raise Fallo(t("claude no ha devuelto la lista de sesiones en segundo plano."))
+        return datos
+
+    def listar(self, proyecto, reciente=False):
+        """Sesiones en segundo plano del proyecto, también las terminadas; la más reciente, primero. `reciente`: vale la última
+        lista, si es de hace nada (`ListaCompartida`); para decidir algo, no.
+
+        Se piden todas y se filtran aquí: desde Claude Code 2.1.353 la sesión de un agente lanzado con
+        `-w` tiene por carpeta su worktree, no la del repo, y `--cwd <repo>` ya no la devuelve."""
         agentes = [
             _agente(dato, proyecto.nombre)
-            for dato in datos
+            for dato in self.lista.pedir(reciente)
             if isinstance(dato, dict)
             and dato.get("kind") == "background"
             and _ID.fullmatch(str(dato.get("id")))
@@ -473,7 +571,7 @@ class Agentes:
         ajustes = fichero.with_suffix(".json")  # uno por agente: dice dónde deja su nombre
         # `--settings` manda sobre los ajustes del proyecto y los de la persona: desde ahí no se apagan sus controles.
         suyos = {"hooks": controles, "disableAllHooks": False} if controles else {"hooks": {}}
-        suyos |= aislamiento.ajustes(proyecto, configuracion, afirmaciones.parent)
+        suyos = aislamiento.con_maven(suyos | aislamiento.ajustes(proyecto, configuracion, afirmaciones.parent))
         suyos = vivo.con_nombre(suyos, vivo.fichero_de_nombre(afirmaciones))
         ajustes.write_text(json.dumps(suyos, ensure_ascii=False), encoding="utf-8")
         orden = orden_de_lanzamiento(
@@ -537,18 +635,17 @@ class Agentes:
         """Que la orden de pararlo falle o no conteste a tiempo no dice que siga: manda cómo está. Si no se sabe, no."""
         try:
             suyo = next((agente for agente in self.listar(proyecto) if agente["id"] == identificador), None)
-        except Fallo:
+        except FalloDeHerramienta:
             return False
         return suyo is not None and not suyo["vivo"] and suyo["estado"] != "esperando"
 
     def _poner_tope_provisional(self, proyecto, tarea, carpeta, minutos, datos):
         """Devuelve cómo se llama. Cada lanzamiento tiene el suyo: así, dos ManAgents a la vez no se lo quitan el uno al otro."""
         provisional = f"{carpeta.name}-{secrets.token_hex(4)}"
-        orden = orden_de_tope_provisional(
-            provisional, minutos, self.claude, self.camino, carpeta, nombre_de_sesion(proyecto.nombre, tarea.primera),
-            informe.marca_del_tope(datos, "").parent)
         try:
-            puesto = self._correr(orden)
+            puesto = self._correr(orden_de_tope_provisional(
+                provisional, self._cuando_vence(minutos), self.claude, self.camino, carpeta,
+                nombre_de_sesion(proyecto.nombre, tarea.primera), informe.marca_del_tope(datos, "").parent))
             motivo = servicios.motivo(puesto) if puesto.codigo != 0 else None
         except Fallo as error:
             motivo = str(error).rstrip(".")
@@ -560,16 +657,37 @@ class Agentes:
     def _quitar_tope(self, identificador):
         """Que no exista (saltó o nunca lo hubo) no es un error."""
         if identificador is not None:
-            with contextlib.suppress(Fallo):
-                self._correr(["systemctl", "--user", "stop", f"{unidad_de_tope(identificador)}.timer"])
+            self._quitar_temporizadores([temporizadores_de_tope(identificador)])
 
-    def _crear_tope(self, identificador, minutos, datos):
+    def _quitar_temporizadores(self, cuales):
+        with contextlib.suppress(Fallo):
+            self._correr(["systemctl", "--user", "stop", *cuales])
+
+    def _temporizadores(self, identificador):
+        """Los que hay contando para parar a ese agente."""
+        patron = temporizadores_de_tope(identificador)
+        lista = self._correr(["systemctl", "--user", "list-units", "--plain", "--no-legend", "--state=active", patron])
+        if lista.codigo != 0:
+            raise Fallo(servicios.motivo(lista))
+        return [linea.split()[0] for linea in lista.salida.splitlines() if linea.strip()]
+
+    def _cuando_vence(self, minutos):
+        """Dentro de `minutos`, contado desde que arrancó el systemd de la persona: una recarga suya no mueve ese momento."""
+        arranque = self._correr(["systemctl", "--user", "show", "--property=UserspaceTimestampMonotonic", "--value"])
+        if arranque.codigo != 0:
+            raise Fallo(servicios.motivo(arranque))
+        try:
+            return math.ceil(self.reloj() - int(arranque.salida) / 1_000_000) + minutos * 60
+        except ValueError:
+            raise Fallo(t("systemd no ha dicho cuándo arrancó")) from None
+
+    def _crear_tope(self, identificador, minutos, datos, otro=""):
         marca = informe.marca_del_tope(datos, identificador)
         with contextlib.suppress(OSError):  # sin ella, el informe lo deduce de lo que duró
             if not marca.exists():
                 marca.parent.mkdir(parents=True, exist_ok=True)
                 marca.write_text("puesto\n", encoding="utf-8")
-        return self._correr(orden_de_tope(identificador, minutos, self.claude, self.camino, marca))
+        return self._correr(orden_de_tope(identificador, self._cuando_vence(minutos), self.claude, self.camino, marca, otro))
 
     def como_se_paro(self, configuracion, identificador):
         """(`informe.TOPE`, cuándo) si lo paró su tope, (`informe.OTRO`, None) si no, o (None, None) si no consta: es de
@@ -580,18 +698,29 @@ class Agentes:
         except (OSError, ValueError):
             return None, None
 
-    def renovar_tope(self, identificador):
-        """Su tope empieza a contar de nuevo. Dice si lo tenía: si no (saltó, o se paró al agente), no lo crea."""
+    def renovar_tope(self, identificador, minutos, datos):
+        """Tope entero desde ahora, si lo tenía; si no (saltó, o se paró al agente), no lo crea."""
         _exigir_id(identificador)
-        return self._correr(["systemctl", "--user", "restart", f"{unidad_de_tope(identificador)}.timer"]).codigo == 0
+        de_antes = self._temporizadores(identificador)
+        if de_antes:
+            self._tope_entero(identificador, minutos, datos, de_antes)
 
     def poner_tope(self, identificador, minutos, datos):
         """Tope entero desde ahora, lo tuviera o no: al adjuntar uno parado, despierta sin ninguno."""
-        if self.renovar_tope(identificador):
-            return
-        tope = self._crear_tope(identificador, minutos, datos)
+        _exigir_id(identificador)
+        try:
+            self._tope_entero(identificador, minutos, datos, self._temporizadores(identificador))
+        except Fallo as error:
+            raise Fallo(t("no se pudo poner el tope de tiempo ({motivo})", motivo=str(error).rstrip("."))) from error
+
+    def _tope_entero(self, identificador, minutos, datos, de_antes):
+        """A un temporizador en marcha no se le cambia cuándo vence: se pone otro y solo entonces se quitan los de antes, para
+        que no haya un momento sin tope. Si no se puede poner, siguen ellos."""
+        tope = self._crear_tope(identificador, minutos, datos, f"-{secrets.token_hex(4)}" if de_antes else "")
         if tope.codigo != 0:
-            raise Fallo(t("no se pudo poner el tope de tiempo ({motivo})", motivo=servicios.motivo(tope)))
+            raise Fallo(servicios.motivo(tope))
+        if de_antes:
+            self._quitar_temporizadores(de_antes)
 
     def parar(self, proyecto, identificador):
         _exigir_id(identificador)

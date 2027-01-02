@@ -15,6 +15,7 @@ from managents.idioma import t
 
 class ClaudeCode:
     nombre = "claude-code"
+    titulo = agentes.HERRAMIENTA
     capacidades = Capacidades(
         reanudar=True, nombrar=True, listar_sesiones=True, uso=True, en_vivo=True, agente=True, cuota=True, borrar=True
     )
@@ -57,8 +58,17 @@ class ClaudeCode:
     def preparar_ganchos(self, configuracion, con_nombre=False):
         return vivo.preparar(configuracion.cache, con_nombre=con_nombre)
 
-    def listar_agentes(self, proyecto):
-        return self.encargado.listar(proyecto)
+    def listar_agentes(self, proyecto, reciente=False):
+        return self.encargado.listar(proyecto, reciente)
+
+    def han_cambiado(self):
+        self.encargado.lista.olvidar()
+
+    def instalada(self):
+        return self.encargado.instalada()
+
+    def con_tope(self, identificadores):
+        return self.encargado.con_tope(identificadores)
 
     def lanzar_agente(self, proyecto, configuracion, tarea, modelo=None, **mas):
         return self.encargado.lanzar(proyecto, configuracion, tarea, modelo=modelo, **mas)
@@ -96,8 +106,8 @@ class ClaudeCode:
     def poner_tope(self, identificador, minutos, datos):
         self.encargado.poner_tope(identificador, minutos, datos)
 
-    def renovar_tope(self, identificador):
-        self.encargado.renovar_tope(identificador)
+    def renovar_tope(self, identificador, minutos, datos):
+        self.encargado.renovar_tope(identificador, minutos, datos)
 
     def opciones_de_modelo(self, configuracion):
         return agentes.opciones_de_modelo(configuracion)

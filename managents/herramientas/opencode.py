@@ -94,7 +94,7 @@ class OpenCode:
 
     # ---------- El agente autónomo ----------
 
-    def listar_agentes(self, proyecto):
+    def listar_agentes(self, proyecto, reciente=False):
         return self.encargado.listar(proyecto)
 
     def instalada(self):

@@ -15,8 +15,10 @@ import re
 import secrets
 import shutil
 import sys
+import threading
 import time
 import unicodedata
+from concurrent.futures import Future
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -29,6 +31,7 @@ HERRAMIENTA = "Claude Code"
 LARGO_DEL_TITULO = 60
 LARGO_DE_LA_HUELLA = 6
 CLAUDE_DE_MENTIRA = "claude-de-mentira"  # el ejecutable de la demostración, que a lanzar un agente contesta que no puede
+LISTA_RECIENTE = 2  # segundos que vale la última lista para quien solo mira: menos de lo que tarda una página en volver a preguntar
 ESPERA_DE_LANZAMIENTO = 30  # segundos; `claude --bg` vuelve en uno o dos
 VENTANA_DE_REGISTRO = 8 * sesiones.VENTANA  # las transcripciones llevan líneas muy largas
 # Lo que `claude agents` llama `state`. «stopped» es una sesión parada (a mano o por el tope); a
@@ -398,16 +401,65 @@ def _lineas(entrada):
             yield f"{hora}✗ {_una_linea(_texto_de(bloque.get('content')))}"
 
 
+class ListaCompartida:
+    """Lo que contesta `preguntar`, que es lo mismo para todos los proyectos. A quien pide con una consulta en marcha le vale esa, y
+    si falla, el fallo es de todos y no se guarda. Con `reciente` vale también la última, si acabó hace menos de `LISTA_RECIENTE`.
+
+    Lo que devuelve es de todos: no se modifica."""
+
+    def __init__(self, preguntar, reloj=time.monotonic):
+        self._preguntar = preguntar
+        self._reloj = reloj
+        self._cerrojo = threading.Lock()
+        self._en_marcha = None  # el `Future` de la consulta a la que se pueden unir los que lleguen
+        self._ultima = None  # (cuándo acabó, qué contestó)
+
+    def pedir(self, reciente=False):
+        with self._cerrojo:
+            if reciente and self._ultima and self._reloj() - self._ultima[0] < LISTA_RECIENTE:
+                return self._ultima[1]
+            consulta, mia = self._en_marcha, self._en_marcha is None
+            if mia:
+                consulta = self._en_marcha = Future()
+        if mia:
+            self._hacer(consulta)
+        return consulta.result()
+
+    def _hacer(self, consulta):
+        contestado, fallo = None, None
+        try:
+            contestado = self._preguntar()
+        except BaseException as error:  # pase lo que pase, a los que esperan se les contesta
+            fallo = error
+        with self._cerrojo:
+            if self._en_marcha is consulta:  # si no, algo ha cambiado desde que empezó (`olvidar`): solo vale para los que ya esperaban
+                self._en_marcha = None
+                self._ultima = None if fallo else (self._reloj(), contestado)
+        if fallo:
+            consulta.set_exception(fallo)
+        else:
+            consulta.set_result(contestado)
+
+    def olvidar(self):
+        """Ha cambiado: ni la última ni la que esté en marcha valen para quien pregunte desde ahora."""
+        with self._cerrojo:
+            self._en_marcha = self._ultima = None
+
+
 class Agentes:
     """Lanza, lista y para las sesiones en segundo plano de un proyecto, y lee lo que hicieron."""
 
-    def __init__(self, ejecutar=servicios.ejecutar, claude="claude", camino=None, ahora=datetime.now, dormir=time.sleep, buscar=shutil.which):
+    def __init__(
+        self, ejecutar=servicios.ejecutar, claude="claude", camino=None, ahora=datetime.now, dormir=time.sleep, buscar=shutil.which,
+        reloj=time.monotonic,
+    ):
         self.ejecutar = ejecutar
         self.buscar = buscar
         self.dormir = dormir
         self.claude = claude
         self.camino = servicios.camino_heredado() if camino is None else camino
         self.ahora = ahora  # hora local, para nombrar las afirmaciones y el informe de cada lanzamiento
+        self.lista = ListaCompartida(self._preguntar, reloj)
         self._transcripciones = {}  # ruta → ((tamaño, modificada), informe.Transcripcion)
 
     def _correr(self, orden, directorio=None, espera=servicios.ESPERA_DE_CONSULTA):
@@ -415,6 +467,9 @@ class Agentes:
             resultado = self.ejecutar(orden, directorio=directorio, espera=espera)
         except OSError as error:
             raise Fallo(t("No se pudo ejecutar «{orden}»: {error}.", orden=orden[0], error=error.strerror or error)) from error
+        finally:
+            if orden[0] == self.claude and orden[1] != "agents":  # aunque falle o se corte, puede haber cambiado algo
+                self.lista.olvidar()
         if resultado.codigo is None:
             raise SinRespuesta(t("«{orden}» no ha contestado a tiempo.", orden=f"{Path(orden[0]).name} {orden[1]}"))
         return resultado
@@ -434,11 +489,8 @@ class Agentes:
             raise Fallo(t("systemctl no ha dicho cómo están los agentes: {motivo}", motivo=servicios.motivo(resultado)))
         return {uno for uno, estado in zip(identificadores, estados) if estado == "active"}
 
-    def listar(self, proyecto):
-        """Sesiones en segundo plano del proyecto, también las terminadas; la más reciente, primero.
-
-        Se piden todas y se filtran aquí: desde Claude Code 2.1.353 la sesión de un agente lanzado con
-        `-w` tiene por carpeta su worktree, no la del repo, y `--cwd <repo>` ya no la devuelve."""
+    def _preguntar(self):
+        """Las sesiones en segundo plano de todos los proyectos, como las da `claude`."""
         try:
             resultado = self._correr([self.claude, "agents", "--json", "--all"])
         except Fallo as fallo:
@@ -453,9 +505,17 @@ class Agentes:
             datos = None
         if not isinstance(datos, list):
             raise Fallo(t("claude no ha devuelto la lista de sesiones en segundo plano."))
+        return datos
+
+    def listar(self, proyecto, reciente=False):
+        """Sesiones en segundo plano del proyecto, también las terminadas; la más reciente, primero. `reciente`: vale la última
+        lista, si es de hace nada (`ListaCompartida`); para decidir algo, no.
+
+        Se piden todas y se filtran aquí: desde Claude Code 2.1.353 la sesión de un agente lanzado con
+        `-w` tiene por carpeta su worktree, no la del repo, y `--cwd <repo>` ya no la devuelve."""
         agentes = [
             _agente(dato, proyecto.nombre)
-            for dato in datos
+            for dato in self.lista.pedir(reciente)
             if isinstance(dato, dict)
             and dato.get("kind") == "background"
             and _ID.fullmatch(str(dato.get("id")))

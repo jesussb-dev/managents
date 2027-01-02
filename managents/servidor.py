@@ -166,7 +166,7 @@ class Panel:
         self.avisos = avisos.Avisos(configuracion.datos)  # sin escritorio hasta `empezar_a_avisar`
         self.vigia_de_agentes = avisos.VigiaDeAgentes(
             lambda: [proyecto.nombre for proyecto in config.descubrir(configuracion)],
-            lambda nombre: self._los_que_contestan(self._buscar(nombre)),
+            lambda nombre: self._los_que_contestan(self._buscar(nombre), reciente=True),
             lambda nombre, agente: self.avisos.de_agente(nombre, agente, (self._pestana_de(agente) or {}).get("id")),
         )
         self.adjuntados = adjuntados.Adjuntados(lambda id: any(una["id"] == id and una["viva"] for una in self.abiertas.lista()))
@@ -1057,16 +1057,16 @@ class Panel:
         motivos = "; ".join(fallo["motivo"] for fallo in fallos)
         return Fallo(500, t("No se pudo preguntar por las sesiones en segundo plano: {fallo}", fallo=motivos))
 
-    def _los_que_contestan(self, proyecto):
+    def _los_que_contestan(self, proyecto, reciente=False):
         """(agentes, fallos): los de las herramientas que contestan y, de cada una que no, su nombre y el motivo. Con algún
         fallo la lista está a medias: que un agente no salga en ella no quiere decir que no lo haya. La que no está instalada
-        no cuenta como fallo."""
+        no cuenta como fallo. `reciente`: es para enseñarla, no para decidir (`herramientas.base`)."""
         if not proyecto.existe:
             return [], []
         lista, fallos = [], []
         for herramienta in self._con_agentes():
             try:
-                suyos = self._los_de(proyecto, herramienta)
+                suyos = self._los_de(proyecto, herramienta, reciente)
             except FalloDeHerramienta as fallo:
                 fallos.append({"herramienta": herramienta.nombre, "motivo": str(fallo)})
                 continue
@@ -1106,9 +1106,9 @@ class Panel:
                     agente["estado"] = "esperando"
         return lista, fallos
 
-    def _los_de(self, proyecto, herramienta):
+    def _los_de(self, proyecto, herramienta, reciente):
         try:
-            return herramienta.listar_agentes(proyecto)
+            return herramienta.listar_agentes(proyecto, reciente=reciente)
         except NoEstaInstalada as falta:
             return self._los_que_dejo(proyecto, herramienta, falta)
 
@@ -1205,26 +1205,26 @@ class Panel:
         except (FalloDeHerramienta, OSError):
             return None
 
-    def _agente(self, proyecto, identificador):
+    def _agente(self, proyecto, identificador, reciente=False):
         """Una sesión en segundo plano de este proyecto; las de otros no se tocan desde aquí."""
-        agente = self._si_esta(proyecto, identificador)
+        agente = self._si_esta(proyecto, identificador, reciente)
         if agente is None:
             raise Fallo(404, t("«{proyecto}» no tiene esa sesión en segundo plano.", proyecto=proyecto.nombre))
         return agente
 
-    def _si_esta(self, proyecto, identificador):
+    def _si_esta(self, proyecto, identificador, reciente=False):
         """El agente, o None si no lo hay. Si no sale y alguna herramienta no contesta, no se sabe: es un fallo."""
-        lista, fallos = self._los_que_contestan(proyecto)
+        lista, fallos = self._los_que_contestan(proyecto, reciente)
         agente = next((uno for uno in lista if uno["id"] == identificador), None)
         if agente is None and fallos:
             raise self._no_contestan(fallos)
         return agente
 
-    def agentes(self, nombre, parcial=False):
+    def agentes(self, nombre, parcial=False, reciente=False):
         """`parcial`: si una herramienta no contesta, vale con los agentes de las demás. Tiene que pedirlo quien sepa leer
         `fallos`: una aplicación de antes daría por borrados los que faltan."""
         proyecto = self._buscar(nombre)
-        lista, fallos = self._los_que_contestan(proyecto)
+        lista, fallos = self._los_que_contestan(proyecto, reciente)
         if fallos and not (parcial and len(fallos) < len(self._con_agentes())):
             raise self._no_contestan(fallos)
         for agente in lista:
@@ -1467,9 +1467,12 @@ class Panel:
         if sigue and agente["auto"]:
             herramienta.poner_tope(agente["id"], self.configuracion.tope_agente, self.configuracion.datos)
         despertando = self._despertando(agente) if sigue and agente["auto"] and not agente["vivo"] else contextlib.nullcontext()
+        cambia = getattr(herramienta, "han_cambiado", lambda: None)
         if fuera:
             with despertando:
-                return self._abrir(proyecto, orden)
+                abierta = self._abrir(proyecto, orden)
+            cambia()
+            return abierta
         with self._apertura:
             abierta = self._pestana_de(agente)
             if abierta:
@@ -1490,6 +1493,7 @@ class Panel:
                     )
             except OSError as error:
                 raise Fallo(500, t("No se pudo abrir la terminal: {error}", error=error)) from error
+        cambia()
         if sigue and agente["auto"]:
             self.adjuntados.seguir(terminal["id"], lambda: herramienta.renovar_tope(agente["id"]))
         if agente.get("sesion"):
@@ -2085,7 +2089,7 @@ class Panel:
         }
 
     def registro_de_agente(self, nombre, identificador, agente=None):
-        agente = agente or self._agente(self._buscar(nombre), identificador)
+        agente = agente or self._agente(self._buscar(nombre), identificador, reciente=True)  # con la ventana abierta se pide sin parar
         if agente.get("ilegible"):
             raise Fallo(500, agente["ilegible"])
         if not agente["sesion"]:
@@ -2232,7 +2236,7 @@ class Manejador(BaseHTTPRequestHandler):
             if partes.path == "/api/registro":
                 return panel.registro(_campo(consulta, "nombre", str), _campo(consulta, "servicio", str))
             if partes.path == "/api/agentes":
-                return panel.agentes(_campo(consulta, "nombre", str), parcial=consulta.get("parcial") == "1")
+                return panel.agentes(_campo(consulta, "nombre", str), parcial=consulta.get("parcial") == "1", reciente=True)
             if partes.path == "/api/agente":
                 return panel.registro_de_agente(_campo(consulta, "nombre", str), _campo(consulta, "id", str))
             if partes.path == "/api/informe":

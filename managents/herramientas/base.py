@@ -16,7 +16,7 @@ llama a lo que está aquí, y `Capacidades` dice qué de todo esto ofrece de ver
     preparar_ganchos(conf)                (ajustes, avisos) de «En vivo»; solo si `en_vivo`. La de Claude Code admite `con_nombre`
     antes_de_reanudar(sesion)             (contexto, modelo, tocados) de una conversación ya empezada, para «En vivo»; solo si
                                           `en_vivo` y no tiene `carpeta_de_sesiones` con transcripciones de las que sacarlo
-    listar_agentes(proyecto), lanzar_agente(proyecto, conf, tarea, modelo=None, apuntar=…),
+    listar_agentes(proyecto, reciente=False), lanzar_agente(proyecto, conf, tarea, modelo=None, apuntar=…),
     parar_agente(proyecto, id), registro_de_agente(conf, sesion), orden_de_adjuntar(id),
     opciones_de_modelo(conf)              solo si `agente`. `lanzar_agente` devuelve `id`, `tope`, `modelo` y las
                                           rutas `afirmaciones` (lo que se le pide escribir al acabar) e `informe`;
@@ -28,6 +28,11 @@ llama a lo que está aquí, y `Capacidades` dice qué de todo esto ofrece de ver
                                           sin inventar lo demás; el panel lo enseña y no decide como si no estuviera.
                                           Si para saberlo hace falta su programa y no está en el equipo, `listar_agentes` lanza
                                           `NoEstaInstalada`; cualquier otro fallo deja la lista a medias
+                                          Con `reciente` vale una lista de hace un par de segundos: la pide quien solo la enseña.
+                                          Sin él, la consulta no puede haber empezado antes de la última orden que cambió algo.
+                                          Cada lista es de quien la pide, que la modifica
+    han_cambiado()                        el panel ha hecho algo con un agente sin pasar por aquí (abrir una terminal con él): lo
+                                          que se recordara ya no vale; solo si `listar_agentes` recuerda algo
     instalada()                           si su programa está en el equipo, mirándolo ahora; solo si `agente`
     con_tope(ids)                         a cuáles de esos agentes les queda tope corriendo, sin su programa; solo si
                                           `listar_agentes` puede lanzar `NoEstaInstalada`

@@ -1,7 +1,9 @@
+import contextlib
 import json
 import os
 import subprocess
 import tempfile
+import threading
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -82,6 +84,157 @@ class SiEsta(Base):
             with self.subTest(hay):
                 suyo = agentes.Agentes(claude="/antes/claude", camino="", buscar=lambda programa: programa if programa in hay else None)
                 self.assertEqual(suyo.instalada(), esta)
+
+
+class UnaListaParaTodos(Base):
+    """`claude agents` da las de todos los proyectos: una consulta vale para todos los que preguntan a la vez, o casi."""
+
+    def setUp(self):
+        super().setUp()
+        self.hora = 100.0
+        self.agentes = agentes.Agentes(
+            ejecutar=self.maquina.ejecutar, claude="claude", camino="/usr/bin", dormir=self.esperas.append, buscar=self.maquina.buscar,
+            reloj=lambda: self.hora)
+        self.hay(state="working")
+
+    def hay(self, **cambios):
+        self.maquina.responder(["claude", "agents"], servicios.Resultado(0, json.dumps([sesion(cwd=str(self.repo), **cambios)]), ""))
+
+    def consultas(self):
+        return len(self.maquina.lanzadas(["claude", "agents"]))
+
+    def estado(self, **mas):
+        (agente,) = self.agentes.listar(self.proyecto, **mas)
+        return agente["estado"]
+
+    def a_medias(self, respuesta):
+        """Hace que la siguiente consulta se quede esperando. Devuelve lo que dice que ya ha empezado y lo que la deja seguir."""
+        empezada, sigue, de_verdad = threading.Event(), threading.Event(), self.maquina.ejecutar
+
+        def ejecutar(orden, **mas):
+            if orden[1] != "agents" or empezada.is_set():
+                return de_verdad(orden, **mas)
+            self.maquina.ordenes.append({"orden": list(orden)})
+            empezada.set()
+            self.assertTrue(sigue.wait(5))
+            if isinstance(respuesta, Exception):
+                raise respuesta
+            return respuesta
+
+        self.agentes.ejecutar = ejecutar
+        return empezada, sigue
+
+    def en_hilos(self, *acciones):
+        """Una lista con lo que da, o lanza, cada una, cuando acaben (`esperar`)."""
+        salen, hilos = [None] * len(acciones), []
+
+        def hacer(lugar, accion):
+            try:
+                salen[lugar] = accion()
+            except Exception as error:  # noqa: BLE001
+                salen[lugar] = error
+
+        for lugar, accion in enumerate(acciones):
+            hilos.append(threading.Thread(target=hacer, args=(lugar, accion), daemon=True))
+            hilos[-1].start()
+
+        def esperar():
+            for hilo in hilos:
+                hilo.join(5)
+            self.assertFalse(any(hilo.is_alive() for hilo in hilos), "alguna sigue esperando")
+            return salen
+
+        return esperar
+
+    def todas_a_una(self, respuesta):
+        """Cinco preguntan mientras la primera consulta está a medias."""
+        empezada, sigue = self.a_medias(respuesta)
+        esperar_a, esperando = agentes.Future.result, []
+
+        def unirse(consulta):
+            esperando.append(consulta)
+            if len(esperando) == 4:  # la primera no espera a nadie: está preguntando
+                sigue.set()
+            return esperar_a(consulta)
+
+        with mock.patch.object(agentes.Future, "result", unirse):
+            primera = self.en_hilos(lambda: self.agentes.listar(self.proyecto))
+            self.assertTrue(empezada.wait(5))
+            demas = self.en_hilos(*[lambda: self.agentes.listar(self.proyecto)] * 4)
+            return demas() + primera()
+
+    def test_a_la_vez_se_pregunta_una_sola_vez_y_cada_uno_tiene_su_lista(self):
+        salen = self.todas_a_una(servicios.Resultado(0, json.dumps([sesion(cwd=str(self.repo))]), ""))
+        self.assertEqual(self.consultas(), 1)
+        for (agente,) in salen:
+            agente["estado"] = "otro"
+        self.assertEqual(len({id(agente) for (agente,) in salen}), 5)
+        self.assertEqual((self.estado(reciente=True), self.consultas()), ("trabajando", 1))
+
+    def test_si_falla_falla_para_todos_y_no_se_guarda(self):
+        for respuesta, error, dice in (
+            (servicios.Resultado(None, "", ""), agentes.SinRespuesta, "no ha contestado a tiempo"),
+            (servicios.Resultado(1, "", "sin sesión iniciada"), agentes.Fallo, "sin sesión iniciada"),
+            (RuntimeError("inesperado"), RuntimeError, "inesperado"),
+        ):
+            with self.subTest(dice):
+                self.maquina.ordenes.clear()
+                for salida in self.todas_a_una(respuesta):
+                    self.assertIsInstance(salida, error)
+                    self.assertIn(dice, str(salida))
+                self.assertEqual(self.consultas(), 1)
+                self.assertEqual((self.estado(reciente=True), self.consultas()), ("trabajando", 2))
+                self.agentes.ejecutar = self.maquina.ejecutar
+                self.hora += 60
+
+    def test_un_fallo_tampoco_deja_la_de_antes(self):
+        self.estado()
+        self.maquina.responder(["claude", "agents"], servicios.Resultado(1, "", "sin sesión iniciada"))
+        for _ in range(2):
+            with self.assertRaises(agentes.Fallo):
+                self.estado()
+            with self.assertRaises(agentes.Fallo):
+                self.estado(reciente=True)
+
+    def test_la_que_empezo_antes_de_una_orden_no_vale_para_despues(self):
+        empezada, sigue = self.a_medias(servicios.Resultado(0, json.dumps([sesion(cwd=str(self.repo))]), ""))
+        de_antes = self.en_hilos(self.estado)
+        self.assertTrue(empezada.wait(5))
+        self.agentes.parar(self.proyecto, ID)
+        self.hay(state="stopped", pid=None)
+        self.assertEqual(self.estado(), "parado")
+        sigue.set()
+        self.assertEqual(de_antes(), ["trabajando"])
+        # Y aunque acabe después, no es la última.
+        self.assertEqual((self.estado(reciente=True), self.consultas()), ("parado", 2))
+
+    def test_tras_cada_orden_se_vuelve_a_preguntar_aunque_falle_o_se_corte(self):
+        ordenes = {
+            "lanzar": lambda: self.agentes.lanzar(self.proyecto, self.configuracion, self.tarea),
+            "parar": lambda: self.agentes.parar(self.proyecto, ID),
+            "borrar": lambda: self.agentes.borrar(self.proyecto, ID, None),
+        }
+        for nombre, orden in ordenes.items():
+            for codigo in (0, 1, None):
+                with self.subTest(orden=nombre, codigo=codigo):
+                    self.maquina.responder(["claude", {"lanzar": "--bg", "parar": "stop", "borrar": "rm"}[nombre]], servicios.Resultado(codigo, LANZADO, ""))
+                    self.hay(state="working")
+                    self.estado()
+                    self.hay(state="done")
+                    self.assertEqual(self.estado(reciente=True), "trabajando")
+                    with contextlib.suppress(agentes.Fallo):
+                        orden()
+                    self.assertEqual(self.estado(reciente=True), "terminado")
+                    self.hora += 60
+
+    def test_la_ultima_vale_un_momento_y_solo_para_quien_dice_que_le_vale(self):
+        otro = config.Proyecto("Otro", self.repo.parent / "Otro", None, {}, True)
+        self.assertEqual((self.estado(reciente=True), self.agentes.listar(otro, reciente=True), self.consultas()), ("trabajando", [], 1))
+        self.hora += agentes.LISTA_RECIENTE - 0.1
+        self.assertEqual((self.estado(reciente=True), self.consultas()), ("trabajando", 1))
+        self.assertEqual((self.estado(), self.consultas()), ("trabajando", 2))
+        self.hora += agentes.LISTA_RECIENTE
+        self.assertEqual((self.estado(reciente=True), self.consultas()), ("trabajando", 3))
 
 
 class Nombres(unittest.TestCase):

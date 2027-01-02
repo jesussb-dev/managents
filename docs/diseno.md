@@ -425,6 +425,12 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
     estado desconocido y cómo quitarlos a mano; su tarea sigue ocupada. Si a alguno le corre el tope puede estar en marcha, y el
     proyecto no se borra; si no, se avisa. Las sesiones en segundo plano que abriera la persona no constan en ningún sitio.
   - Sin ninguna instalada no hay error ni agentes; al pedir lanzar uno se dice qué falta.
+- **Una consulta para todos los proyectos.** `claude agents` da las sesiones de todos, así que no se lanza una por proyecto y
+  por página (`agentes.ListaCompartida`): quien pregunta con otra a medias se queda con esa, y a las páginas, la aplicación y los
+  avisos, que solo miran, les vale además la que acabó hace menos de 2 s. Con cuatro proyectos con un agente y tres pestañas eran
+  unas 100 por minuto y quedan en 22. Lo que decide algo (lanzar, parar, borrar, fusionar) pregunta siempre. Una
+  orden de ManAgents, acabe como acabe, o adjuntarse, tira lo recordado y la consulta a medias deja de valer para quien llegue después.
+  Un fallo llega a todos los que esperaban y no se recuerda.
 - **Si se ha lanzado uno y no se puede leer cómo queda la lista.** Un fallo no vuelve a ofrecer lanzar en su tarea: se espera a
   que llegue la lista entera, y manda ella; con una a medias se sigue esperando. En la aplicación, al tercer fallo seguido se
   vuelve a ofrecer, para no dejarlo bloqueado; al pulsarlo, el servidor mira antes si la tarea ya tiene agente.

@@ -168,6 +168,9 @@ Code lleva además un límite que no depende de reconocer nada (`managents/aisla
   Claude Code y no el modelo.
 - **Sin puerta de atrás.** No puede repetir una orden sin aislar (`allowUnsandboxedCommands: false`), hablar con systemd ni con docker,
   lanzar otra sesión en segundo plano, leer la llave del panel ni llegar a él por `localhost`.
+- **Sin los servicios de este equipo.** El proxy por el que sale a la red corre fuera, así que llegaría a ellos por cualquier dirección del
+  equipo. Se vetan `localhost`, su nombre, las direcciones de siempre y las que tenga al lanzar: la de la red local, las de docker
+  (`_este_equipo`). [Qué queda abierto](#lo-que-no-garantiza).
 - **Si no se puede aislar, no se lanza.** Se prueba antes a crear el aislamiento de verdad, porque hay sistemas con bubblewrap
   instalado que no se lo permiten (Ubuntu, con AppArmor), y el error dice qué falta.
 
@@ -337,6 +340,10 @@ terminal, donde B se los rechaza al agente. La ventana da las órdenes de desact
 - El aislamiento no es una frontera de seguridad, y Claude Code lo avisa. Protege los ficheros de los controles, no lo que se le diga a
   git en una orden: un guion con `git -c hook.managents.enabled=false commit` se salta D. Los servidores MCP y los ganchos que
   tenga puestos la persona corren fuera. Y lo que el agente deja escrito en su rama se ejecuta sin aislar cuando alguien lo ejecuta.
+- A un servicio de este equipo que escuche en todas sus direcciones (`0.0.0.0`, como los puertos que publica docker) un agente aislado aún
+  llega por el resto de `127.0.0.0/8`: `127.1.2.3`, por ejemplo. Claude Code solo veta direcciones sueltas (`127.0.0.0/8` y `127.*` no hacen
+  nada, comprobado en la 2.1.358), y son dieciséis millones. Tampoco están las que el equipo coja después de lanzarlo, al cambiar de red o
+  crear una de docker. Al panel no se llega por ninguna: solo escucha en `127.0.0.1`.
 - Por lo mismo, no se puede asegurar que «Aprobar y fusionar» lo haya pulsado la persona: un agente que consiguiera la
   llave del panel podría pedirlo. Las pruebas se le exigirían igual.
 - Un patrón ve la forma que busca, no la intención: el mismo error escrito de otro modo pasa.

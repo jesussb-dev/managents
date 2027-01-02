@@ -115,6 +115,28 @@ class Ajustes(unittest.TestCase):
             self.assertIn(f"Read(/{carpeta}/**)", ajustes["permissions"]["deny"])
         self.assertLessEqual({"127.0.0.1", "localhost"}, set(ajustes["sandbox"]["network"]["deniedDomains"]))
 
+    def test_no_llega_a_los_servicios_de_este_equipo_por_sus_otras_direcciones(self):
+        """Uno que escuche en todas (como los puertos que publica docker) contesta también en la de la red local o la de docker."""
+        red = self.raiz / "net"
+        red.mkdir()
+        rama = "        |-- {}\n           /{} {}\n"
+        (red / "fib_trie").write_text("Local:\n  +-- 0.0.0.0/0 3 0 5\n" + "".join(rama.format(*una) for una in (
+            ("127.0.0.0", 8, "host LOCAL"), ("127.0.0.1", 32, "host LOCAL"), ("172.17.0.1", 32, "host LOCAL"), ("192.0.2.0", 24, "link UNICAST"),
+            ("192.0.2.7", 32, "host LOCAL"), ("192.0.2.255", 32, "link BROADCAST"))))
+        (red / "if_inet6").write_text("fe800000000000000000000000001234 03 40 20 80    wlan0\n")
+        equipo = mock.Mock(nodename="mi-equipo")
+        with mock.patch.object(aislamiento, "RED", red), mock.patch.object(aislamiento.os, "uname", return_value=equipo):
+            vetados = self.ajustes()["sandbox"]["network"]["deniedDomains"]
+        self.assertEqual(
+            vetados,
+            [*aislamiento.ESTE_EQUIPO, "mi-equipo", "mi-equipo.local", "172.17.0.1", "192.0.2.7", "[fe80::1234]"])
+        self.assertLessEqual({"127.0.0.2", "127.0.1.1", "0.0.0.0", "[::]", "[::1]"}, set(vetados))
+
+    def test_si_no_se_sabe_que_direcciones_tiene_quedan_las_de_siempre(self):
+        with mock.patch.object(aislamiento, "RED", self.raiz / "no-existe"):
+            vetados = self.ajustes()["sandbox"]["network"]["deniedDomains"]
+        self.assertEqual(vetados[: len(aislamiento.ESTE_EQUIPO)], list(aislamiento.ESTE_EQUIPO))
+
     def test_sin_carpeta_de_sesion_no_hay_llave_que_tapar(self):
         for entorno in ({"XDG_RUNTIME_DIR": ""}, {"XDG_RUNTIME_DIR": str(self.raiz / "no-existe")}):
             with self.subTest(entorno):

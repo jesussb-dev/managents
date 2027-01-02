@@ -1064,19 +1064,20 @@ class ElPanel(ConServidor):
         ms = int(DESDE * 1000)
         poner_partes(self.datos_opencode, [("m1", "assistant", ms, ms + 1000, {"type": "text", "text": "Voy."})])
         fin = self.carpeta / "0a1b2c3d" / "fin"
-        for resultado, minutos, parado, dice in (
-            ("exit-code exited 1\n", 29.5, None, solo),
-            ("exit-code exited 1\n", 10, "2026-12-21T17:30:00+01:00", solo),
-            ("signal killed KILL\n", 10, "2026-12-21T17:30:00+01:00", a_mano),
-            ("timeout killed KILL\n", 30.1, None, por_el_tope),
-            ("timeout killed KILL\n", 30.1, "2026-12-21T17:21:00+01:00", por_el_tope),
-            ("timeout killed KILL\n", 10, None, solo),  # al apagar el equipo tampoco se para con SIGTERM
+        for resultado, minutos, parado, dice, en_la_lista in (
+            ("exit-code exited 1\n", 29.5, None, solo, "fallo"),
+            ("exit-code exited 1\n", 10, "2026-12-21T17:30:00+01:00", solo, "fallo"),
+            ("signal killed KILL\n", 10, "2026-12-21T17:30:00+01:00", a_mano, "panel"),
+            ("timeout killed KILL\n", 30.1, None, por_el_tope, "tope"),
+            ("timeout killed KILL\n", 30.1, "2026-12-21T17:21:00+01:00", por_el_tope, "tope"),
+            ("timeout killed KILL\n", 10, None, solo, "nadie"),  # al apagar el equipo tampoco se para con SIGTERM
         ):
             with self.subTest(resultado=resultado, minutos=minutos, parado=parado):
                 fin.write_text(resultado, encoding="utf-8")
                 os.utime(fin, (DESDE + minutos * 60,) * 2)
                 informe.anotar_parada(self.configuracion.datos, "0a1b2c3d", parado)
                 self.assertIn(dice, self.pedir("GET", "/api/informe?nombre=Demo&id=0a1b2c3d")[1]["informe"])
+                self.assertEqual(self.suyo()["paro"], en_la_lista)
 
     def test_si_no_se_entiende_como_acabo_hay_lista_e_informe_y_cuenta_lo_que_consta(self):
         self.de_opencode()

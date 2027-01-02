@@ -327,6 +327,30 @@ const PRUEBAS = {
     assert.ok(!desactivado('arrancar-web'));
     assert.equal(cuantas.ordenes, 1, 'se repite sola');
   },
+  async 'por qué paró un agente'() {
+    const laFila = (id) => {
+      let nodo = elBoton(`registro-${id}`);
+      while (nodo.tagName !== 'LI') nodo = nodo.padre;
+      return nodo.textContent;
+    };
+    const CAUSA = /tope|panel|fallo|consta/;
+    const DONDE = { true: 'Cómo acabó y lo que hizo están en su informe.', false: 'Lo que dejó dicho está en el registro.' };
+    for (const auto of [true, false]) {
+      for (const [paro, dice] of [
+        ['tope', 'La paró el tope de tiempo. '], ['panel', 'La pararon desde el panel. '], ['fallo', 'Se paró sola por un fallo. '],
+        ['nadie', 'No consta por qué se paró. '], ['no consta', 'No consta por qué se paró. '],
+        ['otra cosa', ''], [undefined, ''], // de un servidor más nuevo, y de uno de antes
+      ]) {
+        const id = `p-${auto}-${paro}`;
+        await conAgente({ id, auto, paro, estado: 'parado' });
+        const fila = laFila(id);
+        assert.ok(fila.includes(dice + DONDE[auto]), `${paro}: ${fila}`);
+        if (!dice) assert.doesNotMatch(fila, CAUSA);
+      }
+    }
+    await conAgente({ id: 'acabado', estado: 'terminado', paro: 'tope' }); // ya había acabado su turno
+    assert.doesNotMatch(laFila('acabado'), CAUSA);
+  },
   async 'orden a un agente'() {
     const casos = [
       ['parar', { vivo: true, estado: 'trabajando' }, { estado: 'parado' }],

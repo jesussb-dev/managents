@@ -169,6 +169,11 @@ class ElRegistroQueNoContesta(ConLaPagina):
         self.comprobar("cambiar de proyecto")
 
 
+class LosAgentes(ConLaPagina):
+    def test_del_parado_se_dice_por_que_paro_solo_si_consta(self):
+        self.comprobar("por qué paró un agente")
+
+
 class LasOrdenesQueNoContestan(ConLaPagina):
     def test_la_de_un_servicio_devuelve_sus_botones_y_no_dice_que_haya_fallado(self):
         self.comprobar("orden a un servicio")

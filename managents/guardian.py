@@ -50,9 +50,12 @@ MENSAJES = {
         "fusion_local": "Aquí faltan {faltan} de {total} órdenes de prueba. Con ese commit puesto y sin cambios: managents reglas probar",
         "fusion_otra_via": "se fusiona y se sube con una PR y «gh pr merge», que es donde se miran las pruebas.",
         "fusion_proteccion": "la protección de «{principal}» y las reglas del repo (rulesets) las cambia la persona, desde su terminal o en la web de GitHub, no el agente.",
+        "fusion_nombre": "el nombre de «{principal}» lo cambia la persona, desde su terminal o en la web de GitHub, no el agente.",
+        "fusion_repo": "el nombre del repo, su visibilidad, si está archivado y cuál es su rama principal lo cambia la persona, desde su terminal o en la web de GitHub, no el agente.",
+        "fusion_organizacion": "las reglas de una organización (rulesets) valen también para sus repos, y las cambia la persona, desde su terminal o en la web de GitHub, no el agente.",
         "proteccion": "En {repo} están puestas las reglas de ManAgents: {motivo}",
-        "proteccion_sin_principal": "la protección de sus ramas y las reglas del repo (rulesets) las cambia la persona, desde su terminal o en la web de GitHub, no el agente. No consta cuál es la rama principal, y por eso cuentan todas: lo apunta la persona con «managents reglas activar».",
-        "proteccion_sin_saber": "No se sabe a qué repo o a qué rama va «{orden}», y puede cambiar la protección de la rama principal de uno con las reglas de ManAgents puestas, que es cosa de la persona. Si no es ese, repítela con la ruta entera escrita, también la rama: «gh api … repos/dueño/repo/…».",
+        "proteccion_sin_principal": "la protección de sus ramas, su nombre y las reglas del repo (rulesets) los cambia la persona, desde su terminal o en la web de GitHub, no el agente. No consta cuál es la rama principal, y por eso cuentan todas: lo apunta la persona con «managents reglas activar».",
+        "proteccion_sin_saber": "No se sabe a qué repo o a qué rama va «{orden}», y puede cambiar la protección de la rama principal de uno con las reglas de ManAgents puestas, o el repo mismo, que es cosa de la persona. Si no es ese, repítela con la ruta entera escrita, también la rama: «gh api … repos/dueño/repo/…».",
         "ci_nada": "no ha corrido sobre ese commit",
         "ci_mal": "sin acabar o en rojo ({cuales})",
         "ci_saltada": "no ha llegado a probar nada",
@@ -62,6 +65,8 @@ MENSAJES = {
         "carpeta": "No se sabe en qué carpeta actúa «{orden}»: depende de una variable o de otra orden, o esa carpeta aún no existe. Repítela sola y con la ruta entera: «cd /ruta/entera && …» o «git -C /ruta/entera …».",
         "repo": "No se sabe a qué repo va «{orden}». Repítela con el repo escrito y la PR por su número: «gh -R dueño/repo …».",
         "ruta": "No se sabe dónde escribe «{orden}»: la ruta de la API depende de una variable, de otra orden o de la rama en la que estés, y puede ser una fusión, la rama principal o su protección. Repítela con la ruta entera escrita, también la rama: «gh api … repos/dueño/repo/…».",
+        "campos": "No se ve qué le cambia al repo «{orden}»: los campos llegan de un fichero, de otra orden o de una variable, y el nombre, la visibilidad, el archivado y la rama principal los cambia la persona. Repítela con cada campo escrito: «gh api -X PATCH repos/dueño/repo -f description=…».",
+        "repo_entero": "No se sabe a qué repo va «{orden}», y puede ser uno con las reglas de ManAgents puestas. Repítela con el repo escrito entero: «dueño/repo».",
         "mutacion": "No se sabe a qué repo va «{orden}»: esa mutación lo dice con un identificador, y puede ser uno con puerta de fusión. Fusiona con «gh pr merge N -R dueño/repo --match-head-commit …», y para lo demás usa la API con el repo escrito: «gh api … repos/dueño/repo/…».",
         "rota": "{ruta}: {error}",
     },
@@ -82,9 +87,12 @@ MENSAJES = {
         "fusion_local": "Here, {faltan} of {total} test commands are missing. With that commit checked out and no changes: managents reglas probar",
         "fusion_otra_via": "merging and uploading go through a PR and “gh pr merge”, which is where the tests are checked.",
         "fusion_proteccion": "the protection of “{principal}” and the repo's rulesets are changed by the person, from their terminal or on GitHub's website, not by the agent.",
+        "fusion_nombre": "the name of “{principal}” is changed by the person, from their terminal or on GitHub's website, not by the agent.",
+        "fusion_repo": "the repo's name, its visibility, whether it is archived and which branch is the main one are changed by the person, from their terminal or on GitHub's website, not by the agent.",
+        "fusion_organizacion": "an organization's rulesets also apply to its repos, and they are changed by the person, from their terminal or on GitHub's website, not by the agent.",
         "proteccion": "The ManAgents rules are on in {repo}: {motivo}",
-        "proteccion_sin_principal": "the protection of its branches and the repo's rulesets are changed by the person, from their terminal or on GitHub's website, not by the agent. Its main branch is not on record, so all of them count: the person records it with “managents reglas activar”.",
-        "proteccion_sin_saber": "It is not known which repo or which branch “{orden}” goes to, and it may change the protection of the main branch of one with the ManAgents rules on, which is up to the person. If it is not that one, repeat it with the full path written out, the branch too: “gh api … repos/owner/repo/…”.",
+        "proteccion_sin_principal": "the protection of its branches, their names and the repo's rulesets are changed by the person, from their terminal or on GitHub's website, not by the agent. Its main branch is not on record, so all of them count: the person records it with “managents reglas activar”.",
+        "proteccion_sin_saber": "It is not known which repo or which branch “{orden}” goes to, and it may change the protection of the main branch of one with the ManAgents rules on, or the repo itself, which is up to the person. If it is not that one, repeat it with the full path written out, the branch too: “gh api … repos/owner/repo/…”.",
         "ci_nada": "it has not run on that commit",
         "ci_mal": "unfinished or failed ({cuales})",
         "ci_saltada": "it did not get to test anything",
@@ -94,6 +102,8 @@ MENSAJES = {
         "carpeta": "It is not known which folder “{orden}” acts on: it depends on a variable or on another command, or that folder does not exist yet. Repeat it on its own and with the full path: “cd /full/path && …” or “git -C /full/path …”.",
         "repo": "It is not known which repo “{orden}” goes to. Repeat it with the repo written out and the PR by its number: “gh -R owner/repo …”.",
         "ruta": "It is not known where “{orden}” writes: the API path depends on a variable, on another command or on the branch you are on, and it may be a merge, the main branch or its protection. Repeat it with the full path written out, the branch too: “gh api … repos/owner/repo/…”.",
+        "campos": "It is not visible what “{orden}” changes in the repo: the fields come from a file, another command or a variable, and the name, the visibility, the archiving and the main branch are changed by the person. Repeat it with every field written out: “gh api -X PATCH repos/owner/repo -f description=…”.",
+        "repo_entero": "It is not known which repo “{orden}” goes to, and it may be one with the ManAgents rules on. Repeat it with the full repo written out: “owner/repo”.",
         "mutacion": "It is not known which repo “{orden}” goes to: that mutation names it with an identifier, and it may be one with a merge gate. Merge with “gh pr merge N -R owner/repo --match-head-commit …”, and for anything else use the API with the repo written out: “gh api … repos/owner/repo/…”.",
         "rota": "{ruta}: {error}",
     },
@@ -1576,8 +1586,16 @@ _CON_VALOR = {
     "-A", "--author-email", "-b", "--body", "-F", "--body-file", "-t", "--subject", "--match-head-commit", "-R", "--repo",
     "-X", "--method", "-f", "--raw-field", "--field", "-H", "--header", "--input", "-q", "--jq", "--template", "--cache", "--hostname", "-p", "--preview",
 }
+# Las de `gh repo edit`, `rename` y `archive`, donde `-h` y `--template` no son lo mismo.
+_CON_VALOR_DE_REPO = {
+    "-R", "--repo", "-d", "--description", "-h", "--homepage", "--add-topic", "--remove-topic", "--default-branch", "--visibility", "--squash-merge-commit-message",
+}
+_DE_CAMPO = {"-f", "-F", "--field", "--raw-field"}
+# Los campos de `PATCH repos/dueño/repo` que solo cambia la persona. Con otro nombre, el guardián ya no reconocería el repo.
+_DEL_REPO = {"default_branch", "private", "visibility", "archived", "name"}
 _SIN_SABER = "\0"  # detrás de una palabra de `gh` de la que no se sabe lo que vale
-_MUTACIONES = re.compile(r"mergePullRequest|mergeBranch|enablePullRequestAutoMerge|createCommitOnBranch|updateRefs?\b|(?:create|update|delete)(BranchProtectionRule|RepositoryRuleset)\b")
+# El primer grupo es la protección; el segundo, el repo mismo. `updateRepository` no cambia ni la visibilidad ni la rama principal: solo el nombre.
+_MUTACIONES = re.compile(r"mergePullRequest|mergeBranch|enablePullRequestAutoMerge|createCommitOnBranch|updateRefs?\b|(?:create|update|delete)(BranchProtectionRule|RepositoryRuleset)\b|((?:un)?archiveRepository|updateRepository)\b")
 # Un trozo de la ruta de `gh api` que pone una variable u otra orden. Si no se ve dónde acaba, llega hasta el final.
 _HUECO = re.compile(r"\$\((?:[^()]|\([^()]*\))*\)|\$\(.*|`[^`]*`?|\$(?:\{[^}]*\}|\w+|[^\w/?])?", re.S)
 # Lo que cuelga de la protección de una rama en la API de GitHub, y con qué métodos se cambia. Leerla es siempre GET.
@@ -1586,10 +1604,11 @@ _DE_LA_PROTECCION = (
     ("PATCH DELETE", "/required_status_checks"), ("POST PUT DELETE", "/required_status_checks/contexts"), ("DELETE", "/restrictions"),
     *(("POST PUT DELETE", f"/restrictions/{quienes}") for quienes in ("apps", "teams", "users")),
 )
-# Lo que por la API fusiona, mueve la rama principal o cambia lo que la protege: con qué métodos, y un ejemplo de su ruta dentro del repo.
+# Lo que por la API fusiona, mueve la rama principal, le cambia el nombre o cambia lo que la protege: con qué métodos, y un ejemplo de su
+# ruta dentro del repo.
 _VIAS = (
     ("PUT", "pulls/7/merge"), ("POST", "merges"), ("POST", "merge-upstream"), ("PUT DELETE", "contents/x"), ("PATCH DELETE", "git/refs/heads/{principal}"),
-    ("POST", "rulesets"), ("PUT DELETE", "rulesets/{numero}"), *((metodos, f"branches/{{principal}}/protection{resto}") for metodos, resto in _DE_LA_PROTECCION),
+    ("POST", "branches/{principal}/rename"), ("POST", "rulesets"), ("PUT DELETE", "rulesets/{numero}"), *((metodos, f"branches/{{principal}}/protection{resto}") for metodos, resto in _DE_LA_PROTECCION),
 )
 _DE_GITHUB = re.compile(r"(?i)^mcp__.*github.*__(merge_pull_request|enable_pr_auto_merge|push_files|create_or_update_file|delete_file)$")
 
@@ -1679,7 +1698,7 @@ def _puede_ser_una_via(ruta, metodo, principal):
             # `repos/$R/…` suele llevar el dueño y el nombre en la misma variable: el tramo que sigue ya no es del repo.
             juntos = _SIN_SABER in tramos[1] and _SIN_SABER not in tramos[2]
             ruta = "/".join(["repos/yo/x", *tramos[2 if juntos else 3 :]])
-        elif metodo in ("PATCH", "DELETE"):  # cambia o borra el repo mismo
+        elif metodo in ("PATCH", "DELETE"):  # cambia el repo mismo, que lo mira `_cambia_el_repo`, o lo borra
             return False
         else:
             ruta = f"repos/{_SIN_SABER}"
@@ -1691,11 +1710,40 @@ def _puede_ser_una_via(ruta, metodo, principal):
     return any((metodo in suyos or "$" in metodo) and _encaja(trozos, f"repos/yo/x/{ejemplo}") for suyos, ejemplo in ejemplos)
 
 
+def _cambia_el_repo(ruta, opciones):
+    """Si `gh api` escribe en `repos/dueño/repo` alguno de `_DEL_REPO`. `SinSaber` si no se ve qué campos lleva. En una ruta que puede ser
+    otra cosa (`$BASE`, `repos/$R/labels`) solo cuentan los que a la vista no son más que de un repo."""
+    ruta, *sueltas = ruta.split(" ")  # `gh` admite una ruta: lo que no se sabe detrás de ella son más opciones
+    tramos = ruta.split("/")
+    huecos = [bool(re.search(rf"[$`{_SIN_SABER}]", tramo)) for tramo in tramos]  # también en la orden tal como está escrita
+    if len(tramos) > 3 or tramos[0] != "repos" and not huecos[0]:
+        return False
+    seguro = tramos[0] == "repos" and huecos[1:] != [True, False]
+    if not seguro and tramos[-1] in ("generate", "repos"):  # crean otro, y dicen si es privado
+        return False
+    claves = [(re.match(r"[^=\[]*", campo)[0], campo.endswith(_SIN_SABER)) for campo in opciones.get("campos", ())]
+    if {clave for clave, _ in claves} & (_DEL_REPO if seguro else _DEL_REPO - {"name"}):
+        return True
+    sin_ver = any(dudosa and re.search(r"[$`*?{]", clave) for clave, dudosa in claves) or any(_SIN_SABER in suelta for suelta in sueltas)
+    if seguro and (sin_ver or "--input" in opciones):
+        raise SinSaber("campos")
+    return False
+
+
+def _mutaciones(texto):
+    """La clave de por qué no puede ir cada una de las mutaciones de `gh api graphql` que se miran."""
+    nombres = [hallado.start() for hallado in re.finditer(r"\bname\s*:", texto)]
+    return [
+        "fusion_proteccion" if una[1] else "fusion_repo" if una[2] else "fusion_otra_via" for una in _MUTACIONES.finditer(texto)
+        if una[2] != "updateRepository" or nombres and nombres[-1] > una.start()
+    ]
+
+
 def _repo_de_la_mutacion(texto):
     """El `dueño/repo` al que va una mutación de `gh api graphql`; None si no lo dice. Solo `createCommitOnBranch` puede
     nombrarlo: las demás llevan el identificador de la PR, de la rama o del repo, que no se entiende sin preguntar a GitHub."""
     dichos = [re.match(r"[\]\s:=\"']*([\w.-]+/[\w.-]+)", resto) for resto in texto.split("repositoryNameWithOwner")[1:]]
-    if len(dichos) < len(_MUTACIONES.findall(texto)) or not all(dichos):
+    if len(dichos) < len(_mutaciones(texto)) or not all(dichos):
         return None
     repos = {dicho[1].lower() for dicho in dichos}
     return repos.pop() if len(repos) == 1 else None
@@ -1965,6 +2013,14 @@ class Activados:
         ramas = {principal for _, principal in suyos}
         return (suyos[0][0], ramas.pop() if len(ramas) == 1 else "") if suyos else None
 
+    def de_organizacion(self, duena):
+        """Lo mismo, con el primer repo apuntado de esa organización (`duena`, con su servidor delante si se sabe), o None."""
+        for suyo in (suyo for uno in self.todos() for suyo in uno["repos"]):
+            suya = suyo.rpartition("/")[0]
+            if suya == duena or "/" not in duena and suya.endswith(f"/{duena}"):
+                return suyo, ""
+        return None
+
     def de_carpeta(self, carpeta):
         """Lo mismo, del proyecto de esa carpeta. Si las reglas están puestas lo dice su git: el apunte puede faltar."""
         if not os.path.isdir(carpeta) or not activado(self.propia / "guardian.py", carpeta):
@@ -2019,9 +2075,9 @@ def _puede_ser_direccion(pr):
     return direccion or bool(pr) and pr[0].endswith(_SIN_SABER) and "https://".startswith(a_la_vista)
 
 
-def _de_gh(partes):
-    """(palabras sueltas, opciones → valor) de lo que va detrás de `gh`."""
-    palabras, opciones, partes = [], {}, list(partes)
+def _de_gh(partes, con_valor=_CON_VALOR):
+    """(palabras sueltas, opciones → valor) de lo que va detrás de `gh`. En `campos`, los de `gh api`, que se repiten."""
+    palabras, opciones, partes, campos = [], {}, list(partes), []
     while partes:
         parte = partes.pop(0)
         if not parte.startswith("-") or parte == "-":
@@ -2029,13 +2085,16 @@ def _de_gh(partes):
         elif parte.startswith("--") and "=" in parte:
             clave, _, valor = parte.partition("=")
             opciones[clave] = valor
-        elif parte in _CON_VALOR:
+            campos += [valor] if clave in _DE_CAMPO else []
+        elif parte in con_valor:
             opciones[parte] = partes.pop(0) if partes else ""
-        elif not parte.startswith("--") and parte[:2] in _CON_VALOR:
+            campos += [opciones[parte]] if parte in _DE_CAMPO else []
+        elif not parte.startswith("--") and parte[:2] in con_valor:
             opciones[parte[:2]] = parte[2:].removeprefix("=")  # `-XPUT`
+            campos += [opciones[parte[:2]]] if parte[:2] in _DE_CAMPO else []
         else:
             opciones[parte] = ""
-    return palabras, opciones
+    return palabras, opciones | ({"campos": campos} if campos else {})
 
 
 # ---------------------------------------------------------------- los ajustes de Claude Code
@@ -2370,13 +2429,16 @@ class Guardian:
             # También tal como está escrita: una variable no quita la puerta de la carpeta.
             for lectura in [sabida] if carpeta is None or sabida == escrita else [sabida, escrita]:
                 try:
-                    suyo = self._no_deja_la_puerta(orden, *lectura, carpeta) or self._no_deja_la_proteccion(orden, *lectura, carpeta)
+                    suyo = (
+                        self._no_deja_la_puerta(orden, *lectura, carpeta) or self._no_deja_la_proteccion(orden, *lectura, carpeta)
+                        or self._no_deja_el_repo(*lectura, carpeta)
+                    )
                 except SinPuerta as error:
                     return "deny", self._di("sin_puerta", ruta=error)
                 except SinSaber as error:
                     suyo = self._sin_saber(str(error), orden)
                 motivo = motivo or suyo
-        if motivo and orden.partes[1:2] != ["api"] and self.memoria.gastar("puerta-fusion", "claude"):
+        if motivo and orden.partes[1:2] not in (["api"], ["repo"]) and self.memoria.gastar("puerta-fusion", "claude"):
             return None
         return motivo and ("deny", motivo)
 
@@ -2439,7 +2501,7 @@ class Guardian:
         return repo, por_ruta or servidor.endswith(_SIN_SABER) or bool(re.search(r"(?:^|/)repos/[^/\s]*(?:/[^/\s]*)?[$`]", ruta)), por_ruta
 
     def _no_deja_la_proteccion(self, orden, partes, puestas, carpeta):
-        """Por qué no puede cambiar una orden de `gh api` lo que protege un repo que tiene las reglas y no la puerta, o None: GitHub
+        """Por qué no puede cambiar una orden de `gh api` un repo que tiene las reglas y no la puerta, o lo que lo protege, o None: GitHub
         exige ahí las pruebas mientras nadie se lo quite. Lo demás, fusionar incluido, lo decide GitHub. `SinSaber` si depende de
         algo que no se sabe."""
         palabras, opciones = _de_gh(partes)
@@ -2450,13 +2512,23 @@ class Guardian:
             try:
                 return self._escribe_en_la_principal(palabras, opciones, orden, principal, solo_proteccion=True)
             except SinSaber as error:
-                raise SinSaber("proteccion_sin_saber") from error
+                raise SinSaber("campos" if str(error) == "campos" else "proteccion_sin_saber") from error
 
+        clave = None
         with suppress(SinSaber):  # lo primero, que no pregunta nada a nadie: casi ninguna orden pasa de aquí
-            if not la_cambia():
+            clave = la_cambia()
+            if not clave:
                 return None
-        activados = Activados(self.propia)
-        repo, sin_saber, _ = self._repo_de_la_api(orden, palabras, puestas, self._servidor(opciones, puestas))
+        activados, servidor = Activados(self.propia), self._servidor(opciones, puestas)
+        repo, sin_saber, _ = self._repo_de_la_api(orden, palabras, puestas, servidor)
+        if clave == "fusion_organizacion":
+            dicha = re.match(r"(?:https?://([^/:\s]+)[^/]*/(?:api/v3/)?|/)?orgs/([\w.-]+)/", palabras[1])
+            if dicha and not sin_saber:
+                # Desde la carpeta de un proyecto con reglas, la de cualquiera: su repo puede no estar apuntado.
+                duena = _con_su_servidor(dicha[1] or servidor, f"{dicha[2]}/x").removesuffix("/x")
+                suyo = activados.de_organizacion(duena) or activados.de_carpeta(carpeta)
+                return suyo and self._di("proteccion", repo=suyo[0], motivo=self._di(clave))
+            sin_saber = True
         if sin_saber:  # si lo que no se sabe es la carpeta, ya se ha rechazado por eso
             suyo = None
         elif puerta_de_repo(self.propia, repo) if repo else puerta_de_carpeta(self.propia, carpeta):
@@ -2470,10 +2542,47 @@ class Guardian:
                 raise SinSaber("proteccion_sin_saber")
             return None
         nombre, principal = suyo
-        if not la_cambia(principal):
+        clave = la_cambia(principal)
+        if not clave:
             return None
-        motivo = self._di("fusion_proteccion" if principal else "proteccion_sin_principal", principal=principal)
+        motivo = self._di(clave if principal or clave == "fusion_repo" else "proteccion_sin_principal", principal=principal)
         return self._di("proteccion", repo=nombre, motivo=motivo)
+
+    def _no_deja_el_repo(self, partes, puestas, carpeta):
+        """Por qué no puede cambiar `gh repo` el nombre, la visibilidad, el archivado o la rama principal de un repo con las reglas o con la
+        puerta, o None."""
+        palabras, opciones = _de_gh(partes, _CON_VALOR_DE_REPO)
+        if palabras[:1] != ["repo"] or "--help" in opciones:
+            return None
+        que, por_variable = "".join(palabras[1:2]), puestas.get("GH_REPO") or ""
+        if que == "edit":
+            cambia = {"--default-branch", "--visibility"} & set(opciones)
+        else:
+            cambia = que in ("archive", "unarchive", "rename") and "-h" not in opciones
+        if not cambia:
+            return None
+        if que == "rename":  # lo que lleva suelto es el nombre nuevo
+            dichos = [opciones.get("-R") or opciones.get("--repo") or por_variable]
+        else:  # estas no dicen que miren `GH_REPO`: en la duda, el suyo y el de la carpeta
+            dichos = palabras[2:3] or [*filter(None, [por_variable]), ""]
+        activados, servidor = Activados(self.propia), self._servidor(opciones, puestas)
+        for dicho in dichos:
+            repo = repo_de(dicho.removesuffix(_SIN_SABER), servidor) if dicho else None
+            # Un nombre sin dueño es del usuario de `gh`, que aquí no se sabe cuál es.
+            sin_saber = "$" in repo if repo else dicho.endswith(_SIN_SABER) or re.fullmatch(r"[\w.-]+", dicho)
+            if sin_saber or dicho and servidor.endswith(_SIN_SABER):
+                if activados.todos() or any((self.propia / "puertas").glob("*.json")):
+                    raise SinSaber("repo_entero")
+                continue
+            if not repo and carpeta is None:
+                raise SinSaber("carpeta")
+            puerta = puerta_de_repo(self.propia, repo) if repo else puerta_de_carpeta(self.propia, carpeta)
+            if puerta:
+                return self._otra_via(puerta, "fusion_repo")[1]
+            suyo = activados.de_repo(repo) if repo else activados.de_carpeta(carpeta)
+            if suyo:
+                return self._di("proteccion", repo=suyo[0], motivo=self._di("fusion_repo"))
+        return None
 
     def _no_se_fusiona(self, puerta, pr, opciones, orden, carpeta):
         """Por qué no se puede fusionar esa PR, o None si las pruebas de su commit constan en verde."""
@@ -2504,14 +2613,12 @@ class Guardian:
     @staticmethod
     def _escribe_en_la_principal(palabras, opciones, orden, principal=None, solo_proteccion=False):
         """La clave de por qué no puede ir una llamada a la API: fusiona o mueve la rama principal sin pasar por `gh pr merge`, o
-        cambia lo que la protege. None si no hace nada de eso. Sin saber cuál es la principal, cualquiera. Con `solo_proteccion`, lo
-        segundo, y de las rutas que no se saben enteras solo cuentan las que a la vista ya van de eso.
-        `SinSaber` si depende de un trozo de la ruta que no se sabe."""
+        cambia lo que la protege, su nombre o el repo mismo. None si no hace nada de eso. Sin saber cuál es la principal, cualquiera. Con
+        `solo_proteccion`, todo menos fusionarla o moverla, y de las rutas que no se saben enteras solo cuentan las que a la vista ya van de eso.
+        `SinSaber` si depende de un trozo de la ruta o de unos campos que no se saben."""
         if palabras[1:2] == ["graphql"]:
-            mutaciones = _MUTACIONES.findall(orden.texto)  # de cada una, lo que cambia de la protección, o vacío
-            if not any(mutaciones) if solo_proteccion else not mutaciones:
-                return None
-            return "fusion_proteccion" if solo_proteccion or all(mutaciones) else "fusion_otra_via"
+            mutaciones = [una for una in _mutaciones(orden.texto) if una != "fusion_otra_via" or not solo_proteccion]
+            return "fusion_otra_via" if "fusion_otra_via" in mutaciones else next(iter(mutaciones), None)
         metodo = (opciones.get("-X") or opciones.get("--method") or "").upper()
         con_datos = {"-f", "-F", "--field", "--raw-field", "--input"} & set(opciones)
         if metodo == "GET" or not metodo and not con_datos:
@@ -2525,9 +2632,15 @@ class Guardian:
 
             ruta = unquote(ruta)
         # De unas reglas no se ve a qué ramas afectan. Y solo colgando del repo: `heads/rulesets` es una rama.
+        if re.match(r"orgs/[^/]*/rulesets(?:/[^/]*)?$", ruta):
+            return "fusion_organizacion"
+        if re.match(rf"(?:[^/]*/){{1,3}}branches/{escrita}/rename$", ruta):
+            return "fusion_nombre"
         if re.match(rf"(?:[^/]*/){{1,3}}(?:branches/{escrita}/protection(?:/|$)|rulesets(?:/[^/]*)?$)", ruta):
             return "fusion_proteccion"
-        if solo_proteccion and not re.search(r"/branches/|/rulesets|/protection(?:/|$)", ruta):
+        if _cambia_el_repo(ruta, opciones):  # con el método que sea: ahí no va otro que lleve campos
+            return "fusion_repo"
+        if solo_proteccion and not re.search(r"/branches/|/rulesets|/protection(?:/|$)|/rename$", ruta):
             return None  # `repos/yo/demo/$RESTO` puede ser cualquier cosa
         if not principal:
             a_la_vista = re.search(rf"/branches/([^/{_SIN_SABER}]+)", ruta)

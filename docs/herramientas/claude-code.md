@@ -99,7 +99,11 @@ otro provisional, que la buscaría por su worktree y su nombre ([por qué](../di
 - **Modelos.** Un modelo desconocido no se rechaza al arrancar, sino al trabajar. El panel ofrece una lista
   cerrada: `fable`, `opus`, `sonnet` y `haiku`, que abren el último de cada familia.
 - **Carpeta del agente.** Su sesión tiene como carpeta el worktree, no el repo. ManAgents pide todas las
-  sesiones y filtra las del proyecto.
+  sesiones y filtra las del proyecto. Sin proceso (parada, o recién caída) vuelve a salir con la del repo.
+- **Proceso caído.** Si se cae el de un agente, Claude Code lo levanta solo a los diez segundos o así; mientras, sale como
+  `working` o `blocked` y sin `pid`. Si cae también su servicio de fondo, sale como `failed` y no vuelve (visto en la 2.1.358).
+- **El tope y `daemon-reload`.** Un `systemctl --user daemon-reload` hace que el tope empiece a contar de nuevo: el agente se
+  para más tarde, no se queda sin tope.
 - **Sesiones dentro de sesiones.** Claude Code marca el entorno de lo que lanza. Una sesión que hereda esas
   marcas no guarda su transcripción, así que ManAgents las quita de su propio entorno al arrancar: ni las
   sesiones, ni la terminal externa, ni el editor, ni los agentes las reciben.

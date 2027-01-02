@@ -8,6 +8,7 @@ import json
 import os
 import pwd
 import shlex
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -275,6 +276,95 @@ class Lanzar(Base):
         (orden,) = self.lanzadas("systemd-run")
         self.assertIn(f'InaccessiblePaths="{self.raiz / "managents"}"', orden)
         self.assertTrue((self.raiz / "managents").is_dir())  # una carpeta que no está no se puede ocultar
+
+    def leidos_por_ssh(self, **ficheros):
+        """`ssh` dice que lee estos ficheros: {nombre: (dueño, permisos)}. Devuelve la ruta de cada uno."""
+        rutas = {}
+        for nombre, (dueno, permisos) in ficheros.items():
+            rutas[nombre] = ruta = (self.raiz / "etc" / f"{nombre}.conf").resolve()
+            ruta.parent.mkdir(exist_ok=True)
+            ruta.write_text(f"Host {nombre}\n", encoding="utf-8")
+            ruta.chmod(permisos)
+        duenos = {rutas[nombre]: dueno for nombre, (dueno, _) in ficheros.items()}
+        de_verdad = Path.stat
+
+        def stat(ruta, **mas):
+            datos = list(de_verdad(ruta, **mas))
+            datos[4] = duenos.get(ruta, datos[4])
+            return os.stat_result(datos)
+
+        cambio = mock.patch.object(Path, "stat", stat)
+        cambio.start()
+        self.addCleanup(cambio.stop)
+        lineas = ["OpenSSH_10.6p1", *(f"Reading configuration data {ruta}" for ruta in ["/etc/ssh/ssh_config", *rutas.values()])]
+        dicho = "".join(f"debug1: {linea}\r\n" for linea in lineas) * 2  # con `Match final` los lee dos veces
+        self.maquina.responder(["ssh", "-G", "-v"], servicios.Resultado(0, "host 127.0.0.1\n", dicho))
+        return rutas
+
+    def montadas(self):
+        (orden,) = self.lanzadas("systemd-run")
+        return [o.split("=", 1)[1] for o in orden if o.startswith("BindReadOnlyPaths=")]
+
+    def test_lo_de_root_que_lee_ssh_va_con_una_copia_suya_encima(self):
+        """Dentro de la unidad sale como de `nobody`, y `ssh` lo rechaza: sin las copias, `git fetch` por SSH falla."""
+        rutas = self.leidos_por_ssh(proxy=(0, 0o644), suyo=(os.getuid() or 1000, 0o644), cifrado=(0, 0o644))
+        antes = os.umask(0o002)  # el de muchos equipos: con él, el grupo podría escribir la copia y `ssh` no la querría
+        self.addCleanup(os.umask, antes)
+        self.lanzar()
+        copias = [self.carpeta / "0a1b2c3d" / "ssh" / f"{n}.conf" for n in (0, 1)]
+        self.assertEqual(self.montadas(), [f'"-{copias[0]}":"{rutas["proxy"]}"', f'"-{copias[1]}":"{rutas["cifrado"]}"'])
+        self.assertEqual([copia.read_text(encoding="utf-8") for copia in copias], ["Host proxy\n", "Host cifrado\n"])
+        self.assertEqual([copia.stat().st_mode & 0o777 for copia in copias], [0o600, 0o600])
+
+    def test_lo_que_ssh_rechaza_tambien_fuera_no_se_copia(self):
+        """Lo que puede escribir cualquiera, o es de otro usuario, no se da por bueno por pasar por aquí."""
+        self.leidos_por_ssh(del_grupo=(0, 0o664), de_todos=(0, 0o646), de_otro=(os.getuid() + 1, 0o644))
+        self.lanzar()
+        self.assertEqual(self.montadas(), [])
+
+    def test_sin_ssh_o_si_no_contesta_el_agente_se_lanza_igual(self):
+        for respuesta in (FileNotFoundError(2, "No existe"), servicios.Resultado(None, "", ""), servicios.Resultado(255, "", "Bad configuration option\n")):
+            with self.subTest(respuesta):
+                self.maquina.ordenes.clear()
+                shutil.rmtree(self.carpeta, ignore_errors=True)
+                self.maquina.responder(["ssh"], respuesta)
+                self.lanzar()
+                self.assertEqual(self.montadas(), [])
+
+    def test_con_comillas_en_la_ruta_no_se_monta(self):
+        """systemd no sabe leerlas en esta propiedad (`"`, la 262; `'`, la 255), y no arrancaría la unidad."""
+        rutas = self.leidos_por_ssh(**{nombre: (0, 0o644) for nombre in ('con"doble', "con'simple", "con\\barra", "con espacio")})
+        self.lanzar()
+        (montada,) = self.montadas()
+        self.assertTrue(montada.endswith(f':"{rutas["con espacio"]}"'), montada)
+
+    def test_ssh_funciona_dentro_de_la_unidad_de_verdad(self):
+        """Con systemd y `ssh` de verdad, y solo si en este equipo falla sin las copias."""
+        suya, trabajo, falso = self.raiz / "suya", self.raiz / "trabajo", self.raiz / "falso"
+        trabajo.mkdir()
+        falso.write_text("#!/bin/sh\nexec ssh -G 127.0.0.1\n")
+        falso.chmod(0o755)
+        de_verdad = oa.AgentesDeOpenCode(self.carpeta)
+
+        def dentro(numero, copias):
+            orden = oa.orden_de_lanzamiento(
+                f"prueba-{os.getpid()}-{numero}", suya, trabajo, str(falso), "m", "n", "e", 1, {}, {"PATH": os.environ["PATH"]},
+                [trabajo, suya], self.raiz / "a.jsonl", copias,
+            )
+            for nombre in ("sucesos.jsonl", "errores.txt"):
+                (suya / nombre).write_text("")
+            try:
+                subprocess.run([orden[0], "--wait", *orden[1:]], capture_output=True, timeout=60)
+            except FileNotFoundError:
+                self.skipTest("hace falta systemd")
+            return (suya / "sucesos.jsonl").read_text(), (suya / "errores.txt").read_text()
+
+        suya.mkdir()
+        if "Bad owner or permissions" not in dentro(1, [])[1]:
+            self.skipTest("en este equipo no falla: no hay systemd de usuario, o `ssh` no incluye nada de root")
+        sucesos, errores = dentro(2, de_verdad._copias_para_ssh(suya))
+        self.assertNotIn("Bad owner", errores)
+        self.assertIn("hostname 127.0.0.1\n", sucesos)
 
     def test_si_el_disco_no_queda_de_solo_lectura_no_arranca(self):
         """systemd se salta el aislamiento sin avisar cuando no puede ponerlo: se mira antes de empezar."""
@@ -1064,19 +1154,20 @@ class ElPanel(ConServidor):
         ms = int(DESDE * 1000)
         poner_partes(self.datos_opencode, [("m1", "assistant", ms, ms + 1000, {"type": "text", "text": "Voy."})])
         fin = self.carpeta / "0a1b2c3d" / "fin"
-        for resultado, minutos, parado, dice in (
-            ("exit-code exited 1\n", 29.5, None, solo),
-            ("exit-code exited 1\n", 10, "2026-12-21T17:30:00+01:00", solo),
-            ("signal killed KILL\n", 10, "2026-12-21T17:30:00+01:00", a_mano),
-            ("timeout killed KILL\n", 30.1, None, por_el_tope),
-            ("timeout killed KILL\n", 30.1, "2026-12-21T17:21:00+01:00", por_el_tope),
-            ("timeout killed KILL\n", 10, None, solo),  # al apagar el equipo tampoco se para con SIGTERM
+        for resultado, minutos, parado, dice, en_la_lista in (
+            ("exit-code exited 1\n", 29.5, None, solo, "fallo"),
+            ("exit-code exited 1\n", 10, "2026-12-21T17:30:00+01:00", solo, "fallo"),
+            ("signal killed KILL\n", 10, "2026-12-21T17:30:00+01:00", a_mano, "panel"),
+            ("timeout killed KILL\n", 30.1, None, por_el_tope, "tope"),
+            ("timeout killed KILL\n", 30.1, "2026-12-21T17:21:00+01:00", por_el_tope, "tope"),
+            ("timeout killed KILL\n", 10, None, solo, "nadie"),  # al apagar el equipo tampoco se para con SIGTERM
         ):
             with self.subTest(resultado=resultado, minutos=minutos, parado=parado):
                 fin.write_text(resultado, encoding="utf-8")
                 os.utime(fin, (DESDE + minutos * 60,) * 2)
                 informe.anotar_parada(self.configuracion.datos, "0a1b2c3d", parado)
                 self.assertIn(dice, self.pedir("GET", "/api/informe?nombre=Demo&id=0a1b2c3d")[1]["informe"])
+                self.assertEqual(self.suyo()["paro"], en_la_lista)
 
     def test_si_no_se_entiende_como_acabo_hay_lista_e_informe_y_cuenta_lo_que_consta(self):
         self.de_opencode()

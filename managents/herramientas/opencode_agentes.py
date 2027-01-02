@@ -51,6 +51,9 @@ while :; do
     tail -n 1 "$${MANAGENTS_FIN%/*}/errores.txt" | grep -q "database is locked" || exit $$codigo
   n=$$((n + 1)); sleep 1
 done"""
+# `ssh` no mira de quién es su fichero principal, solo los que incluye y el de la persona.
+SSH_PRINCIPAL = Path("/etc/ssh/ssh_config")
+_LEIDO_POR_SSH = re.compile(r"debug1: Reading configuration data (/.+)")
 _CLAVES_DE_RESUMEN = ("command", "filePath", "name", "pattern", "url", "description", "prompt")
 
 
@@ -126,8 +129,18 @@ def _sin_la_llave_del_panel(entorno):
     return ["-p", f"InaccessiblePaths={lista_de_rutas([carpeta])}"]
 
 
+def _montadas(copias):
+    """Cada copia, en solo lectura encima de su original. El `-` es por si la copia ya no está: sin él, systemd no podría
+    ejecutar tampoco lo de al parar."""
+    return [
+        parte for copia, original in copias
+        for parte in ("-p", f"BindReadOnlyPaths={lista_de_rutas([f'-{copia}'])}:{lista_de_rutas([original])}")
+    ]
+
+
 def orden_de_lanzamiento(
-    identificador, carpeta, worktree, opencode, modelo, nombre, encargo, minutos, conf, entorno, escribibles, afirmaciones
+    identificador, carpeta, worktree, opencode, modelo, nombre, encargo, minutos, conf, entorno, escribibles, afirmaciones,
+    copias=(),
 ):
     """La unidad de systemd que ejecuta al agente. `carpeta` es la suya en los datos de ManAgents: ahí
     escribe systemd lo que sale (sus sucesos y sus errores) y cómo acabó (`fin`). Todo el disco es de solo
@@ -164,6 +177,7 @@ def orden_de_lanzamiento(
         "-p",
         f"ReadWritePaths={lista_de_rutas(escribibles)}",
         *_sin_la_llave_del_panel(entorno),
+        *_montadas(copias),
         "-p",
         f"ExecStartPre={antes}",
         "-p",
@@ -336,6 +350,31 @@ class AgentesDeOpenCode:
     def _git(self, *argumentos, donde, espera=servicios.ESPERA_DE_CONSULTA):
         return self._correr(["git", "-C", str(donde), *argumentos], espera=espera)
 
+    def _copias_para_ssh(self, suya):
+        """(copia, original) de cada fichero de root que `ssh` lee y que dentro de la unidad rechazaría: allí lo de root
+        sale como de `nobody`, y da «Bad owner or permissions» aunque nadie más pueda escribirlo. Una copia de la persona le
+        vale, y dice lo mismo. Cuáles son lo dice `ssh`, que sigue los `Include`. Si algo de esto falla, el agente se lanza
+        igual: solo le faltará `ssh`."""
+        try:  # una dirección y no un nombre, para que no lo busque en la red
+            dicho = self._correr(["ssh", "-G", "-v", "127.0.0.1"]).error
+        except Fallo:
+            return []
+        leidos = [hallado[1] for hallado in map(_LEIDO_POR_SSH.fullmatch, dicho.splitlines()) if hallado]
+        copias = []
+        for original in dict.fromkeys(Path(ruta).resolve() for ruta in leidos if Path(ruta) != SSH_PRINCIPAL):
+            copia = suya / "ssh" / f"{len(copias)}.conf"
+            if set(f"{copia}{original}") & set("\"'\\"):  # con comillas, systemd (255 y 262) no arranca la unidad
+                continue
+            with contextlib.suppress(OSError):
+                datos = original.stat()
+                if datos.st_uid != 0 or datos.st_mode & 0o022:  # lo que `ssh` rechaza también fuera se queda como está
+                    continue
+                copia.parent.mkdir(exist_ok=True)
+                copia.write_bytes(original.read_bytes())
+                copia.chmod(0o600)  # con un umask de 002, el grupo podría escribirla y `ssh` la rechazaría
+                copias.append((copia, original))
+        return copias
+
     def _activos(self, identificadores):
         """Cuáles tienen su unidad en marcha (o arrancando, o parándose)."""
         if not identificadores:
@@ -427,7 +466,7 @@ class AgentesDeOpenCode:
                 rutas_escribibles(
                     worktree, comun.salida.strip(), configuracion.boveda, afirmaciones, suya, self.datos, self.entorno
                 ),
-                afirmaciones,
+                afirmaciones, self._copias_para_ssh(suya),
             )
             lo_suyo = {
                 "tope": configuracion.tope_agente, "modelo": modelo, "afirmaciones": str(afirmaciones), "informe": str(guardado),

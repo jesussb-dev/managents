@@ -194,8 +194,25 @@ Por eso la segunda es la **unidad de systemd**, que deja todo el disco en solo l
 La unidad lleva también `PrivateUsers=yes`. El systemd de usuario no es root y solo puede montar el disco así dentro de
 un espacio de usuarios propio. Desde la 254 lo crea él; antes había que pedirlo, y sin pedirlo se saltaba el aislamiento
 (visto en la 249 y la 252). Lo que el agente crea sigue siendo del usuario, y git y los sockets a los que llega por su
-grupo funcionan. A cambio, lo de root y lo de otros usuarios sale como de `nobody`: `sudo` no funciona, y `ssh`
-tampoco si hay algún fichero en `/etc/ssh/ssh_config.d`.
+grupo funcionan. A cambio, lo de root y lo de otros usuarios sale como de `nobody`, y `sudo` no funciona.
+
+Por lo mismo `ssh` se negaba a empezar («Bad owner or permissions»), y con él `git fetch` por SSH: exige que los ficheros que
+incluye su configuración, como los de `/etc/ssh/ssh_config.d`, sean de root o de quien lo ejecuta. Basta cualquiera de las
+propiedades que aíslan el disco, porque todas traen ese espacio de usuarios, y un usuario normal no puede meter a root en él.
+Por eso, al lanzar, ManAgents pregunta a `ssh` qué ficheros lee, copia los de root en la carpeta del agente y la unidad monta
+cada copia, en solo lectura, encima de su original (`_copias_para_ssh`):
+
+- No se pierde nada de la configuración del sistema ni de la persona, ni se pisa su `core.sshCommand`, que es lo que pasaría con
+  un `GIT_SSH_COMMAND`.
+- No da acceso a nada nuevo: `ssh -F none`, que no lee esos ficheros, ya funcionaba. Llega a donde llegue la persona con las claves
+  que `ssh` pueda usar sin preguntar; no subir ni fusionar sigue dependiendo de sus permisos y sus instrucciones.
+- Lo que `ssh` rechazaría también fuera (lo puede escribir cualquiera, o es de otro usuario) no se copia.
+- Si no hay `ssh`, no contesta o la ruta lleva comillas, el agente se lanza sin las copias. Con ellas, systemd no arranca la
+  unidad: con la simple, la 255; con la doble, la 255 y la 262. Por si acaso, tampoco se montan con una barra invertida.
+- Comprobado, con OpenCode de mentira y un `sshd` local, en systemd 249, 252, 255 y 262 (OpenSSH 8.9, 9.2, 9.6 y 10.6): también con
+  espacios en la ruta, con un fichero incluido que incluye a otro y si falta una copia.
+- `~/.ssh` sigue en solo lectura: un servidor que no esté en `known_hosts` se rechaza, y con `ControlMaster` y su `ControlPath`
+  ahí, `ssh` falla.
 
 systemd puede omitir ese aislamiento sin avisar si no consigue aplicarlo. La unidad comprueba antes de
 empezar que la carpeta personal no se puede escribir y, si se puede, no arranca.
@@ -221,3 +238,4 @@ empezar que la carpeta personal no se puede escribir y, si se puede, no arranca.
 - Qué instrucciones mandan si hay `AGENTS.md` y `CLAUDE.md` a la vez.
 - Que ocultar la barra lateral una vez valga para las sesiones siguientes.
 - Versiones distintas de la 1.19.6.
+- Las copias para `ssh` con un systemd anterior al 249.

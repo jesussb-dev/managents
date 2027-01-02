@@ -2743,6 +2743,58 @@ class Agentes(ConServidor):
         self.hay(self.parada())
         self.assertEqual(self.como_acabo(), self.POR_EL_TOPE)
 
+    def paro(self):
+        (agente,) = self.listar()
+        self.assertEqual(agente["estado"], "parado")
+        return agente["paro"]
+
+    def test_la_lista_dice_por_que_paro_y_cambia_si_se_le_despierta_y_vuelve_a_pararse(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.assertNotIn("paro", self.listar()[0])
+        self.parar_a_mano()
+        self.assertEqual(self.paro(), "panel")
+        self.despierta_al_adjuntar()
+        self.assertNotIn("paro", self.listar()[0])
+        self.salta_el_tope([self.sesion(sessionId=OTRO_ID)])
+        self.hay(self.parada())
+        self.assertEqual(self.paro(), "tope")
+        for abierta in self.abiertas.lista():  # al pararlo acaba la suya
+            self.panel.cerrar_terminal(abierta["id"])
+        self.despierta_al_adjuntar()
+        self.hay(self.parada())
+        self.assertEqual(self.paro(), "nadie")
+
+    def test_la_lista_lo_dice_tambien_del_que_ya_esta_conservado(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.parar_a_mano()
+        self.assertEqual(self.conservar()[0], 200)
+        self.assertEqual((self.paro(), self.listar()[0]["conservado"]), ("panel", True))
+
+    def test_si_falla_al_averiguarlo_no_consta_y_la_lista_sale_igual(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        self.parar_a_mano()
+        with mock.patch.object(self.panel.herramienta, "como_se_paro", side_effect=RuntimeError("roto")):
+            self.assertEqual(self.paro(), "no consta")
+        self.assertEqual(self.paro(), "panel")
+        for marca in (self.configuracion.datos / "agentes").glob("*.tope"):
+            marca.unlink()
+        informe.apuntar(self.configuracion.datos, self.CORTO, {"tope": "treinta", "parado_a_mano": None})
+        self.duro(30)
+        self.assertEqual(self.paro(), "no consta")
+
+    def test_de_una_sesion_de_la_persona_no_se_deduce_el_tope_que_no_lleva(self):
+        self.acabado(*self.PRUEBAS, estado="working")
+        (self.configuracion.datos / "agentes" / f"{self.CORTO}.json").unlink()
+        for marca in (self.configuracion.datos / "agentes").glob("*.tope"):
+            marca.unlink()
+        self.duro(50)
+        self.hay(self.parada(name="Errores backend"))
+        self.assertEqual((self.listar()[0]["auto"], self.paro()), (False, "nadie"))
+        self.hay(self.sesion(sessionId=OTRO_ID, name="Errores backend"))
+        self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "parar", "id": self.CORTO})[0], 200)
+        self.hay(self.parada(name="Errores backend"))
+        self.assertEqual(self.paro(), "panel")
+
     def test_al_borrarlo_se_va_la_marca_de_su_tope(self):
         self.acabado(*self.PRUEBAS, self.FIN)
         self.assertEqual(self.pedir("POST", "/api/agente", {"proyecto": "Demo", "accion": "borrar", "id": self.CORTO})[0], 200)

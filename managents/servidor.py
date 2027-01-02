@@ -1083,6 +1083,8 @@ class Panel:
                 transcripcion = self._transcripcion(agente)
                 if transcripcion and transcripcion.turno_acabado:
                     agente.update(estado="terminado", sesion_parada=True)
+                _, final, paro = self._la_parada(agente, *informe.lo_apuntado(self.configuracion.datos, agente["id"]), transcripcion)
+                agente["paro"] = informe.por_que_paro(paro, final)
             # Despertada al adjuntarla: Claude Code dice que trabaja, pero está esperando a que se le conteste.
             elif agente["estado"] == "trabajando" and quieto:
                 transcripcion = self._transcripcion(agente)
@@ -1186,8 +1188,7 @@ class Panel:
                 continue
             if agente["auto"] and agente["estado"] != "trabajando" and not agente["conservado"]:
                 transcripcion = self._transcripcion(agente)
-                paro = self._la_parada(agente, *informe.lo_apuntado(self.configuracion.datos, agente["id"]), transcripcion)[2]
-                clave = (self._estado_del_informe(agente), transcripcion.fin if transcripcion else None, paro)
+                clave = (self._estado_del_informe(agente), transcripcion.fin if transcripcion else None, agente.get("paro"))
                 if self._informes.get(agente["id"]) == clave:
                     continue
                 try:
@@ -1530,11 +1531,18 @@ class Panel:
         return "parado" if agente.get("sesion_parada") else agente["estado"]
 
     def _la_parada(self, agente, apunte, fallo, transcripcion):
-        """(a_mano, final, quién lo paró) del último final del agente: `informe.de_la_parada` y `quien_lo_paro`."""
-        como = getattr(self._de_agentes(agente["herramienta"]), "como_se_paro", None)
-        a_mano, final = informe.de_la_parada(apunte, fallo, *(como(self.configuracion, agente["id"]) if como else (None, None)))
-        tope = apunte.get("tope") or self.configuracion.tope_agente
-        return a_mano, final, informe.quien_lo_paro(self._estado_del_informe(agente), transcripcion, tope, a_mano, final)
+        """(a_mano, final, quién lo paró) del último final del agente: `informe.de_la_parada` y `quien_lo_paro`. Si no se
+        puede averiguar, no consta: ni la lista ni el informe se quedan sin salir por eso."""
+        estado = self._estado_del_informe(agente)
+        if not agente["auto"]:  # las de la persona no llevan tope: de lo que duraron no se deduce que las parara
+            transcripcion = None
+        try:
+            como = getattr(self._de_agentes(agente["herramienta"]), "como_se_paro", None)
+            a_mano, final = informe.de_la_parada(apunte, fallo, *(como(self.configuracion, agente["id"]) if como else (None, None)))
+            tope = apunte.get("tope") or self.configuracion.tope_agente
+            return a_mano, final, informe.quien_lo_paro(estado, transcripcion, tope, a_mano, final)
+        except Exception:
+            return None, None, informe.quien_lo_paro(estado, None, None, None)
 
     def _ruta_del_informe(self, proyecto, agente, apunte):
         """Dónde está conservado o irá al conservarlo: la que se le dio al lanzarlo o, si no consta (es de antes, o no se

@@ -1156,6 +1156,14 @@ const TRABAJOS = {
   parado: { nombre: t('Parado sin acabar'), tono: 'text-oro', luz: 'bg-oro/70' },
   desconocido: { nombre: t('No se sabe'), tono: 'text-tinta-3', luz: 'bg-tinta-3/50' },
 };
+// Por qué paró (`paro`). Un servidor de antes no lo manda: entonces no se dice nada.
+const POR_QUE_PARO = {
+  tope: t('La paró el tope de tiempo.'),
+  panel: t('La pararon desde el panel.'),
+  fallo: t('Se paró sola por un fallo.'),
+  nadie: t('No consta por qué se paró.'),
+  'no consta': t('No consta por qué se paró.'),
+};
 
 // «Adjuntar» abre su sesión en una pestaña del panel, o lleva a la que ya la tiene; el de al lado, en Konsole.
 function botonesDeAdjuntar(agente, ocupado) {
@@ -1232,9 +1240,10 @@ function filaDeAgente(agente) {
           agente.desde && h('span', { clase: 'text-tinta-3' }, cuando(agente.desde)),
           etiquetaDeHerramienta(agente, t('Agente de {herramienta}', { herramienta: nombreDeHerramienta(agente.herramienta) }))),
         agente.estado === 'esperando' && h('p', { clase: 'mt-0.5 text-xs text-tinta-3' }, t('Adjunta la sesión para contestarle.')),
-        agente.estado === 'parado' && h('p', { clase: 'mt-0.5 text-xs text-tinta-3' }, agente.auto
-          ? t('La paró el tope de tiempo o alguien a mano. Cómo acabó y lo que hizo están en su informe.')
-          : t('La paró el tope de tiempo o alguien a mano. Lo que dejó dicho está en el registro.')),
+        agente.estado === 'parado' && h('p', { clase: 'mt-0.5 text-xs text-tinta-3' }, [
+          POR_QUE_PARO[agente.paro],
+          agente.auto ? t('Cómo acabó y lo que hizo están en su informe.') : t('Lo que dejó dicho está en el registro.'),
+        ].filter(Boolean).join(' ')),
         agente.rama && h('p', { clase: 'mt-1 flex items-start gap-1.5 text-xs text-tinta-3' },
           icono(RAMA, 12, 'mt-0.5'), h('code', { clase: 'min-w-0 wrap-anywhere' }, agente.rama))),
       agente.sesion && h('button', {

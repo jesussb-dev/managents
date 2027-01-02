@@ -342,6 +342,9 @@ pub struct Agente {
     /// Lo lanzó ManAgents.
     pub auto: bool,
     pub estado: String,
+    /// Por qué se paró, si está parado (`informe.por_que_paro`). Un servidor de antes no lo manda.
+    #[serde(default)]
+    pub paro: Option<String>,
     pub vivo: bool,
     pub desde: Option<String>,
     pub rama: Option<String>,

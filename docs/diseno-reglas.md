@@ -111,13 +111,13 @@ Un guion nuevo, aparte de `gancho.py`, que es solo de apuntar y sale siempre con
     la puerta de ese repo, y la de la carpeta solo sin `GH_REPO`.
   - **La ruta de `gh api` puede no saberse**, entera o un trozo: por una variable, por `$(…)` o por `{branch}`, donde `gh` pone la rama en la
     que se esté (visto en 2.103.3). Se rechaza escribir si con algún valor sería una fusión, la rama principal o lo que la protege
-    (`_VIAS`, `_puede_ser_una_via`), y se pide la ruta escrita. Lo que se ve basta para descartar: pasan `issues/$N`,
+    (`_VIAS`, `_puede_ser_una_via`), su nombre incluido, y se pide la ruta escrita. Lo que se ve basta para descartar: pasan `issues/$N`,
     `git/refs/tags/$T` y `heads/rama-$N`. A cambio, en un repo con puerta también se rechaza borrar una rama con
     `…/git/refs/heads/$B`. Leer pasa siempre.
   - **Una mutación de `gh api graphql` no va al repo de la carpeta**, sino al del identificador que lleva, que no se entiende sin
     preguntar a GitHub. Solo `createCommitOnBranch` puede nombrarlo, y entonces se mira ese (`_repo_de_la_mutacion`). Con las demás
-    que fusionan, mueven ramas o cambian su protección se rechaza si la carpeta tiene puerta o hay alguna puesta en el equipo;
-    con las de protección, también si hay un [proyecto con las reglas](#la-protección-que-ya-tiene-github).
+    que fusionan, mueven ramas, cambian su protección o [el repo mismo](#el-repo-mismo) se rechaza si la carpeta tiene puerta o hay
+    alguna puesta en el equipo; con las dos últimas, también si hay un [proyecto con las reglas](#la-protección-que-ya-tiene-github).
   - Con `gh -R $R`, lo mismo si hay alguna puerta puesta en el equipo. También con `gh pr merge $N`, aunque lleve `-R`: si la variable
     trae la dirección de una PR, `gh` va a su repo y no mira ni la carpeta ni `-R` (visto en 2.103.3).
   - Se rechaza escribir o quitar, en una carpeta que no se sabe, algo que sería un control si fuera la suya.
@@ -235,7 +235,8 @@ cualquiera de los dos, siempre del commit que se fusiona:
   agente puede lanzarlo; no puede cambiar la lista ni el apunte.
 
 **Dónde se decide.** Al fusionar, B: exige `--match-head-commit` con el commit entero, y rechaza las otras vías
-conocidas (`gh api` y las herramientas MCP de GitHub), y [cambiar la protección](#la-protección-que-ya-tiene-github). Al subir, un gancho
+conocidas (`gh api` y las herramientas MCP de GitHub), y [cambiar la protección](#la-protección-que-ya-tiene-github) o [el repo
+mismo](#el-repo-mismo). Al subir, un gancho
 `pre-push` en la configuración de git (`hook.managents-puerta`), junto al que tenga el proyecto. Estrenar la rama principal en un
 remoto vacío sí se puede.
 
@@ -269,8 +270,31 @@ leerlo, la protección de otra rama y, sin puerta, todo lo demás: fusionar, sub
 - **Si no se sabe a qué repo o a qué rama va**, se rechaza y se pide la ruta escrita, si hay algún proyecto apuntado. Sin puerta solo
   cuentan las rutas que a la vista ya van de esto (`branches/$B/protection`, `branches/$X`, `repos/$R/rulesets/12`): `repos/yo/demo/$RESTO` o
   `$RUTA` pueden ser cualquier cosa y pasan, para no estorbar a lo que decide GitHub.
-- **Lo que no cubre:** cambiar cuál es la rama principal, su nombre o la visibilidad del repo; y las reglas de una organización, salvo
-  desde la carpeta de un proyecto con reglas.
+- **Las reglas de una organización** (`orgs/…/rulesets`) valen para sus repos: se rechazan si es la de alguno apuntado, o desde la carpeta
+  de un proyecto con reglas.
+- **Lo que no cubre:** las reglas de una empresa (`enterprises/…/rulesets`), salvo desde la carpeta de un proyecto con reglas, ni
+  `orgs/acme/$RESTO`.
+
+### El repo mismo
+
+La protección también se pierde sin tocarla: con otra rama principal, con un repo que pasa a privado en un plan que no la admite, o con un
+nombre que el guardián ya no reconoce. Por eso, en los mismos repos y con el mismo criterio, tampoco se cambian:
+
+- **El nombre de la rama principal** (`branches/main/rename`). Sin saber cuál es, el de ninguna.
+- **El nombre del repo, su visibilidad, si está archivado y cuál es su rama principal**: los campos `_DEL_REPO` de `PATCH
+  repos/dueño/repo`; `gh repo edit --default-branch` y `--visibility`, `gh repo rename`, `archive` y `unarchive` (`_no_deja_el_repo`); y las
+  mutaciones `archiveRepository`, `unarchiveRepository` y `updateRepository` con `name`, lo único de esto que cambia. Da igual el valor:
+  desarchivar tampoco. Los demás campos (descripción, temas, wiki…) pasan, y fusionar, subir y mover ramas siguen como arriba.
+- **El repo entero**: ni borrarlo (`gh repo delete`, `DELETE repos/dueño/repo`) ni pasarlo a otro dueño (`repos/…/transfer`), que además le
+  cambia el nombre (`_quita_el_repo`). En graphql no hay mutación para ninguna de las dos cosas. En `DELETE repos/$R/algo`, `algo` cuenta como
+  el nombre del repo salvo que sea de lo que cuelga de él y se quita (`_SE_QUITAN`).
+- **Si no se ve qué campos lleva** (`--input`, `-f "$CAMPO"`, `"${ARGS[@]}"`), se rechaza y se piden escritos: la ruta ya dice que es ese
+  repo. Basta con ver el nombre del campo: `-f description="$D"` pasa. Si la ruta puede no ser la de un repo (`$RUTA`, `repos/$R/labels`),
+  solo cuentan los campos que a la vista no son de otra cosa: `name`, no.
+- **`gh repo archive demo`**, sin dueño, es el del usuario de `gh`: no se sabe cuál es, y se pide entero. Lo mismo `gh repo delete demo`.
+- **`repositories/12`**, la ruta por número, es la de un repo que no se sabe cuál es, para todo lo que se mira de `gh api`: leer y lo demás
+  (incidencias, secretos, la descripción) pasa.
+- **No hay excepción que dar**: la de `puerta-fusion` no vale para esto.
 
 ## El panel
 

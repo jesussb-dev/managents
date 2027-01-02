@@ -668,6 +668,11 @@ def quien_lo_paro(estado, transcripcion, tope, a_mano, final=None):
     return "tope" if final is None and _por_tope(transcripcion, tope) else "nadie"
 
 
+def por_que_paro(paro, final):
+    """Lo de `quien_lo_paro`, para la lista de agentes: «fallo» si a su herramienta le consta que fue un fallo suyo."""
+    return "fallo" if paro and final == SOLO else paro
+
+
 def como_acabo(estado, transcripcion, tope, a_mano, final=None):
     """Una frase con lo que se sabe de cómo terminó, sin suponer lo que no consta."""
     if estado == "trabajando":

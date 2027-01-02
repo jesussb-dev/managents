@@ -274,6 +274,30 @@ pub fn aspecto(estado: &str) -> (String, &'static str, bool, &'static str) {
     }
 }
 
+/// Lo que se dice debajo de su estado, si hace falta. Del parado, por qué paró; un servidor de antes no lo manda, y entonces
+/// no se dice.
+fn aclaracion(agente: &Agente) -> Option<String> {
+    match agente.estado.as_str() {
+        "esperando" => Some(t("Adjunta la sesión para contestarle.")),
+        "parado" => {
+            let por_que = match agente.paro.as_deref() {
+                Some("tope") => Some(t("La paró el tope de tiempo.")),
+                Some("panel") => Some(t("La pararon desde el panel.")),
+                Some("fallo") => Some(t("Se paró sola por un fallo.")),
+                Some("nadie" | "no consta") => Some(t("No consta por qué se paró.")),
+                _ => None,
+            };
+            let donde = if agente.auto {
+                t("Cómo acabó y lo que hizo están en su informe.")
+            } else {
+                t("Lo que dejó dicho está en el registro.")
+            };
+            Some(por_que.into_iter().chain([donde]).collect::<Vec<_>>().join(" "))
+        }
+        _ => None,
+    }
+}
+
 /// Los que se ven: los más recientes y los que siguen vivos o, si se pide, todos.
 fn a_la_vista(agentes: &[Agente], todos: bool) -> Vec<&Agente> {
     agentes.iter().enumerate().filter(|(i, agente)| todos || *i < A_LA_VISTA || agente.vivo).map(|(_, agente)| agente).collect()
@@ -349,13 +373,7 @@ fn un_agente(proyecto: &str, agente: &Agente, marcha: &Marcha, acciones: &Accion
     }
     textos.append(&datos);
     textos.set_hexpand(true);
-    let aclaracion = match (agente.estado.as_str(), agente.auto) {
-        ("esperando", _) => Some(t("Adjunta la sesión para contestarle.")),
-        ("parado", true) => Some(t("La paró el tope de tiempo o alguien a mano. Cómo acabó y lo que hizo están en su informe.")),
-        ("parado", false) => Some(t("La paró el tope de tiempo o alguien a mano. Lo que dejó dicho está en el registro.")),
-        _ => None,
-    };
-    if let Some(aclaracion) = aclaracion {
+    if let Some(aclaracion) = aclaracion(agente) {
         textos.append(&parrafo(&gtk::glib::markup_escape_text(&aclaracion), &["menor"]));
     }
     if let Some(rama) = agente.rama.as_deref().filter(|rama| !rama.is_empty()) {
@@ -736,6 +754,7 @@ mod pruebas {
             desde: None,
             rama: None,
             rama_de_su_tarea: None,
+            paro: None,
             herramienta: "claude-code".into(),
             adjuntable: true,
             conservado: false,
@@ -909,6 +928,27 @@ mod pruebas {
         }
         marcha.olvidar();
         assert_eq!(marcha.sin_noticias(), None);
+    }
+
+    #[test]
+    fn del_parado_se_dice_por_que_paro_solo_si_consta() {
+        let informe = "Cómo acabó y lo que hizo están en su informe.";
+        for (paro, dice) in [
+            (Some("tope"), "La paró el tope de tiempo. "),
+            (Some("panel"), "La pararon desde el panel. "),
+            (Some("fallo"), "Se paró sola por un fallo. "),
+            (Some("nadie"), "No consta por qué se paró. "),
+            (Some("no consta"), "No consta por qué se paró. "),
+            (Some("otra cosa"), ""),
+            (None, ""),
+        ] {
+            let parado = Agente { paro: paro.map(Into::into), ..uno("a", "parado", false) };
+            assert_eq!(aclaracion(&parado), Some(format!("{dice}{informe}")));
+            let suya = Agente { auto: false, ..parado };
+            assert_eq!(aclaracion(&suya), Some(format!("{dice}Lo que dejó dicho está en el registro.")));
+        }
+        let acabado = Agente { paro: Some("tope".into()), ..uno("a", "terminado", false) };
+        assert_eq!(aclaracion(&acabado), None, "lo paró el tope, pero ya había acabado");
     }
 
     #[test]

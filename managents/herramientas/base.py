@@ -3,7 +3,8 @@
 Cada herramienta es una clase con estas piezas. No hay clase base que heredar: el panel solo
 llama a lo que está aquí, y `Capacidades` dice qué de todo esto ofrece de verdad esa herramienta.
 
-    nombre, capacidades, modelos          datos fijos (`modelos`: los que admite el agente autónomo)
+    nombre, titulo, capacidades, modelos  datos fijos (`titulo`: cómo se llama para la persona; `modelos`: los que admite el
+                                          agente autónomo)
     entorno_de_sesion()                   el entorno de lo que se lanza
     carpeta_de_sesiones(proyecto, conf)   dónde guarda la herramienta las sesiones del proyecto
     listar_sesiones(proyecto, conf)       las sesiones del proyecto (`sesiones.Sesion`, con su `herramienta`),
@@ -24,7 +25,13 @@ llama a lo que está aquí, y `Capacidades` dice qué de todo esto ofrece de ver
                                           cada agente de `listar_agentes` puede decir `adjuntable` (si no, se adjunta)
                                           y `quieto` (tiene proceso, pero no está haciendo nada). Uno del que no se
                                           puede leer lo apuntado no se calla: sale con `ilegible` (qué fichero y por qué),
-                                          sin inventar lo demás; el panel lo enseña y no decide como si no estuviera
+                                          sin inventar lo demás; el panel lo enseña y no decide como si no estuviera.
+                                          Si para saberlo hace falta su programa y no está en el equipo, `listar_agentes` lanza
+                                          `NoEstaInstalada`; cualquier otro fallo deja la lista a medias
+    instalada()                           si su programa está en el equipo, mirándolo ahora; solo si `agente`
+    con_tope(ids)                         a cuáles de esos agentes les queda tope corriendo, sin su programa; solo si
+                                          `listar_agentes` puede lanzar `NoEstaInstalada`
+    hay_alguno()                          si dejó agentes, sin su programa; solo las de `servidor.ADAPTADORES`
     como_se_paro(conf, id)                (`informe.TOPE`, `SOLO`, `OTRO` o None, cuándo): por qué paró, si le consta
     poner_tope(id, minutos, datos), renovar_tope(id)
                                           solo si el agente sigue por su cuenta al cerrar la terminal en la que se
@@ -47,9 +54,18 @@ motivo en palabras.
 
 from dataclasses import dataclass
 
+from managents.idioma import t
+
 
 class FalloDeHerramienta(Exception):
     """Algo que no ha salido, con el motivo en palabras para quien mira el panel."""
+
+
+class NoEstaInstalada(FalloDeHerramienta):
+    """Su programa no está en este equipo: no es que no conteste, es que no hay a quién preguntar."""
+
+    def __init__(self, titulo):
+        super().__init__(t("{herramienta} no está instalado, o no está en el PATH con el que se abrió ManAgents.", herramienta=titulo))
 
 
 @dataclass(frozen=True)

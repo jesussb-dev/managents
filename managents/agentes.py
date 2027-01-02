@@ -13,6 +13,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import sys
 import time
 import unicodedata
@@ -20,10 +21,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from managents import aislamiento, boveda, informe, reglas, servicios, sesiones, vivo
-from managents.herramientas.base import FalloDeHerramienta
+from managents.herramientas.base import FalloDeHerramienta, NoEstaInstalada
 from managents.idioma import largo, marca, t
 from managents.tope import unidad as unidad_de_tope
 
+HERRAMIENTA = "Claude Code"
 LARGO_DEL_TITULO = 60
 LARGO_DE_LA_HUELLA = 6
 CLAUDE_DE_MENTIRA = "claude-de-mentira"  # el ejecutable de la demostración, que a lanzar un agente contesta que no puede
@@ -399,8 +401,9 @@ def _lineas(entrada):
 class Agentes:
     """Lanza, lista y para las sesiones en segundo plano de un proyecto, y lee lo que hicieron."""
 
-    def __init__(self, ejecutar=servicios.ejecutar, claude="claude", camino=None, ahora=datetime.now, dormir=time.sleep):
+    def __init__(self, ejecutar=servicios.ejecutar, claude="claude", camino=None, ahora=datetime.now, dormir=time.sleep, buscar=shutil.which):
         self.ejecutar = ejecutar
+        self.buscar = buscar
         self.dormir = dormir
         self.claude = claude
         self.camino = servicios.camino_heredado() if camino is None else camino
@@ -416,12 +419,32 @@ class Agentes:
             raise SinRespuesta(t("«{orden}» no ha contestado a tiempo.", orden=f"{Path(orden[0]).name} {orden[1]}"))
         return resultado
 
+    def instalada(self):
+        """Si `claude` está en el equipo. Con que esté en otro sitio que al arrancar, está: puede haber agentes suyos."""
+        return bool(self.buscar(self.claude) or self.buscar(Path(self.claude).name))
+
+    def con_tope(self, identificadores):
+        """A cuáles les queda tope corriendo: se les quita al pararlos desde aquí, así que los demás ya no trabajan."""
+        identificadores = list(identificadores)
+        if not identificadores:
+            return set()
+        resultado = self._correr(["systemctl", "--user", "is-active", *(f"{unidad_de_tope(uno)}.timer" for uno in identificadores)])
+        estados = resultado.salida.split()
+        if len(estados) != len(identificadores):
+            raise Fallo(t("systemctl no ha dicho cómo están los agentes: {motivo}", motivo=servicios.motivo(resultado)))
+        return {uno for uno, estado in zip(identificadores, estados) if estado == "active"}
+
     def listar(self, proyecto):
         """Sesiones en segundo plano del proyecto, también las terminadas; la más reciente, primero.
 
         Se piden todas y se filtran aquí: desde Claude Code 2.1.353 la sesión de un agente lanzado con
         `-w` tiene por carpeta su worktree, no la del repo, y `--cwd <repo>` ya no la devuelve."""
-        resultado = self._correr([self.claude, "agents", "--json", "--all"])
+        try:
+            resultado = self._correr([self.claude, "agents", "--json", "--all"])
+        except Fallo as fallo:
+            if isinstance(fallo.__cause__, FileNotFoundError) and not self.instalada():
+                raise NoEstaInstalada(HERRAMIENTA) from fallo
+            raise
         if resultado.codigo != 0:
             raise Fallo(servicios.motivo(resultado))
         try:
@@ -537,7 +560,7 @@ class Agentes:
         """Que la orden de pararlo falle o no conteste a tiempo no dice que siga: manda cómo está. Si no se sabe, no."""
         try:
             suyo = next((agente for agente in self.listar(proyecto) if agente["id"] == identificador), None)
-        except Fallo:
+        except FalloDeHerramienta:
             return False
         return suyo is not None and not suyo["vivo"] and suyo["estado"] != "esperando"
 

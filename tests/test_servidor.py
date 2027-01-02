@@ -144,7 +144,7 @@ class ConServidor(unittest.TestCase):
             operador=servicios.Operador(
                 ejecutar=self.maquina.ejecutar, puerto_abierto=self.maquina.puerto_abierto, camino="/usr/bin"
             ),
-            encargado=agentes.Agentes(ejecutar=self.maquina.ejecutar, claude="claude", camino="/usr/bin"),
+            encargado=agentes.Agentes(ejecutar=self.maquina.ejecutar, claude="claude", camino="/usr/bin", buscar=self.maquina.buscar),
             abiertas=self.abiertas,
         )
         self.panel = panel

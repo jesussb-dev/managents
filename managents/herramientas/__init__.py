@@ -1,4 +1,4 @@
 # `ClaudeCode` no se exporta aquí: su módulo importa `agentes`, que importa este paquete.
-from managents.herramientas.base import Capacidades, FalloDeHerramienta
+from managents.herramientas.base import Capacidades, FalloDeHerramienta, NoEstaInstalada
 
-__all__ = ["Capacidades", "FalloDeHerramienta"]
+__all__ = ["Capacidades", "FalloDeHerramienta", "NoEstaInstalada"]

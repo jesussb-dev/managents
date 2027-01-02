@@ -15,6 +15,7 @@ from managents.idioma import t
 
 class ClaudeCode:
     nombre = "claude-code"
+    titulo = agentes.HERRAMIENTA
     capacidades = Capacidades(
         reanudar=True, nombrar=True, listar_sesiones=True, uso=True, en_vivo=True, agente=True, cuota=True, borrar=True
     )
@@ -59,6 +60,12 @@ class ClaudeCode:
 
     def listar_agentes(self, proyecto):
         return self.encargado.listar(proyecto)
+
+    def instalada(self):
+        return self.encargado.instalada()
+
+    def con_tope(self, identificadores):
+        return self.encargado.con_tope(identificadores)
 
     def lanzar_agente(self, proyecto, configuracion, tarea, modelo=None, **mas):
         return self.encargado.lanzar(proyecto, configuracion, tarea, modelo=modelo, **mas)

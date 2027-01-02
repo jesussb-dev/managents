@@ -65,7 +65,7 @@ class Base(unittest.TestCase):
         self.maquina.responder(["claude", "--bg"], servicios.Resultado(0, LANZADO, ""))
         self.agentes = agentes.Agentes(
             ejecutar=self.maquina.ejecutar, claude="claude", camino="/usr/bin", ahora=lambda: datetime(2026, 12, 20, 9, 5),
-            dormir=self.esperas.append,
+            dormir=self.esperas.append, buscar=self.maquina.buscar,
         )
         self.marca = raiz / "datos" / "agentes" / f"{ID}.tope"
         informes = self.notas / "Informes"
@@ -74,6 +74,14 @@ class Base(unittest.TestCase):
             "afirmaciones": str(raiz / "datos" / "agentes" / "Demo-2026-12-20-0905-auto-anadir-prueba-de-la-cola-85f9c9.afirmaciones.json"),
             "informe": str(informes / "2026-12-20-0905-auto-anadir-prueba-de-la-cola-85f9c9.md"),
         }
+
+
+class SiEsta(Base):
+    def test_el_que_ha_cambiado_de_sitio_sigue_estando(self):
+        for hay, esta in ({"/antes/claude"}, True), ({"claude"}, True), (set(), False):
+            with self.subTest(hay):
+                suyo = agentes.Agentes(claude="/antes/claude", camino="", buscar=lambda programa: programa if programa in hay else None)
+                self.assertEqual(suyo.instalada(), esta)
 
 
 class Nombres(unittest.TestCase):

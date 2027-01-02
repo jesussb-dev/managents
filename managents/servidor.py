@@ -36,7 +36,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from managents import adjuntados, agentes, alta, avisos, baja, boveda, cambios, config, demo, editor, encuentro, fusion, guardian, idioma, informe, lanzador, nombrar, nombres, puerta, reglas, servicios, sesiones, terminales, vivo
 from managents.cuota import a_json as cuota_a_json
-from managents.herramientas import FalloDeHerramienta, codex_cuota, detectar
+from managents.herramientas import FalloDeHerramienta, NoEstaInstalada, codex_cuota, detectar
 from managents.herramientas.claude_code import ClaudeCode
 from managents.herramientas.opencode import OpenCode
 from managents.idioma import marca, t
@@ -156,6 +156,11 @@ class Panel:
         # abrir sesiones (`abrir_sesion`). Las que no se pueden usar se enseñan con su motivo.
         self.otras = {d.nombre: ADAPTADORES[d.nombre](d, configuracion) for d in detectadas if d.disponible}
         self.no_disponibles = {d.nombre: d.motivo for d in detectadas if not d.disponible}
+        # Las que no están, o no se pueden usar: solo para los agentes que dejaran (`_con_agentes`).
+        self.sin_usar = [
+            montar(detectar.Detectada(nombre, configuracion.herramientas.get(nombre, {}).get("ejecutable", nombre)), configuracion)
+            for nombre, montar in ADAPTADORES.items() if nombre not in self.otras
+        ]
         self.abiertas = abiertas or terminales.Terminales()
         self.vigia = vigia or vivo.Vigia(self._publicar_vivo, avisar=self._avisar_de_sesion, nombrar=self.proponer_nombre)
         self.avisos = avisos.Avisos(configuracion.datos)  # sin escritorio hasta `empezar_a_avisar`
@@ -828,6 +833,8 @@ class Panel:
             for agente in self._agentes(proyecto):
                 if agente["vivo"] or agente["estado"] == "trabajando":
                     impedimentos.append(t("Tiene un agente en marcha: «{tarea}». Páralo antes.", tarea=agente["tarea"] or agente["id"]))
+                elif agente.get("ilegible"):
+                    avisos.append(t("Agente «{tarea}»: {detalle}", tarea=agente["tarea"] or agente["id"], detalle=agente["ilegible"]))
         except Fallo as fallo:
             impedimentos.append(fallo.mensaje)
         for servicio in self._estados(proyecto) if proyecto.existe else []:
@@ -1022,8 +1029,14 @@ class Panel:
             raise Fallo(500, t("No se pudo leer el registro de «{servicio}»: {fallo}", servicio=servicio.nombre, fallo=fallo)) from fallo
 
     def _con_agentes(self):
-        """Las herramientas que lanzan agentes autónomos; la de siempre, la primera."""
-        return [h for h in (self.herramienta, *self.otras.values()) if h.capacidades.agente]
+        """Las herramientas por las que se pregunta; la de siempre, la primera. También la que ya no se puede usar pero dejó
+        agentes: siguen siendo del proyecto, y puede haber alguno en marcha."""
+        dejadas = [h for h in self.sin_usar if h.nombre not in self.otras and h.hay_alguno()]
+        return [h for h in (self.herramienta, *self.otras.values()) if h.capacidades.agente] + dejadas
+
+    def _las_que_lanzan(self):
+        """Con las que se puede lanzar un agente ahora."""
+        return [h for h in (self.herramienta, *self.otras.values()) if h.capacidades.agente and h.instalada()]
 
     def _de_agentes(self, nombre):
         """La herramienta de un agente, por su nombre (el que lleva cada agente de la lista)."""
@@ -1046,13 +1059,14 @@ class Panel:
 
     def _los_que_contestan(self, proyecto):
         """(agentes, fallos): los de las herramientas que contestan y, de cada una que no, su nombre y el motivo. Con algún
-        fallo la lista está a medias: que un agente no salga en ella no quiere decir que no lo haya."""
+        fallo la lista está a medias: que un agente no salga en ella no quiere decir que no lo haya. La que no está instalada
+        no cuenta como fallo."""
         if not proyecto.existe:
             return [], []
         lista, fallos = [], []
         for herramienta in self._con_agentes():
             try:
-                suyos = herramienta.listar_agentes(proyecto)
+                suyos = self._los_de(proyecto, herramienta)
             except FalloDeHerramienta as fallo:
                 fallos.append({"herramienta": herramienta.nombre, "motivo": str(fallo)})
                 continue
@@ -1091,6 +1105,38 @@ class Panel:
                 if transcripcion and transcripcion.turno_acabado:
                     agente["estado"] = "esperando"
         return lista, fallos
+
+    def _los_de(self, proyecto, herramienta):
+        try:
+            return herramienta.listar_agentes(proyecto)
+        except NoEstaInstalada as falta:
+            return self._los_que_dejo(proyecto, herramienta, falta)
+
+    def _los_que_dejo(self, proyecto, herramienta, falta):
+        """Los agentes de una herramienta que ya no está, de lo que ManAgents apuntó al lanzarlos: no se sabe cómo van, pero no es
+        que no los haya, y al que le quede tope puede estar en marcha. El que ya no tiene worktree es que se borró."""
+        worktrees = Path(proyecto.ruta) / ".claude" / "worktrees"
+        ultimos = {}  # rama → el último lanzado en ella: los demás se borraron antes
+        for identificador, apunte in informe.apuntados(self.configuracion.datos, proyecto.nombre):
+            rama, lanzado = informe.rama_apuntada(apunte), informe.segundos_de(apunte.get("lanzado")) or 0
+            if rama and lanzado >= ultimos.get(rama, (0,))[0]:
+                ultimos[rama] = (lanzado, identificador, apunte)
+        suyos = {
+            identificador: (lanzado, apunte, rama) for rama, (lanzado, identificador, apunte) in ultimos.items()
+            if apunte.get("herramienta", self.herramienta.nombre) == herramienta.nombre and (worktrees / rama.removeprefix("worktree-")).is_dir()
+        }
+        en_marcha = herramienta.con_tope(suyos)
+        return [
+            {
+                "id": identificador, "nombre": "", "tarea": apunte.get("tarea") or "", "auto": True, "estado": "desconocido",
+                "vivo": identificador in en_marcha, "desde": agentes._fecha(lanzado * 1000) if lanzado else "", "rama": rama,
+                "sesion": None, "adjuntable": False,
+                "ilegible": t(
+                    "{falta} Para quitar este agente sin él, en la carpeta del proyecto: {orden}", falta=falta,
+                    orden=f"git worktree remove .claude/worktrees/{rama.removeprefix('worktree-')}"),
+            }
+            for identificador, (lanzado, apunte, rama) in suyos.items()
+        ]
 
     def _reconocer(self, proyecto, agente):
         """Si lo lanzó ManAgents, para qué tarea y en qué rama, de lo que apuntó al lanzarlo: el nombre de su sesión, del que
@@ -1201,11 +1247,11 @@ class Panel:
 
     def _opciones_de_agente(self):
         """Con qué se puede lanzar: los modelos de cada herramienta, cada uno con la suya. Por defecto,
-        el de la herramienta de siempre."""
-        opciones = []
-        for herramienta in self._con_agentes():
+        el de la herramienta de siempre o, si no está instalada, el de la primera que lo esté."""
+        opciones, lanzan = [], self._las_que_lanzan()
+        for herramienta in lanzan:
             for opcion in herramienta.opciones_de_modelo(self.configuracion):
-                defecto = opcion["defecto"] and herramienta is self.herramienta
+                defecto = opcion["defecto"] and herramienta is lanzan[0]
                 opciones.append({**opcion, "herramienta": herramienta.nombre, "defecto": defecto})
         return opciones
 
@@ -1216,6 +1262,11 @@ class Panel:
         herramienta = self.herramienta if herramienta is None else self._de_agentes(herramienta)
         if modelo is not None and modelo not in herramienta.modelos:
             raise Fallo(400, t("Ese modelo no está entre los que puede usar el agente."))
+        lanzan = self._las_que_lanzan()
+        if herramienta not in lanzan:
+            motivo = self.no_disponibles.get(herramienta.nombre) or str(NoEstaInstalada(herramienta.titulo))
+            # Sin ninguna, también por qué no vale la que sí está.
+            raise Fallo(409, " ".join(dict.fromkeys([motivo, *([] if lanzan else self.no_disponibles.values())])))
         proyecto = self._con_ficha(nombre)
         if not proyecto.existe:
             raise Fallo(409, t("La carpeta {ruta} no existe. Corrige «ruta» en la ficha.", ruta=proyecto.ruta))
@@ -2412,7 +2463,7 @@ def main(argumentos=None):
     for aviso in avisos:
         print(f"managents: {aviso}", file=sys.stderr)
     opciones.encuentro = opciones.encuentro or encuentro.ruta()
-    _servir(opciones, configuracion, shutil.which("claude") or "claude", detectadas)
+    _servir(opciones, configuracion, detectar.claude(), detectadas)
 
 
 def _publicar(opciones, puerto, token):

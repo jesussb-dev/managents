@@ -260,7 +260,7 @@ El panel trata a cada herramienta a través de una interfaz común (`managents/h
 la que cada una declara sus capacidades: reanudar, listar sesiones, medir su uso, «En vivo», agente
 autónomo, cuota y borrar. El panel solo enseña lo que la herramienta ofrece.
 
-- **Claude Code** está siempre y es la herramienta por defecto.
+- **Claude Code** se ofrece siempre para abrir sesiones y es la herramienta por defecto.
 - **OpenCode** se detecta al arrancar. Solo se puede elegir si tiene un modelo fijado: sin él usaría
   uno gratuito sin avisar. Si no se puede usar, sale tachado con el motivo.
 - **Codex** solo aporta cuota y tokens, leídos de sus registros. No abre sesiones.
@@ -410,11 +410,21 @@ la marca `#auto`, que se leen de la bóveda. Al lanzarlo se elige el modelo, de 
   tiene que pasar la CI ([cómo](#aprobar-y-fusionar)).
 - **Si no se puede preguntar cómo van.** La página y la aplicación dejan lo último que se supo y siguen preguntando; al
   tercer fallo seguido lo dicen, con el motivo. Si nunca ha contestado, lo dicen al primero, no ofrecen lanzar y desde el
-  tercero preguntan una de cada cinco veces: en un equipo sin `claude` fallan todas.
+  tercero preguntan una de cada cinco veces.
 - **Si solo falla una herramienta**, se ven los agentes de la otra y se puede con ellos, y lo de arriba vale solo para la que
   falla. Con la lista a medias no se decide nada: ni se lanza otro (el de esa tarea puede ser de la que no contesta), ni se
   borra el proyecto, ni se da por acabado al que no sale. `/api/agentes` solo la da así con `parcial=1`, con los `fallos`
   de cada herramienta; sin eso contesta con un error, para que una aplicación de antes no la tome por entera.
+- **La herramienta que no está instalada no cuenta.** No es un fallo: la lista de las demás está entera, se lanza con ellas y
+  la suya no se ofrece. Se mira en cada consulta, así que instalar o quitar `claude` se nota sin reiniciar (OpenCode solo se busca
+  al arrancar). «No está» es que su programa no aparece; si aparece y no se deja ejecutar, falla o tarda, es un fallo, como arriba.
+  Lo que dejó no se pierde:
+  - Los agentes de OpenCode son unidades de systemd, y se listan y se paran igual sin el programa, también si no se puede usar
+    por faltarle el modelo. Adjuntarlos no se puede.
+  - A Claude Code hay que preguntarle. Sin él, los que lanzó ManAgents salen de su apunte, mientras siga su worktree, con el
+    estado desconocido y cómo quitarlos a mano; su tarea sigue ocupada. Si a alguno le corre el tope puede estar en marcha, y el
+    proyecto no se borra; si no, se avisa. Las sesiones en segundo plano que abriera la persona no constan en ningún sitio.
+  - Sin ninguna instalada no hay error ni agentes; al pedir lanzar uno se dice qué falta.
 - **Si se ha lanzado uno y no se puede leer cómo queda la lista.** Un fallo no vuelve a ofrecer lanzar en su tarea: se espera a
   que llegue la lista entera, y manda ella; con una a medias se sigue esperando. En la aplicación, al tercer fallo seguido se
   vuelve a ofrecer, para no dejarlo bloqueado; al pulsarlo, el servidor mira antes si la tarea ya tiene agente.

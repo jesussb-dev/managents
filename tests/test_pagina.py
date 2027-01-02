@@ -185,6 +185,21 @@ class LasOrdenesQueNoContestan(ConLaPagina):
     def test_la_que_falla_dice_el_motivo_del_servidor(self):
         self.comprobar("una orden que falla")
 
+    def test_la_de_lanzar_un_agente_no_ofrece_otro_hasta_saber_si_salio(self):
+        self.comprobar("lanzar un agente")
+
+    def test_la_de_volver_a_fusionar_devuelve_los_botones(self):
+        self.comprobar("reintentar la fusión")
+
+    def test_la_de_aprobar_lo_dice_en_su_ventana_y_lo_quita_al_saberse(self):
+        self.comprobar("aprobar los cambios")
+
+    def test_la_de_marcar_una_tarea_devuelve_la_casilla(self):
+        self.comprobar("marcar una tarea")
+
+    def test_si_lo_que_no_llega_es_el_proyecto_lo_dice(self):
+        self.comprobar("leer el proyecto")
+
 
 class LasArchivadasQueNoContestan(ConLaPagina):
     def test_la_ventana_se_cierra_y_lo_dice(self):

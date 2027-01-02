@@ -1,7 +1,7 @@
 # Comprobar la interfaz con un navegador sin ventana
 
 De la web solo tienen pruebas automáticas los textos y lo que no contesta: el registro de un servicio, las órdenes a servicios y
-agentes y las tareas archivadas (`tests/test_pagina.py`).
+agentes, marcar una tarea, leer el proyecto y las tareas archivadas (`tests/test_pagina.py`).
 Estos guiones arrancan el ManAgents de verdad con una bóveda
 desechable sobre este repo, lo manejan con Chrome por el protocolo de depuración y dejan
 capturas. No tocan `~/Boveda` ni `~/.config/managents`.
@@ -240,6 +240,16 @@ repite las órdenes. Arranca y para una unidad de systemd que no hace nada (`man
 AGENTE_DE_MENTIRA=1 SERVICIO_DE_PRUEBA=1 RUTA_DEL_PROYECTO=$T/repo \
   python3 herramientas/navegador/lanzar.py falso 8791 $T/datos-falso > $T/managents-falso.log 2>&1 & PID=$!
 node herramientas/navegador/ordenes-sin-respuesta.mjs $T $PID   # capturas en $T
+```
+
+Lo mismo al lanzar un agente, aprobar su trabajo, marcar una tarea y leer el proyecto, con la demostración y su agente
+simulado (`$T/github` no puede existir, lo crea ella). Falla también si se ofrece lanzar otro sin saber si ya hay uno. Tarda
+menos de un minuto:
+
+```bash
+LC_ALL=es_ES.UTF-8 MANAGENTS_DEMO_GITHUB=$T/github \
+  python3 herramientas/navegador/demo-con-agente.py > $T/demo.log 2>&1 & PID=$!
+node herramientas/navegador/agente-sin-respuesta.mjs $T $PID   # capturas en $T
 ```
 
 ## Las tarjetas de cifras

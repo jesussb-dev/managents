@@ -318,12 +318,19 @@ ya se leía algo, al tercero seguido y sin quitarlo. Al pasar a otro proyecto se
 lo que llegue tarde no se pinta: la web corta la consulta y la aplicación la deja acabar. En la web, la de «Tareas
 archivadas» se lee una sola vez, con un tope de 20 segundos: si no llega, se cierra y se dice.
 
-**Si no contesta a una orden.** La web espera 60 segundos por la de un servicio y 180 por la de un agente (pararlo, conservarlo,
-borrarlo o dejar de fusionarlo): más de lo que puede tardar el servidor en cumplirla, unos 45 la primera, si todo contesta
-justo antes de su tope. Pasado eso los botones vuelven, se dice que la orden puede haberse cumplido y se pregunta cómo está.
+**Si no contesta a una orden.** La web espera 60 segundos por la de un servicio y 180 por cualquier otra (lanzar un agente,
+pararlo, aprobar su trabajo, abrir una sesión, marcar una tarea…), como la aplicación: más de lo que puede tardar el servidor en
+cumplirla, unos 45 la primera, si todo contesta justo antes de su tope. Nada se pide sin tope: el de 180 lo pone `api` si no se
+le da otro. Pasado eso los botones vuelven, se dice que la orden puede haberse cumplido y, si es de un agente, se pregunta cómo está.
 La orden no se repite sola ni se retira: si el servidor la tenía ya, la hace. Repetirla a mano no estropea nada: arrancar uno en
 marcha o conservar uno conservado no hacen nada, y repetir lo demás, como mucho, da un error. Si conservar o borrar se cumplen
 sin que llegue la respuesta, el proyecto se vuelve a leer cuando se nota en la lista de agentes.
+
+Si la que no contesta es la de lanzar un agente, no se ofrece lanzar otro hasta verlo en la lista o hasta leer cuatro listas sin
+él: al recuperarse, el servidor puede contestar la primera antes de acabar de lanzarlo. El segundo lo rechazaría igualmente.
+
+**Si no se puede leer el proyecto.** Sus notas, sus sesiones, los costes y la cuota se esperan 20 segundos. Solo se leen ficheros:
+leerlo todo por primera vez lleva unas décimas. Pasado eso se dice, y sigue a la vista lo que había.
 
 ## Agente autónomo
 

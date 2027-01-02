@@ -22,7 +22,7 @@ const estado = {
   // contestó antes, y en `agentes` siguen los suyos de entonces.
   herramientasSinContestar: [],
   sinConfirmar: new Set(), // los agentes que se ha mandado conservar o borrar y ManAgents no ha contestado aún, o ya no contestará
-  lanzadoSinVer: false, // se ha lanzado un agente y aún no se ha podido leer cómo queda la lista
+  lanzadoSinVer: 0, // se ha lanzado un agente, o puede que sí: las listas que faltan por leer para saber cómo queda
   modelos: null, herramientaDe: {}, // la herramienta elegida para «Nueva sesión», por proyecto
   motivoDe: {}, // la herramienta que no se puede usar cuyo motivo se está enseñando, por proyecto
   modo: 'cabina', // 'cabina' o 'sesion': las terminales abiertas dentro del panel
@@ -158,15 +158,17 @@ function leerLlave() {
 class SinLlave extends Error {}
 class SinRespuesta extends Error {} // no contesta: si era una orden, puede haberla cumplido
 
-// Con `tope` (ms), lo que no llegue entero a tiempo cuenta como que ManAgents no responde. `corte` la deja antes.
-async function api(ruta, cuerpo, tope, corte) {
+// Lo que no llegue entero antes de `tope` (ms) cuenta como que ManAgents no responde: sin tope, lo que espera se quedaría así
+// para siempre. El de por defecto es el de la aplicación, más de lo que tarda la orden más larga. `corte` la deja antes.
+const TOPE_DE_ORDEN = 180000;
+async function api(ruta, cuerpo, tope = TOPE_DE_ORDEN, corte) {
   const opciones = { headers: { 'X-ManAgents-Token': estado.llave || '', 'X-ManAgents-Tamano': tamanoDelHueco() } };
   if (cuerpo) {
     opciones.method = 'POST';
     opciones.headers['Content-Type'] = 'application/json';
     opciones.body = JSON.stringify(cuerpo);
   }
-  if (tope) opciones.signal = corte ? AbortSignal.any([AbortSignal.timeout(tope), corte]) : AbortSignal.timeout(tope);
+  opciones.signal = corte ? AbortSignal.any([AbortSignal.timeout(tope), corte]) : AbortSignal.timeout(tope);
   const noResponde = () => new SinRespuesta(t('ManAgents no responde. Comprueba que sigue en marcha en su terminal.'));
   let respuesta;
   try {
@@ -175,7 +177,7 @@ async function api(ruta, cuerpo, tope, corte) {
     throw noResponde();
   }
   const datos = await respuesta.json().catch(() => {
-    if (tope && respuesta.ok) throw noResponde();
+    if (respuesta.ok) throw noResponde();
     return {};
   });
   if (respuesta.status === 403) throw new SinLlave();
@@ -205,9 +207,12 @@ function fallo(error) {
 }
 
 // Que no conteste a una orden no dice que no la haya cumplido: no se da por fallida.
+const motivoDeOrden = (error, nombre) => (error instanceof SinRespuesta
+  ? t('ManAgents no ha contestado a la orden sobre «{nombre}», y puede haberla cumplido. Mira cómo está antes de repetirla. Si sigue sin contestar, comprueba que está en marcha en su terminal.', { nombre })
+  : error.message);
 function falloDeOrden(error, nombre) {
-  if (!(error instanceof SinRespuesta)) return fallo(error);
-  avisar(t('ManAgents no ha contestado a la orden sobre «{nombre}», y puede haberla cumplido. Mira cómo está antes de repetirla. Si sigue sin contestar, comprueba que está en marcha en su terminal.', { nombre }), true);
+  if (error instanceof SinLlave) fallo(error);
+  else avisar(motivoDeOrden(error, nombre), true);
 }
 
 // ---------- Formatos ----------
@@ -507,7 +512,7 @@ function botonDeNotas(d) {
   }
   const abrir = async (boton) => {
     boton.disabled = true;
-    await api('/api/notas', { proyecto: d.nombre }).catch(fallo);
+    await api('/api/notas', { proyecto: d.nombre }).catch((error) => falloDeOrden(error, d.nombre));
     boton.disabled = false;
   };
   return h('button', { clase, type: 'button', 'data-foco': 'abrir-notas', on: { click: (suceso) => abrir(suceso.currentTarget) } }, icono(FUERA, 14), texto);
@@ -604,7 +609,7 @@ async function borrarSesion(sesion) {
     avisar(t('Conversación borrada. Su coste sigue en el libro.'));
     if (estado.sesion === sesion.id) estado.sesion = null;
   } catch (error) {
-    fallo(error);
+    falloDeOrden(error, sesion.titulo || t('Sin nombre'));
   } finally {
     if (estado.borrando === sesion.id) estado.borrando = null; // puede ser ya la de otro proyecto
     if (estado.elegido === proyecto) await cargar().catch(fallo);
@@ -862,17 +867,18 @@ const TURNOS_SIN_AGENTES = 4;
 // Con estos fallos seguidos ya no es uno suelto: se dice, y si aún no se sabe qué agentes hay se pregunta menos. En un
 // equipo sin `claude` fallan todas.
 const FALLOS_SEGUIDOS = 3;
+// Si no se contesta a un lanzamiento, listas sin ese agente hasta darlo por no lanzado: la primera puede llegar antes que él.
+const LISTAS_SIN_EL = 4;
 // Lo que se espera a una respuesta, en ms. A docker y a systemd el servidor les da 8 segundos: pasado esto, el que no
 // contesta es él. Por los agentes puede preguntar a varias herramientas y leer sus informes.
 const TOPE_DE_SERVICIOS = 20000;
 const TOPE_DE_AGENTES = 60000;
 // Y a una orden, más de lo que el servidor puede tardar en cumplirla. En arrancar o parar un servicio, 45 segundos: 8 para ver
 // cómo está, 8 para olvidar su fallo, 20 para la orden y 8 para ver cómo queda. En un agente son más pasos de 8 (listar,
-// pararlo, quitar su worktree, su informe) y puede hacer falta arrancar el servicio de Claude Code: lo mismo que la aplicación.
+// pararlo, quitar su worktree, su informe) y puede hacer falta arrancar el servicio de Claude Code: `TOPE_DE_ORDEN`.
 const TOPE_DE_ORDEN_A_SERVICIO = 60000;
-const TOPE_DE_ORDEN_A_AGENTE = 180000;
-const TOPE_DE_NOTAS = 20000; // solo se leen ficheros
-const agentesPorSaber = () => estado.agentes === null || estado.lanzadoSinVer || estado.herramientasSinContestar.some((una) => !una.sabido);
+const TOPE_DE_NOTAS = 20000; // solo se leen ficheros: el proyecto, sus notas, los costes y la cuota
+const agentesPorSaber = () => estado.agentes === null || estado.lanzadoSinVer > 0 || estado.herramientasSinContestar.some((una) => !una.sabido);
 const vecesSinContestar = () => Math.max(estado.agentesSinContestar?.veces || 0, ...estado.herramientasSinContestar.map((una) => una.veces));
 
 async function vigilar() {
@@ -993,6 +999,12 @@ function ponerInforme(datos) {
 async function ponerCambios(datos) {
   const registro = estado.registro;
   const { url, cambios } = registro;
+  // Se aprobó, aunque no llegara la respuesta: ya no hay duda que enseñar.
+  const aprobado = datos.aprobar?.estado;
+  if (cambios.sinConfirmar && aprobado?.commit === datos.punta && aprobado.paso !== 'fallida') {
+    cambios.sinConfirmar = false;
+    cambios.fallo = null;
+  }
   // Lo que se confirma es el commit que se está viendo: si la rama cambia, se vuelve a preguntar.
   const confirmando = cambios.confirmando !== null && cambios.confirmando === datos.punta;
   const texto = JSON.stringify([datos, confirmando, cambios.ocupado, cambios.fallo]);
@@ -1024,10 +1036,12 @@ async function ponerCambios(datos) {
       await aprobarTrabajo(datos.aprobar, datos.punta);
     } catch (error) {
       if (error instanceof SinLlave) fallo(error);
-      cambios.fallo = error.message; // el aviso de abajo queda detrás de esta ventana
+      cambios.fallo = motivoDeOrden(error, tituloDeAgente(datos.aprobar.id)); // el aviso de abajo queda detrás de esta ventana
+      cambios.sinConfirmar = error instanceof SinRespuesta;
     }
     cambios.ocupado = false;
     cambios.confirmando = null;
+    if (cambios.sinConfirmar && estado.registro === registro) await ponerCambios(datos); // sin respuesta puede no llegar nada que lo pinte
     vigilar();
   };
   const foco = cuerpoInforme.contains(document.activeElement) && document.activeElement.dataset.foco;
@@ -1468,7 +1482,10 @@ function ponerAgentes(datos) {
   const agentes = [...datos.agentes, ...(antes || []).filter((agente) => falla(agente.herramienta))]
     .sort((uno, otro) => (uno.desde < otro.desde) - (uno.desde > otro.desde));
   estado.agentesSinContestar = null;
-  if (!estado.herramientasSinContestar.length) estado.lanzadoSinVer = false; // el lanzado puede ser de la que falla
+  if (!estado.herramientasSinContestar.length && estado.lanzadoSinVer) { // el lanzado puede ser de la que falla
+    const haSalido = datos.agentes.some((agente) => agente.auto && !(antes || []).some((previo) => previo.id === agente.id));
+    estado.lanzadoSinVer = haSalido ? 0 : estado.lanzadoSinVer - 1;
+  }
   estado.tope = datos.tope;
   if (datos.modelos) estado.modelos = datos.modelos;
   if (JSON.stringify(agentes) === JSON.stringify(antes)) {
@@ -1497,6 +1514,14 @@ function ponerAgentes(datos) {
   if (acabo || fusiono || sinSuInforme || confirmados.length) cargar().catch(fallo);
 }
 
+const nombreDeAgente = (agente) => agente?.nombre || agente?.tarea || t('Sin nombre');
+const tituloDeAgente = (id) => nombreDeAgente((estado.agentes || []).find((agente) => agente.id === id));
+
+function falloDeOrdenAUnAgente(error, nombre) {
+  falloDeOrden(error, nombre);
+  if (error instanceof SinRespuesta) turnosSinAgentes = TURNOS_SIN_AGENTES; // que se pregunte ya cómo está
+}
+
 // La persona da por bueno ese commit. Lo que tarda (la CI) lo lleva el servidor, que avisa al acabar.
 async function aprobarTrabajo({ proyecto, id }, commit) {
   const datos = await api('/api/agente', { proyecto, accion: 'fusionar', id, commit });
@@ -1510,7 +1535,7 @@ async function reintentarFusion(agente) {
   if (estado.ocupados.has(clave)) return;
   estado.ocupados.add(clave);
   pintarAgentes();
-  await aprobarTrabajo({ proyecto, id: agente.id }, agente.fusion.commit).catch(fallo);
+  await aprobarTrabajo({ proyecto, id: agente.id }, agente.fusion.commit).catch((error) => falloDeOrdenAUnAgente(error, nombreDeAgente(agente)));
   estado.ocupados.delete(clave);
   if (proyectoALaVista() === proyecto) pintarAgentes();
   vigilar();
@@ -1525,7 +1550,7 @@ async function accionarAgente(agente, accion) {
   if (cambiaSusNotas) estado.sinConfirmar.add(agente.id);
   pintarAgentes();
   try {
-    const datos = await api('/api/agente', { proyecto, accion, id: agente.id }, TOPE_DE_ORDEN_A_AGENTE);
+    const datos = await api('/api/agente', { proyecto, accion, id: agente.id });
     estado.sinConfirmar.delete(agente.id);
     if (proyectoALaVista() === proyecto) ponerAgentes({ agentes: datos.agentes, tope: estado.tope });
     avisar({
@@ -1536,8 +1561,7 @@ async function accionarAgente(agente, accion) {
     }[accion]);
     if (cambiaSusNotas && estado.elegido === proyecto) cargar().catch(fallo);
   } catch (error) {
-    falloDeOrden(error, agente.nombre || agente.tarea || t('Sin nombre'));
-    if (error instanceof SinRespuesta) turnosSinAgentes = TURNOS_SIN_AGENTES; // que se pregunte ya cómo está
+    falloDeOrdenAUnAgente(error, nombreDeAgente(agente));
   } finally {
     estado.ocupados.delete(clave);
     if (proyectoALaVista() === proyecto) pintarAgentes();
@@ -1604,11 +1628,12 @@ function botonDeAgente(tarea) {
       const datos = await api('/api/agente', cuerpo);
       if (proyectoALaVista() === proyecto) {
         if (datos.agentes) ponerAgentes({ agentes: datos.agentes, tope: datos.tope });
-        else estado.lanzadoSinVer = true; // hasta que se sepa cómo va, no se ofrece otro
+        else estado.lanzadoSinVer = 1; // hasta que se sepa cómo va, no se ofrece otro
       }
       avisar(`${conQue ? t('Agente lanzado con {modelo}.', { modelo: conQue }) : t('Agente lanzado.')} ${t('Trabaja en su rama y se parará solo a los {tope} minutos.', { tope: datos.tope })}`);
     } catch (error) {
-      fallo(error);
+      falloDeOrdenAUnAgente(error, tituloDeTarea(tarea));
+      if (error instanceof SinRespuesta && proyectoALaVista() === proyecto) estado.lanzadoSinVer = LISTAS_SIN_EL; // puede estar en marcha
       if (error.estado === 409) cargar().catch(fallo);
     } finally {
       estado.ocupados.delete(clave);
@@ -1653,6 +1678,8 @@ function botonDeAgente(tarea) {
 // Lo que separa un grupo del siguiente: el ámbito de unas tareas o el día en que se archivaron.
 const tituloDeGrupo = (texto, cuantas, clase = '') => h('h3', { clase: `titulo-de-grupo ${clase}` },
   texto, h('span', { clase: 'rounded-full bg-niebla/12 px-1.5 text-xs font-semibold tabular-nums text-tinta-2' }, cuantas));
+
+const tituloDeTarea = (tarea) => separarTitulo(sinEtiquetas(tarea.texto).split(' → ')[0])[0];
 
 // Una tarea: su título, el detalle que lo acompaña y dónde está lo suyo en el repo.
 function partesDeTarea(texto, hecha, ...etiquetas) {
@@ -2070,7 +2097,7 @@ async function abrirDentro(boton, ruta, extra = {}) {
     cambiarModo('sesion');
   } catch (error) {
     if (espera === esperaDeCarga) carga.hidden = true;
-    fallo(error);
+    falloDeOrden(error, cuerpo.proyecto);
   } finally {
     // Tras abrirla, una pausa contra el doble clic; si se canceló la espera, se puede volver a pedir ya.
     setTimeout(() => { boton.disabled = false; }, espera === esperaDeCarga ? 1500 : 0);
@@ -2088,7 +2115,7 @@ async function cargar() {
   cargaEnCurso = turno;
   botonActualizar.firstElementChild.classList.add('animate-spin');
   try {
-    const datos = await api('/api/proyectos');
+    const datos = await api('/api/proyectos', undefined, TOPE_DE_NOTAS);
     estado.proyectos = datos.proyectos;
     estado.aviso = datos.aviso_contexto;
     estado.carpeta = datos.carpeta;
@@ -2103,8 +2130,8 @@ async function cargar() {
       return;
     }
     const elegido = estado.elegido;
-    const detalle = await api(`/api/proyecto?nombre=${encodeURIComponent(elegido)}`);
-    const costes = await api('/api/coste').catch((error) => { if (error instanceof SinLlave) throw error; return { proyectos: {} }; });
+    const detalle = await api(`/api/proyecto?nombre=${encodeURIComponent(elegido)}`, undefined, TOPE_DE_NOTAS);
+    const costes = await api('/api/coste', undefined, TOPE_DE_NOTAS).catch((error) => { if (error instanceof SinLlave) throw error; return { proyectos: {} }; });
     // Mientras llegaba se ha pasado a otro proyecto: lo pinta su propia carga. Pintar este taparía el elegido.
     // Tampoco se pinta una carga más vieja que la que ya se ve.
     if (estado.elegido !== elegido || turno < turnoPintado) return;
@@ -2116,7 +2143,7 @@ async function cargar() {
       estado.agentesSinContestar = null;
       estado.serviciosSinContestar = null;
       estado.herramientasSinContestar = [];
-      estado.lanzadoSinVer = false;
+      estado.lanzadoSinVer = 0;
       estado.sinConfirmar.clear();
       estado.anteriores = false;
       if (dialogo.open) dialogo.close();
@@ -2215,7 +2242,7 @@ function pintarCuota() {
 
 async function cargarCuota() {
   try {
-    estado.cuotas = (await api('/api/cuota')).herramientas;
+    estado.cuotas = (await api('/api/cuota', undefined, TOPE_DE_NOTAS)).herramientas;
   } catch (error) {
     if (error instanceof SinLlave) throw error;
     estado.cuotas = [];
@@ -2248,12 +2275,13 @@ async function elegir(nombre) {
 }
 
 async function lanzar(boton, ruta, extra, hecho) {
+  const proyecto = proyectoALaVista();
   boton.disabled = true;
   try {
-    await api(ruta, { proyecto: proyectoALaVista(), ...extra });
+    await api(ruta, { proyecto, ...extra });
     avisar(hecho);
   } catch (error) {
-    fallo(error);
+    falloDeOrden(error, proyecto);
   } finally {
     setTimeout(() => { boton.disabled = false; }, 1500);
   }
@@ -2273,22 +2301,27 @@ async function repintarTareas(d, tareas, foco) {
     await cargar();
     return;
   }
-  const datos = await api('/api/proyectos');
+  const datos = await api('/api/proyectos', undefined, TOPE_DE_NOTAS);
   estado.proyectos = datos.proyectos;
   pintarBarra();
 }
 
 async function marcar(d, tarea, casilla) {
   casilla.disabled = true;
+  let datos;
   try {
-    const datos = await api('/api/tarea', {
+    datos = await api('/api/tarea', {
       proyecto: d.nombre, linea: tarea.linea, texto: tarea.texto, hecha: casilla.checked,
     });
-    await repintarTareas(d, datos.tareas, `input[data-linea="${tarea.linea}"]`);
   } catch (error) {
-    fallo(error);
+    // Como estaba, hasta volver a leerla: eso también puede fallar.
+    casilla.checked = tarea.hecha;
+    casilla.disabled = false;
+    falloDeOrden(error, tituloDeTarea(tarea));
     if (!(error instanceof SinLlave)) cargar().catch(fallo);
+    return;
   }
+  await repintarTareas(d, datos.tareas, `input[data-linea="${tarea.linea}"]`).catch(fallo);
 }
 
 // ---------- Proyecto nuevo ----------
@@ -2347,7 +2380,7 @@ async function crearProyecto(suceso) {
     if (definir) await abrirDentro(botonCrear, '/api/definir', { proyecto });
   } catch (error) {
     if (error instanceof SinLlave) { ventanaNuevo.close(); fallo(error); return; }
-    errorNuevo.textContent = error.message;
+    errorNuevo.textContent = motivoDeOrden(error, nombreNuevo.value);
     errorNuevo.hidden = false;
   } finally {
     botonCrear.disabled = false;
@@ -2370,9 +2403,11 @@ const ventanaDeNombre = h('dialog', { clase: VENTANA_DE_FORMULARIO, 'aria-labell
   formularioDeNombre);
 document.body.append(ventanaDeNombre);
 let guardarNombre = null; // lo que hace con el nombre quien abrió la ventana
+let nombreDeAntes = '';
 
 function pedirNombre(actual, guardar) {
   guardarNombre = guardar;
+  nombreDeAntes = actual;
   nombrePuesto.value = actual;
   errorDeNombre.hidden = true;
   ventanaDeNombre.showModal();
@@ -2389,7 +2424,7 @@ formularioDeNombre.addEventListener('submit', async (suceso) => {
     ventanaDeNombre.close();
   } catch (error) {
     if (error instanceof SinLlave) { ventanaDeNombre.close(); fallo(error); return; }
-    errorDeNombre.textContent = error.message;
+    errorDeNombre.textContent = motivoDeOrden(error, nombreDeAntes);
     errorDeNombre.hidden = false;
   } finally {
     botonDeNombre.disabled = false;
@@ -2477,7 +2512,7 @@ function pintarNombreDeBaja(datos) {
       await api('/api/baja', { proyecto: datos.proyecto, confirmacion: campo.value });
     } catch (motivo) {
       if (motivo instanceof SinLlave) { ventanaBaja.close(); fallo(motivo); return; }
-      error.textContent = motivo.message;
+      error.textContent = motivoDeOrden(motivo, datos.proyecto);
       error.hidden = false;
       boton.disabled = !coincide();
       return;
@@ -2598,7 +2633,7 @@ async function encenderRegla(nombre, regla, boton) {
       datos = await api('/api/regla', { proyecto: nombre, regla });
     } catch (error) {
       if (error instanceof SinLlave) throw error;
-      motivo = error.message;
+      motivo = motivoDeOrden(error, nombre);
       datos = await api(`/api/reglas?nombre=${encodeURIComponent(nombre)}`);
     }
   } catch (error) {
@@ -2620,7 +2655,7 @@ async function activarReglas(nombre, boton) {
       datos = await api('/api/reglas', { proyecto: nombre });
     } catch (error) {
       if (error instanceof SinLlave) throw error;
-      motivo = error.message;
+      motivo = motivoDeOrden(error, nombre);
       datos = await api(`/api/reglas?nombre=${encodeURIComponent(nombre)}`); // al fallar se deshace: ya no es lo de antes
     }
   } catch (error) {
@@ -2634,15 +2669,17 @@ async function activarReglas(nombre, boton) {
 }
 
 async function archivarHechas(d) {
+  let datos;
   try {
-    const datos = await api('/api/archivar', { proyecto: d.nombre });
-    d.archivadas = datos.archivadas;
-    avisar(datos.movidas === 1 ? t('Tarea archivada en Tareas-hechas.md.') : t('{movidas} tareas archivadas en Tareas-hechas.md.', { movidas: datos.movidas }));
-    // El botón pulsado ya no está: el foco pasa al que enseña dónde han ido.
-    await repintarTareas(d, datos.tareas, '[data-foco="archivadas"]');
+    datos = await api('/api/archivar', { proyecto: d.nombre });
   } catch (error) {
-    fallo(error);
+    falloDeOrden(error, d.nombre);
+    return;
   }
+  d.archivadas = datos.archivadas;
+  avisar(datos.movidas === 1 ? t('Tarea archivada en Tareas-hechas.md.') : t('{movidas} tareas archivadas en Tareas-hechas.md.', { movidas: datos.movidas }));
+  // El botón pulsado ya no está: el foco pasa al que enseña dónde han ido.
+  await repintarTareas(d, datos.tareas, '[data-foco="archivadas"]').catch(fallo);
 }
 
 // ---------- Buscador y teclado ----------
@@ -2728,7 +2765,7 @@ function decirQueSeMira() {
   if (ahora === mirada && (ahora === null || performance.now() - dichaEn < REPETIR_MIRADA)) return;
   mirada = ahora;
   dichaEn = performance.now();
-  api('/api/mirando', { quien: VENTANA, terminal: ahora }).catch(() => {}); // si no llega, como mucho sobra un aviso
+  api('/api/mirando', { quien: VENTANA, terminal: ahora }, REPETIR_MIRADA).catch(() => {}); // si no llega, como mucho sobra un aviso
 }
 
 // Al cerrar o recargar la página: `keepalive` deja que llegue aunque ya no esté.

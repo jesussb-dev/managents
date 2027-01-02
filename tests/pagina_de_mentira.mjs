@@ -79,6 +79,7 @@ const document = Object.assign(new Suelto('document'), {
   createElementNS: (_, etiqueta) => new Suelto(etiqueta),
   createTextNode: (texto) => new Suelto('', texto),
   createDocumentFragment: () => new Suelto('fragmento'),
+  querySelectorAll: (cual) => document.body.querySelectorAll(cual),
   getElementById(id) {
     if (!porId[id]) {
       porId[id] = new Suelto('div');
@@ -126,7 +127,8 @@ const registros = {};
 const cuantas = { servicios: 0, registro: 0, aMedias: 0, aMediasALaVez: 0, agentes: 0, proyecto: 0, ordenes: 0, archivadas: 0 };
 // Lo mismo para una orden o para las archivadas: `COLGADO`, un `Error`, los datos o una función. Y lo que hay en el servidor.
 let alPreguntarPorAgentes = ''; // el aviso que se veía en la última consulta
-const montaje = { orden: {}, archivadas: { archivadas: [] }, estado: 'en_marcha', agentes: [] };
+const montaje = { orden: {}, archivadas: { archivadas: [] }, estado: 'en_marcha', agentes: [], tareas: [], proyectos: null, cambios: null };
+const sinTope = []; // lo que se ha pedido sin nada que lo corte si no contesta
 const segun = async (como, signal) => {
   const dicho = typeof como === 'function' ? await como(signal) : como;
   if (dicho === COLGADO) return colgada(signal);
@@ -139,6 +141,9 @@ const servicio = (de, id) => ({ id, nombre: `${id} de ${de}`, tipo: 'compose', p
 globalThis.fetch = async (ruta, { signal, body } = {}) => {
   const { pathname, searchParams } = new URL(ruta, 'http://localhost');
   const nombre = searchParams.get('nombre');
+  if (!signal) sinTope.push(pathname);
+  if (pathname === '/api/proyectos' && montaje.proyectos) return segun(montaje.proyectos, signal);
+  if (pathname === '/api/cambios') return segun(montaje.cambios, signal);
   if (pathname === '/api/proyectos') return contesta({ proyectos: ['Uno', 'Dos'].map((uno) => ({ nombre: uno, tiene_ficha: true, etiquetas: [] })), aviso_contexto: 150000, carpeta: '/' });
   if (body) {
     cuantas.ordenes += 1;
@@ -151,10 +156,11 @@ globalThis.fetch = async (ruta, { signal, body } = {}) => {
   if (pathname === '/api/agentes') {
     cuantas.agentes += 1;
     alPreguntarPorAgentes = aviso();
-    return contesta({ agentes: montaje.agentes, fallos: [], tope: 30, modelos: [] });
+    if (montaje.agentes === COLGADO) return colgada(signal);
+    return contesta({ agentes: montaje.agentes, fallos: [], tope: 30, modelos: [{ id: null, nombre: 'el de siempre', nota: '', defecto: true }] });
   }
   if (pathname === '/api/proyecto') cuantas.proyecto += 1;
-  if (pathname === '/api/proyecto') return contesta({ nombre, ruta: `/${nombre}`, existe: true, tiene_ficha: true, estado: '', resumen: '', ficha: '', servicios: 2, tareas: [], sesiones: [], planetas: [], bitacora: [], informes: [], herramientas: [], aviso_sesiones: [], archivadas: 1 });
+  if (pathname === '/api/proyecto') return contesta({ nombre, ruta: `/${nombre}`, existe: true, tiene_ficha: true, estado: '', resumen: '', ficha: '', servicios: 2, tareas: montaje.tareas, sesiones: [], planetas: [], bitacora: [], informes: [], herramientas: [], aviso_sesiones: [], archivadas: 1 });
   if (pathname === '/api/coste') return contesta({ proyectos: {} });
   if (pathname === '/api/servicios') {
     cuantas.servicios += 1;
@@ -216,7 +222,101 @@ const abrirArchivadas = async () => {
 };
 const unRato = () => new Promise((seguir) => { esperar(seguir, 60); });
 
+const tarea = (mas) => ({
+  linea: 3, texto: 'La tarea', primera: 'La tarea', debajo: '', ambito: '', hecha: false, auto: false, revisar: false, rama: 'agente/la-tarea', informe: null, borrador: null, ...mas,
+});
+const conTareas = async (...tareas) => {
+  montaje.tareas = tareas;
+  const antes = cuantas.proyecto;
+  document.getElementById('actualizar').click();
+  await hasta('que se vuelva a leer el proyecto', () => cuantas.proyecto > antes);
+  await unRato();
+};
+const quitarAviso = () => { document.getElementById('aviso').hidden = true; };
+
 const PRUEBAS = {
+  async 'lanzar un agente'() {
+    await conTareas(tarea({ auto: true }));
+    montaje.orden = COLGADO;
+    montaje.agentes = COLGADO; // que la lista no conteste antes de mirar el botón
+    pulsar('agente-3');
+    document.body.querySelector('[data-defecto="true"]').click();
+    assert.match(elBoton('agente-3').visible, /Lanzando/);
+    await hasta('que lo diga', () => NO_SE_SABE('La tarea').test(aviso()), 6000);
+    // Puede estar en marcha: no se ofrece otro hasta ver la lista, y se pregunta ya.
+    assert.doesNotMatch(elBoton('agente-3').visible, /Lanzando/);
+    assert.ok(desactivado('agente-3'), 'se ofrece otro sin saber si ya hay uno');
+    assert.match(alPreguntarPorAgentes, NO_SE_SABE('La tarea'), 'no se pregunta cómo está');
+    // Al recuperarse contesta la lista antes de acabar de lanzarlo: que aún no salga no dice que no lo haya.
+    const suyo = [agente({ rama_de_su_tarea: 'agente/la-tarea', vivo: true, estado: 'trabajando' })];
+    const masListas = async (n) => { const antes = cuantas.agentes; await hasta(`${n} listas más`, () => cuantas.agentes >= antes + n); };
+    montaje.agentes = [];
+    await masListas(2);
+    assert.ok(desactivado('agente-3'), 'se ofrece otro con una sola lista sin él');
+    montaje.agentes = suyo;
+    const vueltas = cuantas.servicios;
+    await hasta('que salga el que se lanzó', () => !elBoton('agente-3'));
+    assert.ok(cuantas.servicios - vueltas <= 3, 'tarda en preguntar');
+    assert.equal(cuantas.ordenes, 1, 'se repite sola');
+    // Y si no llegó a lanzarse, se vuelve a ofrecer.
+    montaje.agentes = [];
+    await hasta('el botón otra vez', () => elBoton('agente-3') && !desactivado('agente-3'), 6000);
+    montaje.agentes = COLGADO;
+    pulsar('agente-3');
+    document.body.querySelector('[data-defecto="true"]').click();
+    await hasta('la segunda sin respuesta', () => !/Lanzando/.test(elBoton('agente-3').visible), 6000);
+    montaje.agentes = [];
+    await hasta('que se ofrezca al saber que no hay ninguno', () => !desactivado('agente-3'));
+  },
+  async 'reintentar la fusión'() {
+    await conAgente({ fusion: { paso: 'fallida', commit: 'abc', motivo: 'no pudo' } });
+    montaje.orden = COLGADO;
+    await masVueltas(2); // a medio camino entre dos consultas: que no toque preguntar justo al acabar
+    pulsar('reintentar-a1');
+    assert.ok(desactivado('reintentar-a1'));
+    await hasta('que lo diga', () => NO_SE_SABE('el agente').test(aviso()), 6000);
+    assert.ok(!desactivado('reintentar-a1'));
+    assert.match(alPreguntarPorAgentes, NO_SE_SABE('el agente'), 'no se pregunta cómo está');
+    assert.equal(cuantas.ordenes, 1, 'se repite sola');
+  },
+  async 'aprobar los cambios'() {
+    const cambios = (fusion) => ({
+      rama: 'r', base: 'aaaaaaaaaa', punta: 'bbbbbbbbbb', commits: 1, ficheros: [], sin_commit: 0, posteriores: 0, aviso: '',
+      aprobar: { proyecto: 'Uno', id: 'a1', puede: !fusion, porque: '', estado: fusion, github: false, ci: false },
+    });
+    await conAgente({});
+    montaje.cambios = cambios(null);
+    pulsar('informe-a1');
+    pulsar('nav-cambios');
+    await hasta('los cambios', () => elBoton('aprobar'));
+    pulsar('aprobar');
+    await hasta('la confirmación', () => elBoton('si-aprobar'));
+    montaje.orden = COLGADO;
+    montaje.cambios = COLGADO; // no contesta a nada: lo que se ve tiene que ponerlo la página
+    pulsar('si-aprobar');
+    await hasta('que lo diga en la ventana', () => NO_SE_SABE('el agente').test(leido()), 6000);
+    assert.ok(!desactivado('aprobar'), 'el botón no vuelve');
+    montaje.cambios = cambios({ paso: 'pruebas', commit: 'bbbbbbbbbb', esperando: [] }); // la había cumplido
+    await hasta('que se vea aprobado', () => !elBoton('aprobar'), 6000);
+    assert.doesNotMatch(leido(), /puede haberla cumplido/, 'ya se sabe');
+    assert.equal(cuantas.ordenes, 1, 'se repite sola');
+  },
+  async 'leer el proyecto'() {
+    montaje.proyectos = COLGADO;
+    document.getElementById('actualizar').click();
+    await hasta('que lo diga', () => NO_RESPONDE.test(aviso()), 1000);
+  },
+  async 'marcar una tarea'() {
+    await conTareas(tarea());
+    const casilla = () => document.body.querySelector('[data-linea="3"]');
+    montaje.orden = COLGADO;
+    montaje.proyectos = COLGADO;
+    casilla().checked = true;
+    casilla().dispatchEvent(new Event('change'));
+    assert.equal(casilla().disabled, true);
+    await hasta('que lo diga', () => NO_SE_SABE('La tarea').test(aviso()), 6000);
+    assert.deepEqual([casilla().disabled, casilla().checked], [false, false], 'la casilla no vuelve');
+  },
   async 'orden a un servicio'() {
     montaje.orden = COLGADO;
     pulsar('parar-web');
@@ -424,4 +524,5 @@ const PRUEBAS = {
 await import(pathToFileURL(join(WEB, 'app.js')));
 await hasta('los servicios', () => document.body.querySelector('[data-foco="registro-web"]'));
 await PRUEBAS[CUAL]();
+assert.deepEqual(sinTope, [], 'se pide algo sin tope');
 process.exit(0);

@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Ajustes globales de Maven dentro del aislamiento del agente de Claude Code: los pone `aislamiento.con_maven`.
+     De allí solo se sale por su proxy, y Maven no mira HTTPS_PROXY. El usuario y la clave cambian en cada sesión: los
+     lee del entorno. El puerto va escrito porque Maven 3.9 lo quiere en cifras antes de mirar el entorno.
+     Con ellos no se leen los de la instalación de Maven: de ahí la copia de lo único que traen de fábrica, el
+     bloqueo de los repositorios sin cifrar. -->
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
+  <proxies>
+    <proxy>
+      <id>aislamiento-de-claude-code</id>
+      <active>true</active>
+      <protocol>http</protocol>
+      <host>127.0.0.1</host>
+      <port>3128</port>
+      <username>${env.CLOUDSDK_PROXY_USERNAME}</username>
+      <password>${env.CLOUDSDK_PROXY_PASSWORD}</password>
+      <nonProxyHosts>localhost|127.0.0.1</nonProxyHosts>
+    </proxy>
+  </proxies>
+  <mirrors>
+    <mirror>
+      <id>maven-default-http-blocker</id>
+      <mirrorOf>external:http:*</mirrorOf>
+      <name>Pseudo repository to mirror external repositories initially using HTTP.</name>
+      <url>http://0.0.0.0/</url>
+      <blocked>true</blocked>
+    </mirror>
+  </mirrors>
+</settings>

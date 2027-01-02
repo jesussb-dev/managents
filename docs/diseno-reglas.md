@@ -168,12 +168,39 @@ Code lleva además un límite que no depende de reconocer nada (`managents/aisla
   Claude Code y no el modelo.
 - **Sin puerta de atrás.** No puede repetir una orden sin aislar (`allowUnsandboxedCommands: false`), hablar con systemd ni con docker,
   lanzar otra sesión en segundo plano, leer la llave del panel ni llegar a él por `localhost`.
+- **Sin los servicios de este equipo.** El proxy por el que sale a la red corre fuera, así que llegaría a ellos por cualquier dirección del
+  equipo. Se vetan `localhost`, su nombre, las direcciones de siempre y las que tenga al lanzar: la de la red local, las de docker
+  (`_este_equipo`). [Qué queda abierto](#lo-que-no-garantiza).
 - **Si no se puede aislar, no se lanza.** Se prueba antes a crear el aislamiento de verdad, porque hay sistemas con bubblewrap
   instalado que no se lo permiten (Ubuntu, con AppArmor), y el error dice qué falta.
 
 A cambio, dentro no funcionan `docker`, `gh` ni las bases de datos de este equipo; y `git add -A` falla, porque el aislamiento tapa con
 dispositivos rutas como `.bashrc` o `.mcp.json`, que git no sabe añadir. Las instrucciones del agente se lo cuentan. Las sesiones con
 la persona delante no se aíslan: ahí harían falta `docker` y `gh`.
+
+**Una tarea normal, dentro.** Comprobado (2027-01-02, 2.1.358) con los ajustes de `Agentes.lanzar`, el `claude` real y una API de mentira que
+le dicta las órdenes. Fuera funcionan todas.
+
+| Qué | Dentro |
+|---|---|
+| `npm ci`, `mvn test`, `./mvnw test`, `git commit`, escribir en `target/` y `node_modules/` | Bien |
+| Bajar dependencias con npm, curl o `git` por HTTPS | Bien |
+| Bajar dependencias con Maven | Bien, con los ajustes que le pone ManAgents (abajo) |
+| Playwright con su Chromium por defecto, `webServer` y descarga de navegadores | Bien |
+| El Chromium entero (`channel`) | Aborta: no puede crear sockets de Unix |
+| Chromium con su propio aislamiento (`chromiumSandbox: true`; por defecto, no) | Aborta: no puede crear otro espacio de usuarios |
+| Un servidor en una orden y su cliente en otra | No se ven: cada orden tiene su red y sus procesos acaban con ella |
+| `git fetch` por SSH | Sin «Bad owner or permissions», pero con las claves de `~/.ssh` no entra (abajo) |
+
+- **Maven.** Solo se sale por el proxy de Claude Code, que pide usuario y clave en `HTTPS_PROXY`. npm, curl y git lo miran; Maven no, y
+  fallaba al resolver el nombre. `con_maven` le pasa en `MAVEN_ARGS` unos ajustes globales (`managents/maven-aislado.xml`) que llevan a ese
+  mismo proxy, así que no llega a nada nuevo. Van en `CLAUDE_ENV_FILE`, que solo leen las órdenes del agente: los ganchos de la persona
+  corren fuera, donde ese proxy no existe. Baja de una en una, porque con varias a la vez la 3.9.9 recibe un 407 en algunas. Los ajustes de
+  `~/.m2/settings.xml` siguen valiendo; los de la instalación de Maven, no. `MAVEN_ARGS` es de Maven 3.9 en adelante.
+- **Sockets de Unix.** Con `allowAllUnixSockets` arranca el Chromium entero (comprobado), pero se llega también al de docker y al de
+  systemd, que ejecutan fuera lo que se les pida. Por eso sigue apagado.
+- **SSH.** Claude Code tapa `/etc/ssh/ssh_config.d`, y por eso no sale el error que sí da `bwrap --unshare-user` a mano. De `~/.ssh` deja ver
+  `known_hosts` y las claves públicas, no las privadas ni `config`. Con una clave de fuera de `~/.ssh`, `git fetch` funciona.
 
 Ensayado (2026-12-28, 2.1.358, con agentes reales): con escribir, borrar o mover los controles desde un guion, y con
 Edit y Write sin guardián, no cambia ninguno; sin aislar, el mismo guion los cambia todos. Sigue igual tras pararlo y adjuntarlo.
@@ -313,6 +340,10 @@ terminal, donde B se los rechaza al agente. La ventana da las órdenes de desact
 - El aislamiento no es una frontera de seguridad, y Claude Code lo avisa. Protege los ficheros de los controles, no lo que se le diga a
   git en una orden: un guion con `git -c hook.managents.enabled=false commit` se salta D. Los servidores MCP y los ganchos que
   tenga puestos la persona corren fuera. Y lo que el agente deja escrito en su rama se ejecuta sin aislar cuando alguien lo ejecuta.
+- A un servicio de este equipo que escuche en todas sus direcciones (`0.0.0.0`, como los puertos que publica docker) un agente aislado aún
+  llega por el resto de `127.0.0.0/8`: `127.1.2.3`, por ejemplo. Claude Code solo veta direcciones sueltas (`127.0.0.0/8` y `127.*` no hacen
+  nada, comprobado en la 2.1.358), y son dieciséis millones. Tampoco están las que el equipo coja después de lanzarlo, al cambiar de red o
+  crear una de docker. Al panel no se llega por ninguna: solo escucha en `127.0.0.1`.
 - Por lo mismo, no se puede asegurar que «Aprobar y fusionar» lo haya pulsado la persona: un agente que consiguiera la
   llave del panel podría pedirlo. Las pruebas se le exigirían igual.
 - Un patrón ve la forma que busca, no la intención: el mismo error escrito de otro modo pasa.

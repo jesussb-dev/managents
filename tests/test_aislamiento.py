@@ -1,6 +1,9 @@
 import os
+import subprocess
 import tempfile
+import tomllib
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest import mock
 
@@ -112,11 +115,91 @@ class Ajustes(unittest.TestCase):
             self.assertIn(f"Read(/{carpeta}/**)", ajustes["permissions"]["deny"])
         self.assertLessEqual({"127.0.0.1", "localhost"}, set(ajustes["sandbox"]["network"]["deniedDomains"]))
 
+    def test_no_llega_a_los_servicios_de_este_equipo_por_sus_otras_direcciones(self):
+        """Uno que escuche en todas (como los puertos que publica docker) contesta también en la de la red local o la de docker."""
+        red = self.raiz / "net"
+        red.mkdir()
+        rama = "        |-- {}\n           /{} {}\n"
+        (red / "fib_trie").write_text("Local:\n  +-- 0.0.0.0/0 3 0 5\n" + "".join(rama.format(*una) for una in (
+            ("127.0.0.0", 8, "host LOCAL"), ("127.0.0.1", 32, "host LOCAL"), ("172.17.0.1", 32, "host LOCAL"), ("192.0.2.0", 24, "link UNICAST"),
+            ("192.0.2.7", 32, "host LOCAL"), ("192.0.2.255", 32, "link BROADCAST"))))
+        (red / "if_inet6").write_text("fe800000000000000000000000001234 03 40 20 80    wlan0\n")
+        equipo = mock.Mock(nodename="mi-equipo")
+        with mock.patch.object(aislamiento, "RED", red), mock.patch.object(aislamiento.os, "uname", return_value=equipo):
+            vetados = self.ajustes()["sandbox"]["network"]["deniedDomains"]
+        self.assertEqual(
+            vetados,
+            [*aislamiento.ESTE_EQUIPO, "mi-equipo", "mi-equipo.local", "172.17.0.1", "192.0.2.7", "[fe80::1234]"])
+        self.assertLessEqual({"127.0.0.2", "127.0.1.1", "0.0.0.0", "[::]", "[::1]"}, set(vetados))
+
+    def test_si_no_se_sabe_que_direcciones_tiene_quedan_las_de_siempre(self):
+        with mock.patch.object(aislamiento, "RED", self.raiz / "no-existe"):
+            vetados = self.ajustes()["sandbox"]["network"]["deniedDomains"]
+        self.assertEqual(vetados[: len(aislamiento.ESTE_EQUIPO)], list(aislamiento.ESTE_EQUIPO))
+
     def test_sin_carpeta_de_sesion_no_hay_llave_que_tapar(self):
         for entorno in ({"XDG_RUNTIME_DIR": ""}, {"XDG_RUNTIME_DIR": str(self.raiz / "no-existe")}):
             with self.subTest(entorno):
                 self.assertEqual(self.ajustes(**entorno)["sandbox"]["filesystem"]["denyRead"], [str(self.raiz / ".cache/managents")])
         self.assertFalse(os.path.exists(self.raiz / "no-existe"))
+
+
+class Maven(unittest.TestCase):
+    """Dentro del aislamiento solo se sale por su proxy, que Maven no mira si no se lo dicen."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.raiz = Path(tmp.name)
+
+    def argumentos(self, fichero=aislamiento.MAVEN, veces=1, **entorno):
+        """Lo que vale MAVEN_ARGS en una orden del agente: se ejecuta el gancho y se lee lo que deja, como hace Claude Code."""
+        (grupo,) = aislamiento.con_maven({"hooks": {}}, fichero)["hooks"]["SessionStart"]
+        de_ordenes = self.raiz / "de las órdenes.sh"
+        de_ordenes.unlink(missing_ok=True)
+        for _ in range(veces):
+            subprocess.run(["/bin/sh", "-c", grupo["hooks"][0]["command"]], env={"CLAUDE_ENV_FILE": str(de_ordenes)}, check=True)
+        orden = f'set -eu; . "{de_ordenes}"; printf %s "${{MAVEN_ARGS-sin nada}}"'
+        return subprocess.run(["/bin/sh", "-c", orden], env=entorno, check=True, capture_output=True, text=True).stdout
+
+    def test_dentro_usa_el_proxy_del_aislamiento(self):
+        suyos = f"-gs {aislamiento.MAVEN} -Daether.connector.basic.threads=1"
+        self.assertEqual(self.argumentos(CLOUDSDK_PROXY_PORT="3128"), suyos)
+
+    def test_al_reanudar_la_sesion_no_se_repite(self):
+        self.assertEqual(self.argumentos(veces=2, CLOUDSDK_PROXY_PORT="3128").count("-gs"), 1)
+
+    def test_no_quita_lo_que_ya_tuviera_la_persona(self):
+        for suyo in ("-gs /su/maven.xml -o", "-o --global-settings=/su/maven.xml"):
+            self.assertEqual(self.argumentos(CLOUDSDK_PROXY_PORT="3128", MAVEN_ARGS=suyo), suyo)
+
+    def test_las_opciones_que_ya_tuviera_la_persona_van_detras(self):
+        self.assertTrue(self.argumentos(CLOUDSDK_PROXY_PORT="3128", MAVEN_ARGS="-o -q").endswith("threads=1 -o -q"))
+
+    def test_sin_ese_proxy_o_sin_el_fichero_no_cambia_nada(self):
+        """Una orden suelta fuera del aislamiento, otro puerto, o una actualización que se ha llevado el fichero."""
+        self.assertEqual(self.argumentos(CLOUDSDK_PROXY_PORT=""), "sin nada")
+        self.assertEqual(self.argumentos(CLOUDSDK_PROXY_PORT="9999", MAVEN_ARGS="-q"), "-q")
+        self.assertEqual(self.argumentos(self.raiz / "no-existe.xml", CLOUDSDK_PROXY_PORT="3128"), "sin nada")
+
+    def test_con_un_espacio_en_la_ruta_no_se_pone(self):
+        """`mvn` parte MAVEN_ARGS por los espacios: con media ruta, Maven no arrancaría ni con todo ya bajado."""
+        ajustes = {"hooks": {}}
+        self.assertEqual(aislamiento.con_maven(ajustes, Path("/una carpeta/maven.xml")), ajustes)
+
+    def test_los_ajustes_llevan_al_proxy_y_conservan_el_bloqueo_de_lo_que_va_sin_cifrar(self):
+        de = {"m": "http://maven.apache.org/SETTINGS/1.0.0"}
+        ajustes = ET.parse(aislamiento.MAVEN)
+        proxy = {una.tag.split("}")[1]: una.text for una in ajustes.find("m:proxies/m:proxy", de)}
+        self.assertEqual((proxy["host"], proxy["port"]), ("127.0.0.1", "3128"))  # Maven 3.9 no admite una variable en el puerto
+        self.assertEqual(
+            (proxy["username"], proxy["password"]), ("${env.CLOUDSDK_PROXY_USERNAME}", "${env.CLOUDSDK_PROXY_PASSWORD}"))
+        espejo = ajustes.find("m:mirrors/m:mirror", de)
+        self.assertEqual((espejo.findtext("m:mirrorOf", None, de), espejo.findtext("m:blocked", None, de)), ("external:http:*", "true"))
+
+    def test_el_fichero_va_en_el_paquete(self):
+        proyecto = tomllib.loads((aislamiento.MAVEN.parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertIn(aislamiento.MAVEN.name, proyecto["tool"]["setuptools"]["package-data"]["managents"])
 
 
 if __name__ == "__main__":

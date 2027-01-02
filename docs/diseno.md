@@ -61,7 +61,7 @@ Principios:
 | `managents/avisos.py` | Avisos de escritorio y vigilancia de los agentes que nadie mira |
 | `managents/servicios.py` | docker compose y unidades de systemd de usuario |
 | `managents/agentes.py`, `informe.py` | Agente autónomo de Claude Code e informe de cualquier agente |
-| `managents/aislamiento.py` | Con qué se aíslan las órdenes del agente de Claude Code |
+| `managents/aislamiento.py`, `maven-aislado.xml` | Con qué se aíslan las órdenes del agente de Claude Code, y cómo sale Maven a la red desde ahí |
 | `managents/adjuntados.py` | Renueva el tope de los agentes que tienen su pestaña abierta |
 | `managents/tope.py` | Lo que ejecuta el temporizador del tope: para al agente de Claude Code y deja dicho que fue él. También el provisional, que lo busca por su worktree y su nombre |
 | `managents/cambios.py` | Las líneas que cambió un agente en su rama, leídas de git |

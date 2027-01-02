@@ -203,14 +203,14 @@ impl Registro {
         });
         // Lo nuevo ocupa su sitio un momento después de ponerlo: entonces cambia lo que mide todo, y es cuando se baja.
         let suyo = Rc::downgrade(&hecho);
-        hecho.dialogo.desplaza.vadjustment().connect_changed(move |medida| {
-            if suyo.upgrade().is_some_and(|suyo| suyo.al_final.get()) {
-                medida.set_value(medida.upper() - medida.page_size());
+        hecho.dialogo.desplaza.vadjustment().connect_changed(move |_| {
+            if let Some(suyo) = suyo.upgrade().filter(|suyo| suyo.al_final.get()) {
+                suyo.bajar_al_colocarse();
             }
         });
         let suyo = Rc::downgrade(&hecho);
         hecho.dialogo.desplaza.vadjustment().connect_value_changed(move |medida| {
-            if let Some(suyo) = suyo.upgrade().filter(|suyo| suyo.al_final.get()) {
+            if let Some(suyo) = suyo.upgrade().filter(|suyo| suyo.sigue_el_final()) {
                 suyo.al_final.set(medida.value() + medida.page_size() >= medida.upper() - 30.0);
             }
         });
@@ -234,6 +234,31 @@ impl Registro {
         hecho.dialogo.nodo.set_focus(Some(&cerrar));
         hecho.dialogo.nodo.present(Some(ventana));
         hecho
+    }
+
+    /// De un registro interesa el final; un informe y los cambios se leen desde el principio.
+    fn sigue_el_final(&self) -> bool {
+        self.lectura.borrow().as_ref().is_some_and(|una| matches!(una.lectura.de, De::Servicio | De::Agente))
+    }
+
+    /// Baja al final cuando GTK acabe de colocar lo que está colocando. Antes no vale: avisa de la medida nueva con lo de
+    /// dentro ya en su sitio y sin volver a mirarlo, así que la barra bajaría y el texto no. Con otra vuelta del mismo
+    /// cuadro no se llega a ver arriba.
+    fn bajar_al_colocarse(self: &Rc<Self>) {
+        // El de la ventana: si la respuesta llega antes de que se vea esto, aquí dentro todavía no hay reloj.
+        let Some(reloj) = self.dialogo.desplaza.root().and_then(|raiz| raiz.frame_clock()) else { return };
+        let (suyo, turno) = (Rc::downgrade(self), Rc::new(Cell::new(None)));
+        let este = turno.clone();
+        turno.set(Some(reloj.connect_layout(move |reloj| {
+            if let Some(turno) = este.take() {
+                reloj.disconnect(turno);
+            }
+            if let Some(suyo) = suyo.upgrade().filter(|suyo| suyo.al_final.get()) {
+                let medida = suyo.dialogo.desplaza.vadjustment();
+                medida.set_value(medida.upper() - medida.page_size());
+            }
+        })));
+        reloj.request_phase(gdk::FrameClockPhase::LAYOUT);
     }
 
     fn poner_titulo(&self, titulo: &str, pie: &str) {
@@ -276,13 +301,13 @@ impl Registro {
         self.dialogo.cuerpo.append(&parrafo(&t("Leyendo…"), &["menor"]));
         self.puesto.replace(None);
         decir(&self.falta, None);
-        // De un registro interesa el final; un informe se lee desde el principio.
-        self.al_final.set(matches!(lectura.de, De::Servicio | De::Agente));
         self.rama
             .replace((lectura.de == De::Cambios).then(|| DeRama::nueva(self.cliente.clone(), &self.acciones, &lectura.ruta)));
         self.dialogo.desplaza.vadjustment().set_value(0.0);
         let una = Leyendose { lectura, preguntando: Cell::new(false), fallos: RefCell::default() };
         self.lectura.replace(Some(Rc::new(una)));
+        // Después de subir, que también cuenta como haberse ido del final.
+        self.al_final.set(self.sigue_el_final());
         self.releer();
     }
 
@@ -317,13 +342,17 @@ impl Registro {
         });
     }
 
-    fn poner_leido(&self, de: De, leido: Leido) {
+    fn poner_leido(self: &Rc<Self>, de: De, leido: Leido) {
         match leido {
             Leido::Texto(texto, pie) => {
                 self.pie.set_text(&pie);
                 if self.puesto.borrow().as_ref() != Some(&texto) {
                     self.poner(de, &texto);
                     self.puesto.replace(Some(texto));
+                    // Si mide lo mismo que lo que había, no hay medida nueva de la que avisar.
+                    if self.al_final.get() {
+                        self.bajar_al_colocarse();
+                    }
                 }
             }
             Leido::Cambios(datos) => {
@@ -657,6 +686,9 @@ fn lista_de_informe(elementos: &[Elemento]) -> gtk::Box {
 
 #[cfg(test)]
 mod pruebas {
+    use std::io::{Read, Write};
+    use std::sync::Mutex;
+
     use super::*;
     use crate::dialogo::pruebas::{esperar, pulsar, servidor, todos};
 
@@ -745,5 +777,202 @@ mod pruebas {
         };
         assert_eq!(textos(Some("No se puede leer <a.md>")), ["a", "No se puede leer <a.md>"]);
         assert_eq!(textos(None), ["a".to_owned(), t("No se sabe"), t("Guardado sin conservar")]);
+    }
+
+    /// Contesta a todo, con lo que se le deje puesto (`None`: que no ha podido), hasta que acabe la prueba.
+    fn que_contesta() -> (Arc<Cliente>, Arc<Mutex<Option<serde_json::Value>>>) {
+        let oyente = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let cliente = Arc::new(Cliente::nuevo(oyente.local_addr().unwrap().port(), "x"));
+        let puesto = Arc::new(Mutex::new(None::<serde_json::Value>));
+        let suyo = puesto.clone();
+        std::thread::spawn(move || {
+            for mut enchufe in oyente.incoming().flatten() {
+                let _ = enchufe.read(&mut [0; 4096]);
+                let (estado, cuerpo) = match &*suyo.lock().unwrap() {
+                    Some(datos) => (200, datos.to_string()),
+                    None => (500, r#"{"error": "No se puede."}"#.to_string()),
+                };
+                let _ = write!(enchufe, "HTTP/1.0 {estado} X\r\nContent-Length: {}\r\n\r\n{cuerpo}", cuerpo.len());
+            }
+        });
+        (cliente, puesto)
+    }
+
+    /// Dónde está lo de dentro, que es lo que se ve: la barra puede decir otra cosa.
+    #[derive(Debug, PartialEq)]
+    enum Sitio {
+        /// Se ve entero.
+        Cabe,
+        Principio,
+        Final,
+        /// Lo que se ha subido desde el principio.
+        Medio(i32),
+    }
+
+    fn sitio(de: &Registro) -> Sitio {
+        let desplaza = &de.dialogo.desplaza;
+        let suyo = desplaza.child().unwrap().first_child().unwrap().compute_bounds(desplaza).unwrap();
+        let (arriba, sobra) = (-suyo.y().round() as i32, suyo.height().round() as i32 - desplaza.height());
+        match arriba {
+            0 if sobra <= 0 => Sitio::Cabe,
+            0 => Sitio::Principio,
+            _ if arriba == sobra => Sitio::Final,
+            _ => Sitio::Medio(arriba),
+        }
+    }
+
+    /// Necesita pantalla: `cargo test -- --ignored`, dentro de una sesión gráfica.
+    #[gtk::test]
+    #[ignore]
+    fn un_registro_se_abre_por_el_final_y_lo_sigue_mientras_se_este_en_el() {
+        adw::init().unwrap();
+        let ventana = adw::Window::builder().default_width(900).default_height(700).content(&columna(0, &[])).build();
+        ventana.present();
+        let (cliente, puesto) = que_contesta();
+        let abrir = || Registro::nuevo(&ventana, cliente.clone(), &(Rc::new(|_| {}) as Acciones), || {});
+        let cerrar = |abierto: Rc<Registro>| {
+            abierto.cerrar();
+            assert!(esperar(|| ventana.visible_dialog().is_none()), "no se cierra");
+        };
+        let lineas = |cuantas: u32| (1..=cuantas).map(|i| format!("línea {i}\n\n")).collect::<String>();
+        let contestar = |clave: &str, texto: String| {
+            puesto.lock().unwrap().replace(serde_json::json!({ clave: texto, "estado": "" }));
+        };
+        let medida = |abierto: &Registro| abierto.dialogo.desplaza.vadjustment();
+        // Al abrirse, la ventana empieza transparente.
+        let se_ve = |abierto: &Registro| {
+            let desplaza = abierto.dialogo.desplaza.clone().upcast::<gtk::Widget>();
+            desplaza.is_mapped() && std::iter::successors(Some(desplaza), |uno| uno.parent()).all(|uno| uno.opacity() > 0.0)
+        };
+        // Los cuadros en los que se ha visto el principio de uno que no cabe.
+        let mirar = |abierto: &Rc<Registro>| {
+            let (vistos, suyo) = (Rc::new(Cell::new(0)), Rc::downgrade(abierto));
+            let suma = vistos.clone();
+            ventana.frame_clock().unwrap().connect_after_paint(move |_| {
+                let visto = suyo.upgrade().is_some_and(|suyo| se_ve(&suyo) && sitio(&suyo) == Sitio::Principio);
+                suma.set(suma.get() + u32::from(visto));
+            });
+            vistos
+        };
+        // Cuando está pintado, ya nada tiene que moverse.
+        let pintar = || {
+            let (pintado, suyo) = (Rc::new(Cell::new(false)), Rc::new(Cell::new(None)));
+            let (testigo, este) = (pintado.clone(), suyo.clone());
+            let reloj = ventana.frame_clock().unwrap();
+            suyo.set(Some(reloj.connect_after_paint(move |reloj| {
+                testigo.set(true);
+                este.take().into_iter().for_each(|suyo| reloj.disconnect(suyo));
+            })));
+            ventana.queue_draw();
+            assert!(esperar(|| pintado.get()), "no se pinta");
+        };
+        // Vuelve a preguntar y espera a que se vea lo que llegue.
+        let llega = |abierto: &Rc<Registro>, clave: &str, cuantas: u32| {
+            let (antes, medida) = (medida(abierto).upper(), medida(abierto));
+            contestar(clave, lineas(cuantas));
+            abierto.releer();
+            assert!(esperar(|| medida.upper() != antes), "no llega lo nuevo");
+            pintar();
+        };
+        let de = |que: De| Lectura { de: que, titulo: "x".into(), pie: "x".into(), ruta: "/x".into() };
+
+        for que in [De::Servicio, De::Agente] {
+            // Corto: desde arriba, hasta que crece y no cabe.
+            contestar("registro", lineas(2));
+            let abierto = abrir();
+            abierto.leer(de(que));
+            assert!(esperar(|| abierto.puesto.borrow().is_some() && medida(&abierto).upper() > 0.0), "{que:?}: no se lee");
+            assert_eq!(sitio(&abierto), Sitio::Cabe, "{que:?}, corto");
+            assert!(esperar(|| se_ve(&abierto)), "{que:?}: no se ve");
+            let arriba = mirar(&abierto);
+            llega(&abierto, "registro", 200);
+            assert_eq!(sitio(&abierto), Sitio::Final, "{que:?}, al dejar de caber");
+            assert_eq!(arriba.get(), 0, "{que:?}, al dejar de caber: cuadros en los que se ve el principio");
+            cerrar(abierto);
+
+            // Largo: por el final, sin que se llegue a ver el principio en ningún cuadro.
+            let abierto = abrir();
+            let arriba = mirar(&abierto);
+            abierto.leer(de(que));
+            assert!(esperar(|| sitio(&abierto) == Sitio::Final), "{que:?}: se abre en {:?}", sitio(&abierto));
+            llega(&abierto, "registro", 220);
+            assert_eq!(sitio(&abierto), Sitio::Final, "{que:?}: no sigue al final");
+            assert_eq!(arriba.get(), 0, "{que:?}: cuadros en los que se ve el principio");
+
+            // Si se ha subido a leer, no se mueve; si se vuelve al final, lo sigue otra vez.
+            medida(&abierto).set_value(300.0);
+            llega(&abierto, "registro", 240);
+            assert_eq!(sitio(&abierto), Sitio::Medio(300), "{que:?}: se mueve lo que se lee");
+            medida(&abierto).set_value(medida(&abierto).upper());
+            llega(&abierto, "registro", 260);
+            assert_eq!(sitio(&abierto), Sitio::Final, "{que:?}: al volver al final ya no lo sigue");
+
+            // Con otro alto de ventana, lo mismo.
+            for (alto, arriba) in [(500, false), (800, false), (600, true)] {
+                if arriba {
+                    medida(&abierto).set_value(300.0);
+                }
+                let (antes, medida) = (medida(&abierto).page_size(), medida(&abierto));
+                ventana.set_default_size(900, alto);
+                assert!(esperar(|| medida.page_size() != antes), "{que:?}: la ventana no cambia de alto");
+                let debe = if arriba { Sitio::Medio(300) } else { Sitio::Final };
+                assert!(esperar(|| sitio(&abierto) == debe), "{que:?}, con {alto} de alto: {:?}", sitio(&abierto));
+            }
+            cerrar(abierto);
+
+            // Otra vez el mismo, después de haber subido, y con la primera consulta fallida.
+            puesto.lock().unwrap().take();
+            let abierto = abrir();
+            let arriba = mirar(&abierto);
+            abierto.leer(de(que));
+            assert!(esperar(|| abierto.lectura.borrow().as_ref().is_some_and(|una| una.fallos.borrow().is_some())), "no falla");
+            llega(&abierto, "registro", 200);
+            assert!(esperar(|| sitio(&abierto) == Sitio::Final), "{que:?}, a la segunda: {:?}", sitio(&abierto));
+            assert_eq!(arriba.get(), 0, "{que:?}, a la segunda: cuadros en los que se ve el principio");
+            cerrar(abierto);
+        }
+
+        // En la misma ventana: el informe, por el principio y sin moverse; su registro, por el final aunque se haya bajado antes.
+        let guardado = Guardado {
+            fichero: "a.md".into(),
+            tarea: "a".into(),
+            estado: None,
+            cuando: None,
+            conservado: None,
+            registro: true,
+            ilegible: None,
+        };
+        let quien = DeQuien { guardado: Some(guardado), ..DeQuien::fichero("Faro", "a", "a.md") };
+        contestar("informe", lineas(200));
+        let abierto = abrir();
+        let (suyo, lleno) = (abierto.clone(), |abierto: &Registro| medida(abierto).upper() > medida(abierto).page_size());
+        abierto.leer_informe(quien.clone(), De::Informe);
+        assert!(esperar(|| lleno(&suyo)), "no llega el informe");
+        assert_eq!(sitio(&abierto), Sitio::Principio, "el informe");
+        medida(&abierto).set_value(medida(&abierto).upper());
+        assert!(esperar(|| sitio(&suyo) == Sitio::Final), "no baja");
+        let bajado = medida(&abierto).value() as i32;
+        llega(&abierto, "informe", 220);
+        assert_eq!(sitio(&abierto), Sitio::Medio(bajado), "el informe, al crecer");
+        contestar("registro", lineas(200));
+        abierto.leer_informe(quien.clone(), De::Agente);
+        assert!(esperar(|| sitio(&suyo) == Sitio::Final), "su registro: {:?}", sitio(&abierto));
+        // Pedido otra vez después de subir, también por el final.
+        medida(&abierto).set_value(300.0);
+        pintar();
+        abierto.leer_informe(quien.clone(), De::Agente);
+        assert!(esperar(|| sitio(&suyo) == Sitio::Final), "su registro, otra vez: {:?}", sitio(&abierto));
+        // Y los cambios, por el principio aunque se venga del final de un registro.
+        let fichero = |i| serde_json::json!({ "ruta": format!("{i}.md"), "nombre": format!("{i}.md"), "mas": 1, "menos": 0 });
+        let cambios = serde_json::json!({
+            "rama": "x", "base": "a", "punta": "b", "commits": 1, "posteriores": 0, "sin_commit": 0,
+            "ficheros": (0..100).map(fichero).collect::<Vec<_>>(),
+        });
+        puesto.lock().unwrap().replace(cambios);
+        abierto.leer_informe(quien, De::Cambios);
+        assert!(esperar(|| suyo.rama.borrow().as_ref().is_some_and(|rama| rama.nodo.parent().is_some()) && lleno(&suyo)));
+        assert_eq!(sitio(&abierto), Sitio::Principio, "los cambios");
+        cerrar(abierto);
+        ventana.destroy();
     }
 }
